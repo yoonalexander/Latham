@@ -7,8 +7,8 @@ and the desktop application's duplex named pipe. It exposes no shell or UIA API.
 
 `scripts/build-host.mjs` uses Windows' .NET Framework compiler. The tested
 runtime is Framework 4.8; asynchronous pipe handles are required for concurrent
-read/write without blocking replies. The hello advertises protocol 2; the
-desktop rejects incompatible relays/extensions. See [setup](../../docs/phase2.md).
+read/write without blocking replies. The hello advertises protocol 3 (in 0.9); the
+desktop rejects incompatible relays/extensions. See [setup](../../docs/phase2.md) and [Phase 9](../../docs/phase9.md).
 
 `DesktopAgent.cs` is the separate Phase 3 desktop supervisor and disposable MTA
 UIA worker. It accepts only the compiled Notepad profile through inherited stdio,

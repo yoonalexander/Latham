@@ -1,0 +1,182 @@
+# Phase 11 & Consumer-Ready Milestones Specification
+
+**Status:** Proposed roadmap specification. **Implementation has not started.**  
+**Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.  
+**Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
+
+---
+
+## 1. Phase 11 — Consumer-Ready Setup and Local Speech Infrastructure
+
+**Objective:** Evolve Latham from an unsigned developer preview requiring terminal commands, manual binary/model paths, and API keys into a local-first, voice-first Windows application with zero-friction onboarding, Cohere Transcribe 2 Nano local ASR via an isolated native runtime, independent speech/reasoning providers, and Standard + Offline Windows installers—within a **$0 additional infrastructure budget**.
+
+**Prerequisites / Entry Gates:**
+- Existing Phase 0–9 foundations and Phase 10A–10C implementation remain intact (zero regressions).
+- Open Phase 10D physical-device and native-focus acceptance items (`10D.2`, `10D.3`, `10D.4`, `10D.6`, `10D.7`, `10D.8`, `10D.9`) are tracked independently and must not be silently marked done by Phase 11 planning.
+
+### Work Package Dependency Graph
+
+```text
+11.1 Upstream & Runtime Feasibility
+  |
+  +---> 11.2 Hardware & Speech Benchmarks
+  |       |
+  +---> 11.3 Independent Provider Architecture ---> 11.4 Cohere Nano Integration
+          |                                           |
+          +---> 11.5 Model & Runtime Management <-----+
+          |       |
+          |       +---> 11.6 Consumer Onboarding
+          |       |
+          |       +---> 11.7 Simplified & Advanced Settings
+          |
+          +---> 11.8 Standard Edition Packaging ---> 11.9 Offline Edition Packaging
+                                                       |
+                                                       v
+                                                11.10 Clean-Machine Acceptance
+                                                       |
+                                                       v
+                                                11.11 Security, Privacy & Dependency Review
+                                                       |
+                                                       v
+                                                11.12 Documentation & Release Readiness
+```
+
+---
+
+### WP 11.1 — Upstream Research and Runtime Feasibility
+- **Objective:** Validate `CohereLabs/cohere-transcribe-2.0-nano` conversion provenance and verify a minimal `transcribe.cpp` (v0.6.0+) + Koffi TypeScript prototype in an isolated Node worker on Windows x64.
+- **Scope:** Fetch/pin exact upstream `transcribe.cpp` release commit, verify reproducible GGUF conversion from official Cohere safetensors (or audited `handy-computer` GGUF), test loading `cohere-transcribe-2.0-nano-Q8_0.gguf`, in-memory PCM16->float32 transcription, and process termination cancellation.
+- **Dependencies:** None (first work package).
+- **Implementation requirements:** No changes to production app dependencies yet; run feasibility spike in isolated test script/branch; record exact SHA-256 hashes, DLL dependencies (MSVC runtime / Vulkan), and binary sizes.
+- **Acceptance criteria:** Isolated prototype transcribes `tests/fixtures` / `.test-artifacts/speech-corpus` via `transcribe.cpp` in-memory PCM with zero temp files, handles forced termination on cancel, and reproduces verified SHA-256 GGUF weights.
+- **Required evidence:** Feasibility report in `docs/evaluation.md` with exact versions, binary sizes, DLL list, and verified GGUF conversion checksums.
+- **Known risks:** `transcribe.cpp` `cohere_v2` CPU-only speed on older Intel laptops; MSVC runtime DLL missing on clean Windows; community GGUF drift.
+- **Status:** `Not started` (upstream documentation verified 2026-12-11).
+
+### WP 11.2 — Hardware and Speech Performance Benchmarking
+- **Objective:** Measure Cohere Transcribe 2 Nano (`Q8_0`, `Q5_K_M`, `Q4_K_M`) vs. `whisper.cpp` (`base.en`, `tiny.en`) vs. `GeminiLiveSpeech` on identical audio fixtures and physical microphones.
+- **Scope:** Extend `scripts/evaluate-speech.mjs` for cold start, warm inference, end-of-speech to final transcript, end-of-speech to verified deterministic action (`Open Notepad`), WER, command-intent accuracy, peak RAM, idle/active CPU%, optional Vulkan GPU, silence hallucinations, background noise, quiet speech, proper names (`"Latham"`), rapid consecutive commands, and 14-language spot checks.
+- **Dependencies:** `11.1`.
+- **Implementation requirements:** Separate synthetic TTS corpus results from physical-microphone results; establish measured minimum/recommended RAM and CPU requirements; determine optimal quantization (`Q8_0` default vs. lighter fallback).
+- **Acceptance criteria:** Repeatable measurements collected on named hardware; default quantization selected based on WER + p95 latency + RAM trade-off (no selection by file size alone); target check against p95 < 500 ms (preferred) / < 1,000 ms (max) and >= 95% command accuracy.
+- **Required evidence:** Signed-off benchmark JSON reports in `.test-artifacts/` and summary table in `docs/evaluation.md` (with hardware specs, thread count, and CPU vs. Vulkan split).
+- **Known risks:** Cohere Nano may exceed 500 ms on CPU-only low-power laptops; Q4_K_M may degrade command accuracy; short < 4 s clips require explicit language setting.
+- **Status:** `Not started`.
+
+### WP 11.3 — Independent Provider Architecture
+- **Objective:** Decouple speech recognition providers from AI reasoning providers in contracts, persistence, controllers, IPC, and UI with backward-compatible settings migration.
+- **Scope:** Update `packages/contracts/src/setup.ts`, `computer.ts`, `provider-store.ts`, `voice.ts`, `handsfree.ts`, `speech-preview.ts`, `browser-controller.ts`, `managed-client.ts`, `main/index.ts`, and `tests/security/setup.test.ts`.
+- **Dependencies:** None (can run in parallel with `11.1`/`11.2`).
+- **Implementation requirements:**
+  - Introduce explicit `speechProvider` (`cohere_nano` | `whisper_cpp` | `gemini_live` | `managed`) and `reasoningProvider` (`deterministic` | `ollama` | `gemini` | `managed`).
+  - Migrate existing `providers.json` v2 + `computer.json` cleanly into schema v3 without altering permissions, denials, uncertainty flags, or DPAPI keys; lock future/corrupt schemas without overwrite.
+  - Implement capability-aware routing: deterministic commands (`open Notepad`, `open Calculator`, `scroll`, exact single unique UIA control commands) execute with `reasoningProvider: "deterministic"` and require zero reasoning model or API key.
+  - Enforce zero silent fallback between local and cloud on either axis.
+- **Acceptance criteria:** All 5 target combinations (Cohere+Deterministic, Cohere+Local AI, Cohere+Gemini, Whisper+Local AI, Gemini Live+Gemini) pass unit/security boundary tests; migration tests cover v1/v2/v3/corrupt schemas; local speech + deterministic commands work offline with zero network traffic.
+- **Required evidence:** Updated Vitest security suite (`setup.test.ts`, `computer.test.ts`, `handsfree.test.ts`) passing in `npm run check`.
+- **Known risks:** Breaking existing `SetupState` IPC contracts or Electron tests that read `settings.mode`.
+- **Status:** `Not started`.
+
+### WP 11.4 — Cohere Nano Integration (Isolated Native ASR Sidecar)
+- **Objective:** Integrate `transcribe.cpp` + Cohere Transcribe 2 Nano into `packages/speech/` and `apps/desktop/src/main/` as an isolated child process with persistent warm loading and configurable idle unload.
+- **Scope:** New `LocalSpeechWorker` sidecar manager, `Verbatim` (commands) vs. opt-in `Clean` (dictation) mode support, 14-language expansion in `speechLanguages`, `speechVocabulary` unsupported disclosure, and integration with `Voice`, `Handsfree`, and `SpeechPreview` (`System.Speech` provisional captions).
+- **Dependencies:** `11.1`, `11.2`, `11.3`.
+- **Implementation requirements:**
+  - Bounded in-memory PCM16 -> float32 transport; zero temporary audio/transcript files.
+  - Generation-fenced cancellation (`turnId`): abort + worker `kill()` on `Ctrl+Alt+.`, timeout, or hide; never auto-retry cancelled turn.
+  - Configurable idle unload timer (default 5 min) and automatic crash recovery (marking worker unloaded, never auto-retrying the failed turn or falling back to cloud).
+- **Acceptance criteria:** Warm speech-to-transcript runs through companion mouse PTT, `Ctrl+Alt+Space`, Settings test, and hands-free; Stop cancels mid-inference within <= 250 ms fence target; worker crash leaves app responsive and fails closed; `whisper.cpp` remains selectable in Advanced Settings.
+- **Required evidence:** Vitest sidecar lifecycle/cancellation/crash tests + Electron synthetic-audio PTT & hands-free tests.
+- **Known risks:** Native addon loading inside Electron ASAR (`asarUnpack` configuration required); Vulkan driver hangs requiring hard kill.
+- **Status:** `Not started`.
+
+### WP 11.5 — Model and Runtime Management
+- **Objective:** Implement `ModelManager` in Electron main to handle hardware checks, disk space validation, trusted manifest verification, resumable downloads, SHA-256 verification, atomic installs, repair, and removal.
+- **Scope:** Trusted embedded/Ed25519-authenticated component manifest, `%LOCALAPPDATA%\Latham\` storage layout (respecting `LATHAM_TEST_DATA_DIR`), HTTP Range download client with strict HTTPS host allowlist, Offline edition bundled-model detection, and preload/IPC status bridge.
+- **Dependencies:** `11.1`, `11.4`.
+- **Implementation requirements:** Bundle native speech runtime DLLs in app resources (no runtime executable downloads); implement single-flight lock, cancel/resume, constant-time SHA-256 + byte-size verification, failed-download cleanup, and repair/remove controls.
+- **Acceptance criteria:** Unit/integration tests verify interrupted download resume, SHA-256 mismatch rejection/deletion, insufficient disk block, concurrent install prevention, arbitrary URL rejection, and Offline bundled detection without internet.
+- **Required evidence:** New `tests/security/model-manager.test.ts` + Electron isolated-dir lifecycle verification.
+- **Known risks:** Hugging Face 429 rate limits on shared IPs (mitigated by GitHub Releases primary/mirror + single-stream Range requests).
+- **Status:** `Not started`.
+
+### WP 11.6 — Consumer Onboarding
+- **Objective:** Build the guided first-launch onboarding wizard (Screens 1–5 + optional Screen 6) per [docs/onboarding.md](onboarding.md).
+- **Scope:** Welcome & active-window disclosure, Voice Engine choice (On-device vs. Cloud), Preparing Engine real-progress step (download/verify or Offline verify or Gemini connect), Microphone setup (device picker, live RMS meter, test recording + transcript check), Ready & First Command (`Open Notepad`), and optional Intelligent Control screen.
+- **Dependencies:** `11.3`, `11.5`.
+- **Implementation requirements:** Accessibility compliance (keyboard nav, focus management, `aria-live`, DPI scaling, reduced motion), zero technical jargon on primary screens, explicit consent checkboxes, no continuous listening by default, and skipping to companion only after completion or explicit "Set up voice later".
+- **Acceptance criteria:** Playwright Electron E2E tests verify Standard download flow (mocked local HTTP server), Offline skip-download flow, Cloud flow, error recovery (disk full / hash mismatch / bad key / denied mic), and returning-user direct companion launch.
+- **Required evidence:** `tests/e2e/onboarding.spec.ts` passing + inspected screenshots across 100%/150% DPI and `680x520` viewport.
+- **Known risks:** First-launch Settings window show/focus race (must preserve existing `setup:ready` + `showInactive()`/`focus()` fix).
+- **Status:** `Not started`.
+
+### WP 11.7 — Simplified and Advanced Settings
+- **Objective:** Reorganize Settings into clean consumer-facing **General** controls and power-user **Advanced settings**, with live data-destination privacy indicators.
+- **Scope:** Refactor `apps/desktop/src/renderer/setup.tsx` and subpanels; add live privacy banner reflecting `speechProvider` x `reasoningProvider` combination; add Model Storage & Repair card; place Whisper paths, Ollama, quantization, threads, GPU, idle unload, and legacy adapters cleanly under Advanced Settings.
+- **Dependencies:** `11.3`, `11.5`, `11.6`.
+- **Implementation requirements:** Preserve all existing accessibility landmarks, skip links, DPAPI key masking, and recovery banners (`I've checked — continue`).
+- **Acceptance criteria:** Ordinary user can switch between Basic Offline, Local Speech + Cloud Gemini, and Cloud Live without seeing file paths; power users retain full Whisper/Ollama/managed/extension controls; privacy banner accurately updates on every route combination.
+- **Required evidence:** Playwright settings & accessibility checks + unit tests for `SetupState` serialization.
+- **Known risks:** Breaking existing `data-testid` / Playwright selectors used by Phases 0–10 regression suites (update or preserve selectors carefully).
+- **Status:** `Not started`.
+
+### WP 11.8 — Standard Edition Packaging
+- **Objective:** Replace raw ZIP-only preview packaging with a consumer-grade per-user Windows x64 **Standard NSIS installer** (`~150–250 MB` est.) via `electron-builder`.
+- **Scope:** Configure `electron-builder` NSIS (`perMachine: false`), `asarUnpack` for Koffi/`transcribe.cpp` DLLs and C# helpers, third-party license notices (`THIRD-PARTY-NOTICES.txt`), uninstaller cleanup options, Start Menu shortcut, and updated `scripts/check-release-signatures.ps1` covering all 7 `.exe` helpers + native addons.
+- **Dependencies:** `11.4`, `11.5`, `11.6`, `11.7`.
+- **Implementation requirements:** Exclude `.env*`, test fixtures (`Latham.NativeFixture.exe`), managed-service scripts, and user data; validate installed app startup outside source checkout.
+- **Acceptance criteria:** Standard installer installs cleanly without admin rights, launches onboarding, passes `check-preview`-equivalent packaged checks, upgrades over prior Standard install preserving settings/models, and uninstalls cleanly.
+- **Required evidence:** Recorded installer byte size, clean-VM/sandbox install/upgrade/uninstall log, and signature-preflight verification (or documented signing blocker status).
+- **Known risks:** ASAR path resolution breaking `Latham.*.exe` or Koffi DLL loading; AV false positives on unsigned binaries.
+- **Status:** `Not started`.
+
+### WP 11.9 — Offline Edition Packaging
+- **Objective:** Produce the self-contained **Offline NSIS installer** (`~700–850 MB` est.) from the identical codebase by bundling the verified Cohere Transcribe 2 Nano GGUF weights and model provenance notices.
+- **Scope:** Shared `electron-builder` config variant bundling `bundled-models/`, Edition detection in `ModelManager`, offline onboarding verification path, and release manifest generation (`SHA256SUMS.txt` + Ed25519 manifest).
+- **Dependencies:** `11.8`.
+- **Implementation requirements:** Zero code forks; verify size stays well below 2 GB NSIS and GitHub Releases limits; ensure Offline UI never falsely advertises offline LLM reasoning when only local speech + deterministic commands are bundled.
+- **Acceptance criteria:** Offline installer size measured; installs and completes onboarding + voice recognition + `Open Notepad` + local Notepad dictation with **network adapter disabled / offline**.
+- **Required evidence:** Clean-machine offline installation & command log, verified archive hashes.
+- **Known risks:** NSIS solid compression time/memory on 750 MB installer in CI; exceeding 2 GB if future models are accidentally added.
+- **Status:** `Not started`.
+
+### WP 11.10 — Clean-Machine Acceptance
+- **Objective:** Execute the full clean-machine installation, offline, failure, recovery, and physical microphone acceptance test suite defined in [docs/evaluation.md](evaluation.md).
+- **Scope:** Fresh Windows 10/11 profile/VM without Node, Python, Git, Ollama, or API keys: Standard online flow, Offline air-gapped flow, interrupted download, insufficient disk, corrupted hash, runtime crash, upgrade, uninstall, provider switching, cancellation mid-inference, and physical microphone speech accuracy.
+- **Dependencies:** `11.8`, `11.9`.
+- **Implementation requirements:** Test both synthetic corpus and physical human microphone separately; never simulate clean-machine success from a developer checkout.
+- **Acceptance criteria:** All Standard, Offline, and failure-recovery clean-machine scenarios pass; zero temporary audio files created; zero actions after cancellation; zero regressions on Phases 0–10 verified checks.
+- **Required evidence:** Clean-machine acceptance report and measurements recorded in `docs/evaluation.md`.
+- **Known risks:** Windows SmartScreen warning while unsigned; OS focus refusal edge cases from 10D.2.
+- **Status:** `Not started`.
+
+### WP 11.11 — Security, Privacy and Dependency Review
+- **Objective:** Audit all new Phase 11 code paths, dependencies, model provenance, licenses, and threat mitigations before any public release.
+- **Scope:** Verify Apache 2.0 / MIT notice compliance, manifest authentication, zero plaintext keys/audio/transcripts on disk, zero silent cloud fallback, no arbitrary URL/executable downloads, `check-release-signatures.ps1` completeness, and threat model updates.
+- **Dependencies:** `11.10`.
+- **Implementation requirements:** Run `npm run check`, `npm run evaluate`, `node scripts/check-preview.mjs` (updated for installers), and independent manifest verification.
+- **Acceptance criteria:** All security boundary tests pass; zero unattributed third-party dependencies or unpinned model binaries.
+- **Required evidence:** Signed-off audit checklist in `docs/dependencies.md` and `docs/threat-model.md`.
+- **Known risks:** Unresolved owner licensing decision blocking SignPath code signing.
+- **Status:** `Not started`.
+
+### WP 11.12 — Documentation and Release Readiness
+- **Objective:** Reconcile all user guides, benchmarks, hardware requirements, and release blockers before tagging a consumer preview or public release.
+- **Scope:** Finalize measured minimum/recommended specs, actual installer sizes, actual benchmark tables, release notes, and explicit status of any remaining release blockers (e.g., Authenticode code signing).
+- **Dependencies:** `11.11`.
+- **Implementation requirements:** Remove any stale developer-only wording from consumer README/help docs; ensure zero unverified claims.
+- **Acceptance criteria:** All docs accurate against measured build artifacts; release gates in `docs/release-operations.md` updated truthfully.
+- **Required evidence:** Final release readiness report and reproducible GitHub Release tag checklist.
+- **Known risks:** Owner decision required on public license and code signing before removing the "preview / unsigned" warning.
+- **Status:** `Not started`.
+
+---
+
+## 2. Subsequent Consumer Milestones (Phases 12–15)
+
+| Phase | Milestone Name | Objective & Scope | Entry Dependency | Key Risks / Notes |
+|---|---|---|---|---|
+| **Phase 12** | **Automatically Managed Local Reasoning** | Eliminate manual Ollama installation by integrating an optional, automatically managed `llama.cpp` (`llama-server` or `node-llama-cpp`) sidecar for local structured target selection & simple planning (`1.5B–4B` Apache/permissive instruction models, GBNF JSON schema, RAM/GPU-aware model selection, explicit download consent). | Phase 11 | ~1–2.8 GB model size; CPU inference latency; structured JSON/tool-calling reliability on small models; must remain optional (deterministic commands always work without it). |
+| **Phase 13** | **Local Vision & Desktop Understanding** | Add automatically managed local multimodal vision (`mmproj` + small VLM in `llama.cpp` + Windows OCR fusion) so visual desktop understanding can work offline without Gemini or manual Ollama vision setup, preserving password/terminal masking and coordinate-click confirmation. | Phase 12 + Phase 10D | High VRAM/RAM demand on CPU-only laptops; slow vision prefill latency; must not bypass coordinate confirmation or app denials. |
+| **Phase 14** | **Broader Windows App Compatibility & Accessibility** | Resolve remaining Phase 10D native focus/UIA reliability gaps (`10D.2`, `10D.8`), expand verified app profiles beyond Notepad/Calculator, add Narrator/assistive-technology verification, physical mixed-DPI/multi-monitor acceptance, and non-English command grammar exploration. | Phase 10D + Phase 11 | Windows focus-stealing restrictions (UIPI / `SetForegroundWindow`), custom-drawn Electron/Chromium UIA trees, WCAG/screen-reader testing on real AT hardware. |
+| **Phase 15** | **Trusted Public Distribution & Release Operations** | Resolve public licensing/contributor terms, acquire trusted Windows Authenticode signing (SignPath OSS or paid CA), implement signed automatic delta/in-app updates (`electron-updater` + Ed25519 verification), and optionally launch hosted managed AI if owner approves infrastructure budget. | Phase 11.11 + Owner decisions | Requires owner decisions on source license, signing budget (if not OSS), and hosting budget (if managed service goes public). |

@@ -1,5 +1,37 @@
 # Evaluation and acceptance
 
+## Phase 11 Benchmark & Clean-Machine Acceptance Plan (Proposed — Not Yet Executed)
+
+*All Phase 11 latency, accuracy, and installer-size numbers below are **proposed engineering targets**, not measured outcomes. No Cohere Transcribe 2 Nano benchmark or clean-machine installer run has been executed yet.*
+
+### 1. Speech & Hardware Benchmark Matrix (WP 11.2)
+
+Reuse and extend `scripts/evaluate-speech.mjs` with identical 16 kHz mono audio fixtures across **Cohere Transcribe 2 Nano** (`Q8_0`, `Q5_K_M`, `Q4_K_M`), **whisper.cpp** (`base.en`, `tiny.en`), and **Gemini Live** (`gemini-3.5-transcribe-live`), reporting **synthetic TTS fixtures separately from physical microphone recordings**:
+
+| Metric | Proposed Target | Measurement Scope |
+|---|---|---|
+| Additional recurring speech inference fees | `$0` | Local inference only |
+| Manual dependency / API key setup | `0` | Clean Windows profile |
+| Warm short-command latency (speech-end -> final transcript) | `p95 < 500 ms` preferred (`< 1,000 ms` max) | Warm sidecar, CPU baseline & optional Vulkan split |
+| Command recognition accuracy | `>= 95%` on representative command corpus; `>= whisper.cpp base.en` | Separate synthetic vs. physical-mic WER & intent accuracy |
+| Idle CPU / resident memory | Near `0%` CPU idle; measure RAM loaded vs. unloaded | Confirm configurable idle unload frees model RAM |
+| Privacy & cancellation invariants | `0` bytes uploaded locally; `0` temp audio files; `0` post-cancel dispatches | Verified via filesystem watcher, network stub, and executor fence |
+
+Required test strata:
+1. Cold-start model load latency vs. warm inference latency vs. end-of-speech to verified deterministic action (`Open Notepad`).
+2. Peak RSS/working-set RAM and CPU% (including concurrently with Windows `SpeechDetector.exe` stop detector and later concurrent Phase 12 reasoning).
+3. Physical microphone edge cases: background speech/noise, quiet speech, proper names (`"Latham"`), rapid consecutive commands, silence/non-speech hallucinations, and spot checks across Cohere's 14 supported languages.
+
+### 2. Clean-Machine Installation Acceptance Plan (WP 11.10)
+
+Execute on a clean Windows 10/11 VM or fresh machine profile with **zero Node.js, Python, PyTorch, Git, Ollama, or API keys installed**:
+
+- **Standard Edition (Online):** Install without UAC elevation -> verify no developer tools required -> complete Onboarding Screens 1–5 -> approve ~528 MB download -> observe real byte progress & SHA-256 verification -> pass mic RMS + test recording -> run `"Open Notepad"` locally -> restart Latham -> confirm model is retained without re-download -> disconnect network -> verify local speech + deterministic commands continue offline.
+- **Offline Edition (Air-Gapped):** Disable network adapter prior to install -> run Offline NSIS installer -> launch Latham -> confirm bundled runtime + Cohere Nano verify without network -> complete mic setup -> execute `"Open Notepad"` and local Notepad dictation -> restart and repeat offline.
+- **Failure & Recovery Acceptance Matrix:** Interrupted download + resume (`Range` retry); insufficient disk space block; corrupted SHA-256 hash rejection + `.part` cleanup; simulated runtime sidecar crash + clean recovery; mid-inference Stop (`Ctrl+Alt+.`) with zero dispatched actions; switching `Cohere Nano` <-> `Gemini Live` <-> `Whisper.cpp` with zero silent fallback; upgrade preserving `%APPDATA%\Latham\` and verified models; clean uninstall (with and without optional model removal).
+
+---
+
 ## Phase 10D visual and browser checks — November 13, 2026
 
 **10D.5 passed.** The Windows worker edited the search field in a local

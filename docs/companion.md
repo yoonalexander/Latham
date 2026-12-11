@@ -15,7 +15,7 @@ explicit focus, including when an external launcher starts the app hidden.
 An early startup click is kept pending and opens Settings once ready; no second
 click is required. A minimized Settings window is restored when requested.
 
-If Ctrl shows **Check the last task**, Latham has an unverified action from an
+If the companion shows **Check the last task**, Latham has an unverified action from an
 earlier task. Check the app you were using, open tray **Settings…**, and select
 **I've checked — continue** in the recovery card at the
 top. This enables a fresh command without replaying the old task. Agreement

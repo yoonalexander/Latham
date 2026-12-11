@@ -468,3 +468,20 @@ See [Phase 4 setup](phase4.md) and [evaluation](evaluation.md).
   distinguish controlled cloud/OCR results and unavailable-provider failures.
 
 See [Phase 5 setup](phase5.md) and [evaluation](evaluation.md).
+
+---
+
+## Phase 11 Consumer Distribution, Model & Runtime Threats (Planned)
+
+The following threat boundaries apply to planned Phase 11 components ([Model Management](model-management.md), [Distribution](distribution.md), [Onboarding](onboarding.md)). None of these components is implemented yet; tests must verify every boundary before enabling downloads.
+
+| Threat | Required Boundary / Mitigation |
+|---|---|
+| **Untrusted or tampered component manifest** | Never trust a SHA-256 checksum fetched from the same unauthenticated source as the model file. Component manifests must be bundled inside the signed/released application binary or verified offline with a pinned Ed25519 publisher public key. |
+| **Arbitrary URL / SSRF / executable download** | `ModelManager` enforces a strict HTTPS origin allowlist matching pinned manifest entries and rejects any URL supplied by renderer UI, websites, or AI models. Onboarding downloads **data weights (`.gguf`) only**; native runtimes (`transcribe.cpp` DLLs, C# helpers) are bundled and signed inside the installer. |
+| **Compromised or drifted community GGUF** | Do not rely solely on unverified third-party conversions. Reproduce GGUF conversion from official Apache-2.0 `CohereLabs/cohere-transcribe-2.0-nano` safetensors, check WER parity, and pin exact byte size + `SHA-256` per revision. |
+| **Corrupted / partial weights or disk-race** | Single-flight install lock (`install.lock`); stream to `.part` file; verify exact `expectedBytes` and constant-time `SHA-256` before atomic `rename` into `%LOCALAPPDATA%\Latham\models\`; delete mismatches immediately. |
+| **Archive traversal / Zip-Slip** | Prefer single-file `.gguf` downloads to eliminate extraction attack surface. If archive extraction is ever introduced, reject `..`, drive-relative/absolute paths, symlinks/junctions, and enforce strict uncompressed size bounds. |
+| **Native ASR sidecar crash / memory corruption / hang** | Isolate `transcribe.cpp` + Koffi in a dedicated child worker with zero mic/network/UIA privileges. Enforce `turnId` generation fencing, hard `child.kill()` on Stop (`<= 250 ms` target), and zero auto-retry after crash or cancellation. |
+| **Silent local-to-cloud fallback or privacy misdisclosure** | Local speech failure never falls back to Gemini/cloud. Local speech paired with cloud reasoning must clearly disclose that final transcripts and permitted active-window labels (plus images if enabled) still go to Google Gemini. |
+| **SmartScreen bypass or unsigned trust spoofing** | Never ship self-signed certificates or instruct users to bypass Windows SmartScreen warnings. Public consumer distribution stays blocked until trusted Authenticode signing is provisioned. |

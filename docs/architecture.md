@@ -1,8 +1,9 @@
-# Implemented architecture
+# Architecture
 
-Status: fixture, voice/providers, eight-site Chrome/Edge catalog, scoped Notepad,
-hands-free, thumbnails, reviewed workflows and optional local managed accounts.
-See [coverage](phase6.md), [workflows](phase7.md) and [managed AI](phase8.md).
+Status (implemented `0.9.0` + Phase 10 preview): fixture, voice/providers, eight-site Chrome/Edge catalog, scoped Notepad, hands-free, thumbnails, reviewed workflows, optional local managed accounts, and the universal Windows computer-use engine.
+See [coverage](phase6.md), [workflows](phase7.md), [managed AI](phase8.md), and [universal desktop](universal-desktop.md).
+
+**Proposed Phase 11 consumer-ready architecture (not yet implemented):** see [Section: Proposed Independent Provider, ASR Sidecar & Model Manager Architecture](#proposed-phase-11-architecture-not-yet-implemented) below, [Model Management](model-management.md), and [Onboarding](onboarding.md).
 
 ## Phase 9 browser and display scope
 
@@ -221,3 +222,60 @@ Unknown effects require reset to a freshly loaded fixture before another session
 The two-step search reacquires state between filling the field and submitting
 the fixture query. Click verification requires a fresh expected result, not
 merely a pre-existing success label.
+
+---
+
+## Proposed Phase 11 Architecture (Not Yet Implemented)
+
+This section specifies how Latham evolves from `0.9.0` into a zero-configuration consumer architecture without breaking existing contracts.
+
+### 1. Independent Speech & Reasoning Provider Separation
+
+**Current coupling found in `0.9.0`:**
+- `packages/contracts/src/setup.ts` defines a single `ProviderSettings.mode: "local" | "cloud" | "managed"`.
+- `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `browser-controller.ts`, and `main/index.ts` (`idleNotice()`, `talk()`) assume `mode === "local"` means *both* `whisper.cpp` (requiring manual paths) and Ollama, while `apps/desktop/src/main/computer.ts` already tracks `ComputerState.route: "cloud" | "local"` separately in `computer.json`.
+
+**Target orthogonal contract (`providers.json` schema v3):**
+
+```ts
+export type SpeechProviderId = "cohere_nano" | "whisper_cpp" | "gemini_live" | "managed";
+export type ReasoningProviderId = "deterministic" | "ollama" | "gemini" | "managed";
+```
+
+- **Capability-aware routing:**
+  - Deterministic commands (`open Notepad`, `open Calculator`, `scroll up/down`, allowlisted navigation keys, exact unique single-control operations, fixture/legacy exact commands) execute through `reasoningProvider: "deterministic"` with **zero reasoning model or API key**.
+  - Complex/ambiguous commands require `reasoningProvider` to be `ollama` (local) or `gemini` (cloud) or `managed`; if `reasoningProvider === "deterministic"`, Latham prompts the user clearly (`"This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings."`) and never silently falls back to cloud.
+- **Zero silent fallback:** If `cohere_nano` fails or is missing, Latham surfaces an actionable local error/repair prompt; it never routes audio to `gemini_live` or `managed` without explicit user reconfiguration.
+- **Explicit settings migration (`v1/v2` -> `v3`):**
+  - Existing `mode: "local"` -> `speechProvider: "whisper_cpp"` (if `whisperExecutable`/`whisperModel` non-empty, else `"cohere_nano"` for fresh installs) + `reasoningProvider: computer.json.route === "cloud" ? "gemini" : "ollama"` (if Ollama configured) or `"deterministic"`.
+  - Existing `mode: "cloud"` -> `speechProvider: "gemini_live"` + `reasoningProvider: "gemini"` (preserving DPAPI key).
+  - Existing `mode: "managed"` -> `speechProvider: "managed"` + `reasoningProvider: "managed"` (preserving `managed-session.bin`).
+  - Corrupt or `version > 3` files lock safely (`providerSettingsLocked = true`) without overwrite or clearing `chromeUncertain` / `needsReview`.
+
+**Affected code paths to update in WP 11.3–11.6:**
+- `packages/contracts/src/setup.ts` & `packages/contracts/src/computer.ts`: schema v3 parser, 14 Cohere `speechLanguages`, `speechProvider` / `reasoningProvider` fields, backward-compatible `SetupState`.
+- `apps/desktop/src/main/provider-store.ts`: v2 -> v3 migration and lock preservation.
+- `apps/desktop/src/main/voice.ts`: decouple `prepareSession()` / `finish()` (reads `speechProvider`) from `test()` (reads `reasoningProvider`).
+- `apps/desktop/src/main/speech-preview.ts`: select `GeminiLiveSpeech` only when `speechProvider === "gemini_live"`; use `System.Speech` provisional captions for `cohere_nano`, `whisper_cpp`, and `managed`.
+- `apps/desktop/src/main/handsfree.ts` & `apps/desktop/src/main/index.ts`: update `idleNotice()`, `talk()`, and `companionState()` so missing reasoning does not block local speech + deterministic commands.
+- `apps/desktop/src/main/browser-controller.ts` & `apps/desktop/src/main/computer.ts`: route candidate/action decisions strictly via `reasoningProvider` (`managed` client, `ollama`, or `gemini`), refusing AI calls when `reasoningProvider === "deterministic"`.
+- `apps/desktop/src/main/managed-client.ts`: allow managed speech independently or together with managed selection per explicit user choice.
+- `apps/desktop/src/renderer/setup.tsx` & `computer.tsx`: General vs. Advanced UI and Onboarding screens.
+
+### 2. Isolated ASR Sidecar & Model Manager Flow
+
+```mermaid
+flowchart LR
+  Mic[Renderer 16kHz PCM16] --> Main[Electron Main: Voice / Handsfree]
+  Main -->|Provisional display| Preview[Latham.SpeechDetector.exe]
+  Main -->|Release / EOU PCM16| Worker[Isolated ASR Sidecar: transcribe.cpp + Koffi]
+  ModelMgr[ModelManager: %LOCALAPPDATA%/Latham] -->|Verified GGUF path| Worker
+  Worker -->|Final transcript| Router[Capability-Aware Intent Router]
+  Router -->|Simple command| Direct[Deterministic Policy & Executor]
+  Router -->|Complex goal| Reason[Reasoning Provider: Local / Gemini / None]
+  Reason --> Direct
+```
+
+- **Sidecar isolation (`WP 11.4`):** `LocalSpeechWorker` spawns an isolated child process loading `transcribe.cpp` + Koffi outside ASAR, converts PCM16 to float32 in memory (zero temp WAV files), supports warm residency with configurable idle unload (5 min default), and enforces generation-fenced Stop via `child.kill()` within `<= 250 ms`.
+- **Model Manager (`WP 11.5`):** Runs in Electron main only, verifies pinned manifest checksums (`SHA-256`) and exact byte sizes, validates disk space, prevents concurrent installs, and atomically moves weights into `%LOCALAPPDATA%\Latham\models\`. See [docs/model-management.md](model-management.md).
+- **Onboarding state (`WP 11.6`):** Gated inside Electron main (`onboardingComplete` + `computer.agreementAccepted` + `ModelManager` state). No microphone capture or desktop observation occurs until explicit step consent. See [docs/onboarding.md](onboarding.md).

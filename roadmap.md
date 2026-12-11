@@ -1,8 +1,8 @@
 # Latham Roadmap
 
-**Updated:** November 2, 2026\
-**Status:** Phases 0–9 retain their published scope; Phase 10A–10C have a working implementation preview. Phase 10D physical voice, broader native-app and display acceptance is open. Billing is disabled; other platforms and public launch remain gated.\
-**Companion specification:** [Latham_Design_Document.md](Latham_Design_Document.md), version 1.23.
+**Updated:** December 11, 2026\
+**Status:** Phases 0–9 retain their published scope; Phase 10A–10C have a working implementation preview. Phase 10D physical voice, broader native-app and display acceptance is open. **Phase 11 (Consumer-Ready Setup and Local Speech Infrastructure)** and Phases 12–15 are planned; implementation has not started. Billing is disabled; other platforms and public launch remain gated.\
+**Companion specification:** [Latham_Design_Document.md](Latham_Design_Document.md), version 1.24.
 
 **Current product direction:** the owner clarified that Latham should be a
 universal voice-driven Windows assistant: observe the app/screen, use AI to
@@ -24,7 +24,7 @@ bars, input-driven microphone feedback and orbiting processing dots. Setup and
 advanced controls are a separate window. Each companion activation authorizes
 one command; continuous hands-free remains a separate opt-in.
 The companion also supports holding both mouse buttons to listen and releasing either button to
-process with the microphone off; ordinary Ctrl chords discard capture. See
+process with the microphone off; quick taps, key presses, extra buttons, and scrolling discard capture. See
 [controls, implementation and acceptance](docs/companion.md). This UI refinement
 does not change the capability/release gates below.
 
@@ -40,6 +40,7 @@ does not change the capability/release gates below.
 | Latham-managed AI later | Phase 8 adds the optional hosted service/account experience. It does not block local/BYOK development. |
 | Independent implementation | Write Latham's own code and assets; select normal dependencies under suitable licenses and record their provenance. |
 | Universal Windows computer use is the primary target | Phase 10 adds a generic accessibility/vision and native-action loop; a browser extension is optional for that mode. The Chrome-first rows above record the delivered foundation. |
+| Consumer-ready local-first evolution | Phase 11 separates speech and reasoning providers, plans Cohere Transcribe 2 Nano local ASR via an isolated `transcribe.cpp` worker, adds automatic model management, guided onboarding, and Standard/Offline installers within a $0 infrastructure budget. See [Phase 11 specification](docs/phase11.md). |
 
 ## Milestone sequence
 
@@ -56,6 +57,11 @@ does not change the capability/release gates below.
 | 8 | Optional Latham-managed AI and commercial delivery | Stable core plus a separately reviewed service design |
 | 9 | Broader platform reach and ongoing compatibility | Stable Windows/browser/desktop contracts |
 | 10 | Universal Windows AI computer-use loop, independent of browser extension installation | Reuse voice/Stop foundations; add explicit desktop scope, generic observation/execution, model reasoning and cross-app acceptance |
+| 11 | Consumer-ready setup, independent providers, Cohere Nano local ASR, onboarding, Standard & Offline installers (planned) | Phase 10A–10C foundation; parallel 10D physical/native gates remain tracked separately |
+| 12 | Automatically managed local reasoning (`llama.cpp` sidecar, no manual Ollama setup) (planned) | Phase 11 |
+| 13 | Local vision and desktop understanding (planned) | Phase 12 + Phase 10D |
+| 14 | Broader Windows app compatibility, assistive tech, and mixed-DPI acceptance (planned) | Phase 10D + Phase 11 |
+| 15 | Trusted public distribution, code signing, auto-updates, and production release operations (planned) | Phase 11.11 + Owner licensing/signing decisions |
 
 Phases 0–9 establish the narrow current preview within their published acceptance limits. Phase 10 owns the missing universal Windows computer-use capability. The Chrome-first ordering records delivery history and is not a browser-extension prerequisite for the new route. Managed AI remains optional; public hosting and other platforms need not delay Windows computer use.
 
@@ -267,9 +273,38 @@ The universal Windows development route is implemented alongside the older narro
 
 ## Next milestone
 
-**Continue with native app coverage and the Calculator handoff.** Startup,
-shutdown, and extension-free Chrome have passed. Native fixture editing and
-stalled-operation Stop passed again. The cross-app run verified both edits and
-still needs to verify the Calculator handoff. Packaged Calculator launch and
-physical voice, privacy, and display acceptance remain open.
+**Immediate engineering track:**
+1. Continue resolving open [Phase 10D acceptance gates](#phase-10d-acceptance-checklist) (native window discovery/focus, Calculator handoff, physical voice, privacy, and display scaling).
+2. Begin **Phase 11 — Consumer-Ready Setup and Local Speech Infrastructure** (detailed work packages `11.1–11.12` and subsequent Phases `12–15` are specified in [docs/phase11.md](docs/phase11.md)).
+
+## Phase 11 — Consumer-Ready Setup and Local Speech Infrastructure (Planned)
+
+**Goal:** evolve Latham from a developer preview requiring manual runtimes, model files, and API keys into a local-first, voice-first Windows assistant that installs and runs like a polished consumer desktop app under a **$0 additional development and infrastructure budget**.
+
+**Status:** Specification and architecture documented (`2026-12-11`); implementation has not started. See [Phase 11 specification](docs/phase11.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
+
+| Work Package | Scope | Status |
+|---|---|---|
+| 11.1 | Upstream research and runtime feasibility (`CohereLabs/cohere-transcribe-2.0-nano` + `transcribe.cpp` spike) | Not started |
+| 11.2 | Hardware and speech performance benchmarking (Cohere Nano vs. Whisper vs. Gemini Live) | Not started |
+| 11.3 | Independent speech and reasoning provider architecture + settings migration | Not started |
+| 11.4 | Cohere Nano integration (isolated native ASR sidecar, warm residency, idle unload) | Not started |
+| 11.5 | Automatic model and runtime management (`ModelManager`, signed manifests, SHA-256 verification) | Not started |
+| 11.6 | Consumer onboarding wizard (Screens 1–5 + optional Screen 6) | Not started |
+| 11.7 | Simplified General Settings and collapsible Advanced Settings + live privacy banner | Not started |
+| 11.8 | Standard edition Windows NSIS packaging (~150–250 MB preliminary target) | Not started |
+| 11.9 | Offline edition Windows NSIS packaging (~700–850 MB preliminary target) | Not started |
+| 11.10 | Clean-machine acceptance testing (Standard, Offline, failure/recovery, physical mic) | Not started |
+| 11.11 | Security, privacy, and dependency/license provenance review | Not started |
+| 11.12 | Documentation alignment and release readiness | Not started |
+
+**Gate:** a clean Windows 10/11 user without Node.js, Python, Ollama, Git, or API keys can install either the Standard or Offline edition, complete onboarding, test their microphone, and execute deterministic local voice commands offline (after one-time download in Standard, or immediately in Offline) with zero temporary audio files, zero actions after cancellation, and zero regressions on existing verified safety guarantees. Trusted public distribution remains gated on resolving the Windows Authenticode signing blocker in [release-operations.md](docs/release-operations.md).
+
+## Phases 12–15 — Post-Phase 11 Consumer Roadmap (Planned)
+
+- **Phase 12 — Automatically managed local reasoning:** replace manual Ollama installation with an optional managed `llama.cpp` sidecar and resource-aware instruction models so complex commands work locally without developer setup ([details](docs/phase11.md#2-subsequent-consumer-milestones-phases-1215)).
+- **Phase 13 — Local vision and desktop understanding:** managed local multimodal vision (`mmproj` + Windows OCR) preserving password masking and coordinate confirmation.
+- **Phase 14 — Broader Windows app compatibility & accessibility:** expand verified app profiles, fix persistent OS focus limits, and complete Narrator/AT and physical mixed-DPI acceptance.
+- **Phase 15 — Trusted public distribution & release operations:** resolve source/distribution licensing, provision trusted Windows code signing (SignPath OSS or paid CA), enable verified updates, and optionally launch hosted managed AI if approved.
+
 [November 13 results](docs/evaluation.md#phase-10d-visual-and-browser-checks--november-13-2026)

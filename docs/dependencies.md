@@ -131,3 +131,19 @@ was added. [Official protocol](https://ai.google.dev/gemini-api/docs/live-api/li
 and [pricing](https://ai.google.dev/gemini-api/docs/pricing) were checked November
 2, 2026; a free-tier key passed synthetic streamed speech checks. This does not
 guarantee future availability, free access or physical-microphone accuracy.
+
+---
+
+## Researched Candidate Dependencies (Phase 11–12 Planned — NOT YET INSTALLED)
+
+The components below were researched against primary sources on **December 11, 2026** for planned Phase 11–12 work. **None of these packages, native binaries, or model weights are currently installed in `package.json`, `package-lock.json`, or packaged releases.**
+
+| Candidate Component | Inspected Version / Source | Declared License | Role & Distribution Obligations | Verification Required Before Adoption |
+|---|---|---|---|---|
+| **Cohere Transcribe 2 Nano** (`CohereLabs/cohere-transcribe-2.0-nano`) | Model card checked `2026-12-11` ([HF](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), [Cohere Docs](https://docs.cohere.com/docs/transcribe)) | **Apache-2.0** | Primary local ASR candidate (~456M params, 14 languages, no native streaming, no custom vocabulary hints). Redistributing weights (e.g., Offline edition or GitHub Release GGUF) requires preserving Apache 2.0 license text and attribution notices. | Verify reproducible GGUF conversion from official safetensors; benchmark WER/latency on target Windows CPU; pin exact SHA-256. |
+| **transcribe.cpp** (`handy-computer/transcribe.cpp`) | v0.6.0+ (`cohere_v2` backend, `bindings/typescript`) ([GitHub](https://github.com/handy-computer/transcribe.cpp)) | **MIT** (vendored `ggml`, `miniz` MIT) | Primary native ASR runtime candidate via official ESM + Koffi bindings in an isolated Latham child process. | Audit Windows x64 DLL + MSVC runtime dependencies, ASAR unpack layout, and `cohere_v2` CPU/Vulkan stability. |
+| **Koffi** (FFI addon used by `transcribe.cpp` TS binding) | Transitive via `transcribe.cpp` TS binding | **MIT** | Loads native `transcribe.cpp` DLLs in Node 22+ without per-Electron ABI recompilation. | Verify prebuilt `.node` binary provenance, ASAR unpacking, and crash-isolation boundary. |
+| **CrispASR** (`CrispStrobe/CrispASR`) | Checked `2026-12-11` ([GitHub](https://github.com/CrispStrobe/CrispASR)) | **MIT** | Secondary backup native C++ GGML ASR runtime (`--backend cohere`, Windows x64 AVX2 & legacy SSE2 zips). | Evaluate only if `transcribe.cpp` encounters accuracy, CPU baseline, or Vulkan stability blockers. |
+| **electron-builder** | Checked `2026-12-11` ([electron.build](https://www.electron.build/)) | **MIT** | Planned Windows NSIS packager (`perMachine: false`) for Standard and Offline editions. | Verify exact pinned version, clean NSIS LZMA build under 2 GB limit, and `asarUnpack` behavior. |
+| **llama.cpp / node-llama-cpp** (Phase 12 candidate) | Checked `2026-12-11` ([GitHub](https://github.com/ggml-org/llama.cpp)) | **MIT** | Deferred Phase 12 candidate for automatically managed local reasoning (replacing manual Ollama setup). | Benchmark small Apache-2.0/permissive instruction models for JSON schema reliability and RAM impact in Phase 12. |
+| **Hugging Face `transformers`** | Checked `2026-12-11` ([GitHub](https://github.com/huggingface/transformers)) | **Apache-2.0** | Developer-only reference implementation for GGUF conversion parity checks; **excluded from consumer installations**. | Use only in offline/CI conversion & parity scripts. |

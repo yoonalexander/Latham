@@ -11,8 +11,8 @@ Image-coordinate clicks ask separately. No separate review window is opened.
 Physical voice, broader native-app and display acceptance remains open; see
 [universal desktop setup and limits](docs/universal-desktop.md).
 It opens as a tiny, transparent three-bar companion beside your cursor. Hold
-**Ctrl** to speak one command and release to process it with the microphone off.
-Quick taps and Ctrl chords discard capture; **Ctrl+Alt+Space** remains a toggle
+**left and right mouse buttons** together for 250 ms to speak one command and release either button to process it with the microphone off.
+Quick taps, key presses, extra buttons, and scrolling discard capture; **Ctrl+Alt+Space** remains a toggle
 alternative. Silent dots become input-driven bars,
 then orbit while the task runs, and return to idle bars when it finishes.
 Gemini key mode now streams live words and final transcription through one
@@ -36,10 +36,19 @@ push-to-talk dictation, guarded correction/undo, verified search/video/filter
 navigation, Gemini or local AI, remembered permissions and physical Stop.
 See [bounded workflows](docs/phase7.md), [website coverage and restrictions](docs/phase6.md), [visual setup](docs/phase5.md), [hands-free setup](docs/phase4.md), [desktop setup](docs/phase3.md) and [the Chrome support matrix](docs/phase2.md) for exact operations and limits.
 
-Phases 0–7, **local Phase 8** and the **Windows Phase 9 milestone** are implemented as an **unsigned Windows developer preview**. It is not a
-signed installer or a promise of arbitrary-app/site support. Hands-free is optional
+Phases 0–7, **local Phase 8** and the **Windows Phase 9 milestone** are implemented as an **unsigned Windows developer preview**, alongside the Phase 10A–10C universal preview. It is not a
+signed installer, does not yet ship consumer Standard/Offline installers or Cohere Transcribe 2 Nano integration, and is not a promise of arbitrary-app/site support. Hands-free is optional
 and starts disabled; recognition misses and false stops remain possible. The whole-project plan is in
 [roadmap.md](roadmap.md).
+
+## Planned consumer direction (Phase 11+, not yet implemented)
+
+Latham is planned to evolve into a local-first, zero-configuration consumer Windows assistant ([Phase 11 plan](docs/phase11.md)) featuring:
+- **Standard** and self-contained **Offline** Windows installers (no Node.js, Python, Ollama, Git, or API keys required for ordinary usage).
+- On-device speech recognition targeting **Cohere Transcribe 2 Nano** in an isolated native runtime, independent of optional cloud/local AI reasoning providers.
+- Guided first-launch onboarding, automatic SHA-256-verified model setup, and simplified consumer settings.
+
+*Note: Only the developer-preview workflow below is currently implemented in this repository.*
 
 The separate legacy thumbnail visual tool is off by default and copies only
 approved public thumbnail assets. Universal mode has its own explicit consent
@@ -181,6 +190,10 @@ Never put API keys in tracked files, renderer code, or extension storage.
 
 - [Technical design](Latham_Design_Document.md)
 - [Whole-project roadmap](roadmap.md)
+- [Phase 11 consumer-ready plan](docs/phase11.md)
+- [Consumer onboarding UX spec](docs/onboarding.md)
+- [Model & runtime management spec](docs/model-management.md)
+- [Standard & Offline distribution spec](docs/distribution.md)
 - [Implemented architecture](docs/architecture.md)
 - [Decision index](docs/decisions.md)
 - [Threat boundaries and remaining scope](docs/threat-model.md)
