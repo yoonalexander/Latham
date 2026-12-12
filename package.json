@@ -29,6 +29,11 @@
     "setup:browser": "playwright install chromium && node scripts/setup-browser.mjs",
     "test:providers": "node scripts/evaluate-providers.mjs --model=qwen2.5:1.5b",
     "test:detectors": "node scripts/build-host.mjs && powershell.exe -NoProfile -File scripts/generate-detector-fixtures.ps1 && node scripts/evaluate-detectors.mjs",
+    "speech:setup": "node scripts/setup-local-speech-runtime.mjs",
+    "speech:fixtures": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/generate-speech-benchmark-corpus.ps1 && node scripts/build-speech-benchmark-corpus.mjs",
+    "speech:benchmark": "node scripts/run-speech-benchmark-matrix.mjs",
+    "speech:lifecycle": "node scripts/evaluate-local-speech-lifecycle.mjs",
+    "speech:safety": "node scripts/evaluate-local-speech-safety.mjs",
     "package:preview": "npm run build && node scripts/package-preview.mjs",
     "test:visual": "npm run build && powershell.exe -NoProfile -File scripts/generate-visual-fixtures.ps1 && playwright test --project=chrome-and-fixture --no-deps --grep visual"
   },

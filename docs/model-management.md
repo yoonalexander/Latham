@@ -1,8 +1,10 @@
 # Local Speech, Native Runtime & Model Management Specification
 
-**Status:** Researched architecture and specification (Phase 11, Work Packages 11.1–11.5). **Not yet implemented.**  
-**Access & verification date:** December 11, 2026.  
+**Status:** Feasibility, runtime and model selection evidenced (WP 11.1–11.2, 2026-12-12). **ModelManager, download/verify and the production speech provider remain unimplemented.**  
+**Access & verification date:** December 11–12, 2026.  
 **Related documents:** [Phase 11 Roadmap](phase11.md), [Architecture](architecture.md), [Dependencies](dependencies.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
+
+Pinned machine-readable provenance for everything below lives in [`scripts/local-speech-manifest.mjs`](../scripts/local-speech-manifest.mjs); `node scripts/setup-local-speech-runtime.mjs --verify` re-checks all 34 artifacts.
 
 ---
 
@@ -26,9 +28,11 @@ All specifications below were checked against primary sources on **2026-12-11**:
 | Custom Vocabulary / Prompts | **NOT SUPPORTED** (no free-form prompts, keyword hints, or bias lists) | [Cohere Docs](https://docs.cohere.com/docs/transcribe) — **Verified discrepancy** |
 | Max Audio Duration | Hosted API caps at 25 MB; local `transformers` / `ggml` supports long audio via chunking/memory bounds; Latham caps utterances at 15 s (commands) / 30 s (dictation) | [Cohere Docs](https://docs.cohere.com/docs/transcribe) — **Verified** |
 | Raw BF16 Safetensors Size | ~0.91 GB (~942 MB) | [HF Repo](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) — **Verified** |
-| GGUF Q8_0 Size | ~481–528 MB depending on converter/quantizer packaging (`handy-computer`: ~528 MB; `cstr`: ~481 MB) | [HF GGUF](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) — **Verified estimate** |
-| GGUF Q4_K_M / Q5_K_M Size | Q4_K_M < 300 MB (~270–300 MB); Q5_K_M ~350–380 MB | Community GGUF repos — **Preliminary estimate** |
-| RAM / VRAM Requirement | ~1 GB weights + runtime KV/activations (~2 GB free RAM headroom recommended for Q8_0) | [HF / model analysis](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) — **Preliminary estimate** |
+| GGUF Q8_0 Size | **527,797,280 B (503.4 MiB)**, SHA-256 `2afb16bc…8bcd89` | `handy-computer/cohere-transcribe-2.0-nano-gguf@e964315c…` — **Verified, downloaded and hashed** |
+| GGUF Q5_K_M Size | **385,788,960 B (367.9 MiB)**, SHA-256 `b4777c48…c286f` | same repository — **Verified, downloaded and hashed** |
+| GGUF Q4_K_M Size | **334,728,224 B (319.2 MiB)**, SHA-256 `96685bb5…bcf81` | same repository — **Verified, downloaded and hashed** |
+| RAM / VRAM Requirement | **Measured** peak working set for the whole worker process: Q8_0 582 MB (CPU) / 295 MB (Vulkan-resident); Q5_K_M 448 MB / 163 MB; Q4_K_M 400 MB / 163 MB. Vulkan keeps the weights in device memory and drops host RSS. | 117-clip matrix, `scripts/evaluate-local-speech.mjs` — **Measured** |
+| Model conversion revision | GGUF metadata names conversion commit `f99c59783033a47d6258fc658ed64b6e5be9c2de`; the model repo HEAD at audit time was `bb5db01cc62986c11ea68c7e141ca95a262cc35b`. Both are pinned in the manifest; the discrepancy is recorded rather than papered over. | HF `paths-info` / GGUF header — **Verified discrepancy** |
 | API Key / Recurring Fees | None for local inference ($0) | Apache 2.0 local weights — **Verified** |
 
 ### 1.2 Critical Discrepancies & Implications for Latham
@@ -37,7 +41,9 @@ All specifications below were checked against primary sources on **2026-12-11**:
 2. **Language Map Expansion:** Latham's current `speechLanguages` (`en, es, fr, de, it, pt, ko, ja, zh, auto`) lacks 5 of Cohere's 14 languages: Arabic (`ar`), Greek (`el`), Dutch (`nl`), Polish (`pl`), and Vietnamese (`vi`). Expanding `speechLanguages` requires updating `packages/contracts/src/setup.ts` and ensuring `SpeechDetector.cs` preview degrades gracefully when a Windows `System.Speech` recognizer for one of those languages is absent.
 3. **Short-Utterance Language Rule:** Most Latham voice commands are 1–3 seconds (`"Open Notepad"`, `"Scroll down"`). Because Cohere recommends explicit language selection for audio under 4 seconds, Latham should default to the user's configured language (`en` by default) rather than `auto` unless the user explicitly chooses multilingual auto-detection.
 4. **Command vs. Dictation Modes:** Use **Verbatim** mode for command execution (predictable literal phrasing for deterministic command parsers) and offer **Clean** mode as an opt-in setting for field-bound dictation.
-5. **Latency Unknowns:** Cohere's published throughput figures (>20,000x real-time) reflect high-end batched GPU runs, not single-utterance Windows laptop CPU latency. Adoption as Latham's default local engine is gated on Phase 11.2 same-machine benchmarks against `whisper.cpp` `base.en` and `GeminiLiveSpeech`.
+5. **Measured Latency (Resolved):** On the benchmark machine (Ryzen 7 5800X, 32 GB, RTX 5060) Q5_K_M finishes a warm short command in **25 ms p50 / 40 ms p95 on Vulkan** and **119 ms p50 / 213 ms p95 on CPU**, against whisper.cpp `base.en` at 784 ms p50 / 945 ms p95. The p95 < 500 ms target is met on both paths with a wide margin; cold model load is 0.44 s (CPU) / 0.77 s (Vulkan). See [Evaluation §Phase 11.2](evaluation.md#phase-112--speech-benchmark-evidence).
+6. **Silence Is Out of Distribution:** Digital silence and noise-only probes produce plausible sentences (`"I'm not sure."`, `"And then we have the, the, the, the, the"`) in 3 of 5 probes. Any production wiring MUST gate on measured energy (the harness shows a 0.002 RMS floor suppresses all silence hallucinations without touching quiet speech) or a real VAD before inference. This is a correctness requirement, not a tuning preference.
+7. **Homophones & Proper Nouns:** Command intent accuracy reaches exactly the 95.0% target, and the remaining misses are homophones (`write` → `"Right subject, quarterly plan."`) and proper nouns (`Latham` → `"Later."`, `Canmore` → `"Ken Moore"`). Vocabulary biasing cannot fix these — there is no prompt/word-list API — so the deterministic command grammar must tolerate known homophones instead.
 
 ### 1.3 Live Captions Architecture (Non-Streaming Engine)
 
@@ -62,7 +68,7 @@ Evaluated December 11, 2026 against primary repository sources:
 | **Windows ARM64** | GGML CMake CPU builds possible; prebuilt Koffi/DLL packaging unverified | ARM64 supported in project (Linux/macOS prebuilt; Win ARM64 buildable) | Buildable | Python/PyTorch wheel dependent |
 | **Optional GPU** | Vulkan, CUDA, HIP | Vulkan, CUDA | Vulkan, CUDA | CUDA |
 | **Quantizations** | GGUF (`F16`, `Q8_0`, `Q5_K_M`, `Q4_K_M`, etc.) | GGUF / GGML | GGML (`Q8_0`, `Q5_0`, etc.) | Safetensors (`bf16`/`fp16`/bitsandbytes) |
-| **Binary Size (CPU)** | ~2–8 MB (DLLs + Koffi addon, no Python) | ~5–15 MB standalone CLI/server | ~3.8 MB (`whisper-cli.exe` CPU ZIP) | Multi-GB (Python + PyTorch) |
+| **Binary Size (CPU)** | **Measured 56,750,723 B (54.1 MiB) installed with Vulkan** (13 DLLs + `koffi.node`); CPU-only dispatch drops `ggml-vulkan.dll` (43,355,648 B) to ~14 MB; Koffi addon adds 1,357,312 B. The earlier ~2–8 MB estimate was wrong. | ~5–15 MB standalone CLI/server | ~3.8 MB (`whisper-cli.exe` CPU ZIP) | Multi-GB (Python + PyTorch) |
 | **Electron / TS Integration** | **Official TS binding** (`bindings/typescript`, ESM + Koffi N-API) | CLI or HTTP server (`crispasr-server`); no official TS binding | CLI child process (`whisper-cli.exe`) | Subprocess / local server |
 | **Persistent Model Loading** | **Yes** (in-process/sidecar model handle) | Yes (via `crispasr-server`) | No (CLI reloads per utterance) | Yes (via Python server) |
 | **In-Memory Audio** | **Yes** (`16 kHz float32` PCM buffer) | Via HTTP/stdin WAV/PCM | Via stdin WAV (`-f -`) | Via Python arrays |
@@ -86,6 +92,24 @@ Evaluated December 11, 2026 against primary repository sources:
 - Preserves backward compatibility for existing users with saved Whisper `.bin` paths.
 - Provides a lightweight fallback (`base.en` ~142 MiB / `tiny.en` ~78 MB) for low-RAM PCs (< 8 GB) or CPUs lacking AVX2 if Cohere Nano exceeds acceptable latency/memory thresholds.
 
+### 2.4 Verified Runtime Artifacts and Install Path
+
+The prototype was built against the official npm distribution rather than a hand-compiled tree:
+
+| Component | Pinned version | License | Size / integrity |
+|---|---|---|---|
+| `transcribe-cpp` (ESM + Koffi binding) | `0.6.0` | MIT | npm integrity `sha512-tWm0W3i+…` |
+| `@transcribe-cpp/win32-x64-cpu-vulkan` (native payload) | `0.6.0` | MIT | npm integrity `sha512-G9em/adZ…` |
+| `koffi` FFI runtime | `3.5.0` | MIT | npm integrity `sha512-1csUJlk/…` |
+| `transcribe.cpp` release tarball | tag `v0.6.0`, commit `fcdf11ce393741db1bf7a84c9d3b6d74c6684866` | MIT | `transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz`, 18,044,508 B, SHA-256 `d3060422…ab453f` |
+| CrispASR (documented backup, not installed) | latest `v0.8.59` | MIT | — |
+
+Runtime contract as actually used: `TranscribeModel.load(path, { device | backend: "auto" })`, `model.createSession({ nThreads })`, `session.run(Float32Array, { language, timestamps: "none", transcriptStyle, signal })`. The binding reports `supportsVocabulary: false`, `maxAudioMs: 0` (host-enforced bound required), 14 languages, and `maxTimestampKind: "word"`.
+
+**Clean-machine prerequisite:** the prebuilt DLLs link the Microsoft Visual C++ 2015–2022 x64 runtime (`vcruntime140.dll` ≥ 14.40 and `msvcp140.dll`). The installer must check for it and either bundle the redistributable or fail with actionable guidance; this is not optional on a fresh Windows image.
+
+**Setup and verification:** `node scripts/setup-local-speech-runtime.mjs` installs the pinned packages and models under `.test-artifacts/local-ai/` (gitignored) and writes `.test-artifacts/phase11-runtime-provenance.json`; adding `--verify` re-hashes all 34 artifacts without downloading. Production install locations are still the ModelManager paths in §4.2.
+
 ### 2.3 Persistent ASR Sidecar Lifecycle
 
 ```text
@@ -96,26 +120,29 @@ Evaluated December 11, 2026 against primary repository sources:
     +<--(Idle timeout: 5m default / Unload)--- [Unloaded] <---(Stop/kill)-- [Inferring]
 ```
 
-- **IPC transport:** Length-prefixed binary/JSON frames or Node IPC between Electron `main` and the ASR worker. Audio passes as bounded in-memory `Int16Array` -> `Float32Array` (`16 kHz`, mono, `<= 30 s` / `960,000` bytes PCM16). **Zero temporary WAV or transcript files.**
+- **IPC transport:** Length-prefixed binary/JSON frames or Node IPC between Electron `main` and the ASR worker. Audio passes as bounded in-memory `Int16Array` -> `Float32Array` (`16 kHz`, mono, `<= 30 s` / `960,000` bytes PCM16). **Zero temporary WAV or transcript files.** The prototype uses newline-delimited JSON with a 540,544-byte frame ceiling derived from the 30 s PCM bound, so a valid maximum-length utterance is never mistaken for a framing fault.
 - **Generation fencing:** Every transcription request carries `turnId`. If the user presses `Ctrl+Alt+.` or closes capture during inference:
-  1. Main increments `turnId`, rejects any pending promise immediately, and sends `cancel` to the worker.
-  2. If the worker does not acknowledge cancellation within `250 ms` (or is mid-compute without cooperative abort), main kills the worker process (`SIGKILL` / TerminateProcess) and marks it unloaded (restarting lazily on the next command).
-- **Idle memory unload:** Configurable in Advanced Settings (`Immediate`, `2 min`, `5 min` [default], `15 min`, `Never`). Unloading frees ~0.7–1.2 GB RAM when the user stops issuing voice commands.
-- **No mic authority:** The ASR worker has zero microphone access, zero network access, and zero OS/UIA execution authority.
+  1. Main increments the generation, rejects the pending promise synchronously, and sends `cancel` to the worker. A late result is then discarded by turn id and can never resolve a cancelled turn.
+  2. If the worker does not acknowledge cancellation within `250 ms`, main terminates the process (`TerminateProcess`) and marks it unloaded, restarting lazily on the next command.
+  3. **Measured behaviour:** on CPU the cooperative abort lands inside the fence (50/50 cancelled turns rejected, zero resolutions, no stale text); mid-inference cancellation on Vulkan can miss the fence because native compute is not interruptible, so the hard-kill path is the reliable stop there. Cancelling during model load terminates the loader rather than leaving a half-loaded model resident.
+- **Idle memory unload:** Configurable in Advanced Settings (`Immediate`, `2 min`, `5 min` [default], `15 min`, `Never`). Measured: a 1.5 s window unloads within ~1.5 s and a 60 s window at 60.2 s, both reclaiming the process (Q5_K_M warm worker ≈120 MB; the benchmark's 448 MB peak includes load-time pages). The next command reloads in 0.48–0.76 s.
+- **Two unload modes (both measured):** `terminate: true` returns every byte to the OS; `terminate: false` disposes the model inside the same process (RSS 120 → 116 MB) and reloads faster than a respawn. The production default is a policy decision for WP 11.4, not a prototype assumption.
+- **No mic authority:** The ASR worker has zero microphone access, zero network access, and zero OS/UIA execution authority. The manager is a plain Node child process, not an Electron `utilityProcess`, so the experimental runtime never loads into the Electron main process.
 
 ---
 
 ## 3. Hardware Compatibility Matrix
 
-Measured minimum/recommended specs must be validated in Phase 11.2 before publishing consumer claims. Current engineering targets:
+Measured on the WP 11.2 benchmark machine (Ryzen 7 5800X, 8C/16T, 32 GB, RTX 5060, Windows 11 26300). Rows marked **measured** reflect that machine; the remaining targets still need clean-machine confirmation in WP 11.10.
 
 | Dimension | Baseline Target (CPU-only) | Recommended Target | Unsupported / Fallback Path |
 |---|---|---|---|
 | **OS** | Windows 10 (22H2+) / Windows 11 x64 | Windows 11 x64 | macOS / Linux / Windows 7/8 unsupported; Windows ARM64 deferred until native DLL/Koffi validation |
-| **CPU ISA** | x64 with AVX2 (standard 2015+ Intel/AMD) | 6+ logical cores, AVX2 | Non-AVX2 CPUs (SSE2-only) require baseline build or automatic offer of lightweight Whisper / Cloud |
-| **System RAM** | 8 GB (with Q8_0/Q5_K_M + idle unload; no concurrent local LLM) | 16 GB+ (allows concurrent local reasoning in Phase 12) | < 8 GB RAM: warn and recommend `Whisper tiny.en/base.en` or Cloud |
-| **Free Disk Space** | 2 GB free (Standard install + Q8_0 model + atomic staging) | 4 GB+ free | Blocked cleanly with actionable disk-space error before download |
-| **GPU (Optional)** | None required (CPU baseline) | Vulkan 1.2+ (NVIDIA, AMD, Intel Arc/Iris Xe) or CUDA | GPU disabled by default until Phase 11.2 proves stability across drivers; auto-fallback to CPU worker on GPU init failure |
+| **CPU ISA** | x64 with AVX2 (standard 2015+ Intel/AMD) | 6+ logical cores, AVX2 | Non-AVX2 CPUs (SSE2-only) require baseline build or automatic offer of lightweight Whisper / Cloud. The runtime ships per-microarchitecture `ggml-cpu-*.dll` variants down to `sse42`, but only the AVX2-class paths were benchmarked. |
+| **System RAM** | 8 GB (Q5_K_M peak 448 MB worker RSS; no concurrent local LLM) | 16 GB+ (allows concurrent local reasoning in Phase 12) | < 8 GB RAM: warn and recommend `Whisper tiny.en/base.en` or Cloud |
+| **Free Disk Space** | 2 GB free (Standard install + Q5_K_M 386 MB + runtime 57 MB + atomic staging) | 4 GB+ free | Blocked cleanly with actionable disk-space error before download |
+| **GPU (Optional)** | None required (CPU baseline, measured 213 ms p95 warm) | Vulkan 1.2+ — measured 40 ms p95 warm with Q5_K_M on RTX 5060 | GPU stays off by default until WP 11.2/11.3 driver coverage is wider; auto-fallback to the CPU path on GPU init failure |
+| **Native runtime prerequisite** | Microsoft Visual C++ 2015–2022 x64 runtime (`vcruntime140.dll` ≥ 14.40) | same, bundled or preflighted | Missing redistributable must block with guidance, never crash on load |
 
 ---
 
@@ -141,7 +168,7 @@ Latham currently persists settings and DPAPI secrets in Electron `app.getPath("u
 %LOCALAPPDATA%\Latham\                # Heavy local AI assets (excluded from Roaming profile)
 ├── models\
 │   ├── cohere-transcribe-2-nano\
-│   │   └── cohere-transcribe-2.0-nano-Q8_0.gguf
+│   │   └── cohere-transcribe-2.0-nano-Q5_K_M.gguf   # default; Q4_K_M fallback
 │   └── whisper\
 │       └── ggml-base.en.bin          # Optional fallback model
 ├── downloads\                        # Partial `.part` files + staging during atomic install
@@ -164,29 +191,28 @@ Latham currently persists settings and DPAPI secrets in Electron `app.getPath("u
   "manifestVersion": 1,
   "components": [
     {
-      "id": "cohere-transcribe-2-nano-q8_0",
+      "id": "cohere-transcribe-2-nano-q5_k_m",
       "type": "asr-model",
       "engine": "cohere_v2",
-      "quantization": "Q8_0",
-      "version": "2.0.0-q8_0-rev1",
+      "quantization": "Q5_K_M",
+      "version": "2.0.0-q5_k_m-rev1",
       "os": "win32",
       "arch": "x64",
       "minRamMb": 4096,
       "requiresAvx2": true,
       "sources": [
-        "https://github.com/yoonalexander/Latham/releases/download/models-v1/cohere-transcribe-2.0-nano-Q8_0.gguf",
-        "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/<PINNED_COMMIT_SHA>/cohere-transcribe-2.0-nano-Q8_0.gguf"
+        "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q5_K_M.gguf"
       ],
-      "expectedBytes": 0,
-      "sha256": "<PINNED_64_HEX_SHA256>",
+      "expectedBytes": 385788960,
+      "sha256": "b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f",
       "license": "Apache-2.0",
       "requiredRuntimeVersion": "transcribe-cpp-0.6.0",
-      "installRelativePath": "models/cohere-transcribe-2-nano/cohere-transcribe-2.0-nano-Q8_0.gguf"
+      "installRelativePath": "models/cohere-transcribe-2-nano/cohere-transcribe-2.0-nano-Q5_K_M.gguf"
     }
   ]
 }
 ```
-*(Placeholder `<PINNED_...>` values must be populated from verified build/conversion artifacts in Phase 11.1/11.2 before enabling downloads.)*
+These are the real, verified values — `sha256` and `expectedBytes` are exactly what `scripts/setup-local-speech-runtime.mjs --verify` checks on disk. Q4_K_M (`334,728,224 B`, SHA-256 `96685bb5…`) is the constrained-machine entry; Q8_0 (`527,797,280 B`, SHA-256 `2afb16bc…`) shipped no measurable accuracy gain over Q5_K_M in WP 11.2 and is therefore not the default.
 
 ### 4.4 Download, Verification & Lifecycle Guarantees
 

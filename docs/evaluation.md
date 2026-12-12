@@ -1,32 +1,107 @@
 # Evaluation and acceptance
 
-## Phase 11 Benchmark & Clean-Machine Acceptance Plan (Proposed — Not Yet Executed)
+## Phase 11.1 — Runtime feasibility evidence (2026-12-12)
 
-*All Phase 11 latency, accuracy, and installer-size numbers below are **proposed engineering targets**, not measured outcomes. No Cohere Transcribe 2 Nano benchmark or clean-machine installer run has been executed yet.*
+Executed on the named benchmark machine, not a proposal: Windows 11 Pro 10.0.26300 x64, AMD Ryzen 7 5800X (8C/16T), 32 GB RAM, NVIDIA RTX 5060 (Vulkan reports 8.5 GB total / 7.7 GB free), Node.js v24.13.0.
 
-### 1. Speech & Hardware Benchmark Matrix (WP 11.2)
+**Verified components.** `transcribe.cpp` tag `v0.6.0` (commit `fcdf11ce393741db1bf7a84c9d3b6d74c6684866`), npm `transcribe-cpp@0.6.0` + `@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0` + `koffi@3.5.0`, all MIT. Model GGUF from `handy-computer/cohere-transcribe-2.0-nano-gguf@e964315c3683c5c767418452ccce0819f455ac11`, converted from `CohereLabs/cohere-transcribe-2.0-nano@f99c59783033a47d6258fc658ed64b6e5be9c2de` (the repo HEAD at audit time was `bb5db01c…`; the discrepancy is recorded in the manifest, not hidden). Every artifact was downloaded and hashed locally:
 
-Reuse and extend `scripts/evaluate-speech.mjs` with identical 16 kHz mono audio fixtures across **Cohere Transcribe 2 Nano** (`Q8_0`, `Q5_K_M`, `Q4_K_M`), **whisper.cpp** (`base.en`, `tiny.en`), and **Gemini Live** (`gemini-3.5-transcribe-live`), reporting **synthetic TTS fixtures separately from physical microphone recordings**:
-
-| Metric | Proposed Target | Measurement Scope |
+| Artifact | Bytes | SHA-256 (first 8 / last 6) |
 |---|---|---|
-| Additional recurring speech inference fees | `$0` | Local inference only |
-| Manual dependency / API key setup | `0` | Clean Windows profile |
-| Warm short-command latency (speech-end -> final transcript) | `p95 < 500 ms` preferred (`< 1,000 ms` max) | Warm sidecar, CPU baseline & optional Vulkan split |
-| Command recognition accuracy | `>= 95%` on representative command corpus; `>= whisper.cpp base.en` | Separate synthetic vs. physical-mic WER & intent accuracy |
-| Idle CPU / resident memory | Near `0%` CPU idle; measure RAM loaded vs. unloaded | Confirm configurable idle unload frees model RAM |
-| Privacy & cancellation invariants | `0` bytes uploaded locally; `0` temp audio files; `0` post-cancel dispatches | Verified via filesystem watcher, network stub, and executor fence |
+| Runtime payload (13 DLLs, Vulkan included) | 56,750,723 | per-file hashes in `scripts/local-speech-manifest.mjs` |
+| `koffi.node` | 1,357,312 | — |
+| Q8_0 GGUF | 527,797,280 | `2afb16bc…8bcd89` |
+| Q5_K_M GGUF | 385,788,960 | `b4777c48…c286f` |
+| Q4_K_M GGUF | 334,728,224 | `96685bb5…bcf81` |
 
-Required test strata:
-1. Cold-start model load latency vs. warm inference latency vs. end-of-speech to verified deterministic action (`Open Notepad`).
-2. Peak RSS/working-set RAM and CPU% (including concurrently with Windows `SpeechDetector.exe` stop detector and later concurrent Phase 12 reasoning).
-3. Physical microphone edge cases: background speech/noise, quiet speech, proper names (`"Latham"`), rapid consecutive commands, silence/non-speech hallucinations, and spot checks across Cohere's 14 supported languages.
+`node scripts/setup-local-speech-runtime.mjs --verify` re-hashes 34 artifacts without network access. **The earlier 2–8 MB runtime estimate in this document set was wrong**: a Vulkan-capable Windows payload is ~57 MB installed, ~14 MB CPU-only.
 
-### 2. Clean-Machine Installation Acceptance Plan (WP 11.10)
+**Multilingual reference audio.** The 14 FLEURS clips published with the Cohere model (CC-BY-4.0, one ~10 s human recording per supported language, SHA-256 pinned) were transcribed in memory with Q5_K_M on CPU. Scoring is character error rate (defined for zh/ja/ko where whitespace word segmentation is not) with word error rate alongside for space-delimited languages:
 
-Execute on a clean Windows 10/11 VM or fresh machine profile with **zero Node.js, Python, PyTorch, Git, Ollama, or API keys installed**:
+| Language | CER | Language | CER |
+|---|---|---|---|
+| en | 0.0% | it | 0.0% |
+| de | 0.0% | pt | 0.0% |
+| es | 0.0% | fr | 0.9% |
+| el | 0.0% | nl | 2.2% |
+| ko | 4.0% | ar | 4.0% |
+| vi | 6.8% | zh | 10.0% |
+| ja | 12.5% | pl | 16.3% |
 
-- **Standard Edition (Online):** Install without UAC elevation -> verify no developer tools required -> complete Onboarding Screens 1–5 -> approve ~528 MB download -> observe real byte progress & SHA-256 verification -> pass mic RMS + test recording -> run `"Open Notepad"` locally -> restart Latham -> confirm model is retained without re-download -> disconnect network -> verify local speech + deterministic commands continue offline.
+Mean CER **4.1%**, mean WER **5.1%**, p50 **501 ms**, p95 **616 ms** for 10-second utterances on CPU (`scripts/evaluate-local-speech-languages.mjs`, report `.test-artifacts/speech-benchmark/languages-Q5_K_M-cpu.json`). These are real human recordings, unlike the English command corpus below, but they are 10-second sentences, not short commands.
+
+**Scope honesty:** this proves the runtime loads, runs offline, processes bounded in-memory PCM, and handles all 14 advertised languages. It does **not** prove physical-microphone accuracy, installer behaviour, or production integration — none of those were attempted.
+
+## Phase 11.2 — Speech benchmark evidence (2026-12-12)
+
+### Corpus and method
+
+117 clips derived from 56 locally synthesized SAPI recordings: **80 commands** (16 phrases × clean/quiet/background-noise variants, Zira and David voices), **16 dictation sentences**, **16 proper-name utterances** (`Latham`, `Canmore`, `OpenAI`, …), **3 digital-silence probes**, and **2 noise-only probes**. Every clip is 16 kHz mono PCM16 in memory; no temporary audio or transcript files are written. The corpus is regenerated by `npm run speech:fixtures`; reports are written under `.test-artifacts/speech-benchmark/`.
+
+**This is synthetic TTS evidence, not physical-microphone evidence.** It measures engine accuracy and latency against known text; it cannot capture room acoustics, microphone arrays, or real disfluency.
+
+### Measured matrix
+
+Eight configurations, the same 117 clips, 4 threads, cold repeats = 5 (`npm run speech:benchmark`, report `.test-artifacts/speech-benchmark/summary.md`):
+
+| engine | model | device | cold p50 | warm p50 | warm p95 | commands p95 | command WER | names WER | intent | hallucinations | with 0.002 gate | peak RSS |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| transcribe | Q8_0 | cpu | 491 ms | 131 ms | 275 ms | 182 ms | 3.2% | 56.3% | 93.8% | 3/5 | 0/5 | 582 MB |
+| transcribe | Q5_K_M | cpu | 439 ms | 119 ms | 213 ms | 159 ms | 2.7% | 56.3% | 95.0% | 3/5 | 0/5 | 448 MB |
+| transcribe | Q4_K_M | cpu | 428 ms | 108 ms | 198 ms | 140 ms | 2.1% | 56.3% | 95.0% | 3/5 | 0/5 | 400 MB |
+| transcribe | Q8_0 | auto (Vulkan) | 881 ms | 25 ms | 42 ms | 30 ms | 3.2% | 56.3% | 93.8% | 3/5 | 0/5 | 160 MB |
+| transcribe | Q5_K_M | auto (Vulkan) | 765 ms | 25 ms | 40 ms | 30 ms | 2.7% | 56.3% | 95.0% | 3/5 | 0/5 | 163 MB |
+| transcribe | Q4_K_M | auto (Vulkan) | 740 ms | 24 ms | 41 ms | 29 ms | 2.1% | 56.3% | 95.0% | 3/5 | 0/5 | 163 MB |
+| whisper.cpp | base.en | cpu | n/a | 784 ms | 945 ms | 843 ms | 3.2% | 56.3% | 93.8% | 5/5 | 2/5 | 296 MB |
+| whisper.cpp | tiny.en | cpu | n/a | 423 ms | 515 ms | 503 ms | 5.9% | 87.5% | 88.8% | 5/5 | 2/5 | 188 MB |
+
+`whisper.cpp` cold start is `n/a` because the CLI reloads the model per utterance; its "warm" figure already includes that reload. Cohere was measured warm (persistent sidecar), which is the production shape.
+
+### Against the acceptance targets
+
+| Target | Result |
+|---|---|
+| $0 recurring, no API key, works offline | **Met** — local weights, no network after setup |
+| Warm p95 < 500 ms preferred / < 1,000 ms max | **Met** — 40–42 ms (Vulkan), 198–275 ms (CPU), vs. 945 ms for whisper `base.en` |
+| Command intent >= 95% | **Met at exactly 95.0%** for Q5_K_M/Q4_K_M (Q8_0 93.8%, whisper `base.en` 93.8%, `tiny.en` 88.8%) |
+| No temp audio/transcript files | **Met** — bounded in-memory PCM only |
+| No stale actionable result after cancel | **Met** — 50/50 cancelled turns rejected, 0 resolved, no stale text |
+
+### Failure-path and lifecycle evidence
+
+`npm run speech:lifecycle` — **12/12 passed**: warm burst over 30 commands (1 model load, +24 MB RSS, no drift), idle unload at 1.5 s and 60.2 s, keep-process unload (RSS 120 → 116 MB, reload 482 ms), terminate unload (RSS → 0), 50 cancellations (0 resolved), mid-inference cancel, shutdown mid-inference, external kill + recovery (`worker_crashed` → reload 683 ms), 5 start/stop cycles (0 leaked PIDs), corrupt model and missing model failing closed.
+
+`npm run speech:safety` — **11/11 passed**: oversized/too-short/odd-byte/empty audio, unsupported language and style, malformed frame, oversized frame (exit 70), inference timeout kills the worker, cancel-during-load terminates the loader, and the resident worker is still healthy afterwards. `tests/security/local-speech-worker.test.ts` adds 14 deterministic protocol/manager tests against a fixture worker (14/14).
+
+### Findings that constrain adoption
+
+1. **Silence hallucination is real and disqualifying without a gate.** All three digital-silence probes produced plausible sentences (`"I'm not sure."`, `"And then we have the, the, the, the, the"`); the two noise probes returned empty. A pre-model RMS floor of **0.002** suppresses all three (0/5) without dropping any quiet-speech clip. whisper.cpp hallucinated on all five probes and only 2/5 with the gate. Any production wiring must own this gate; the model cannot be trusted to return empty on non-speech.
+2. **Intent accuracy is marginal, and the misses are linguistic.** `write_subject` fails 4/80 as `"Right subject, quarterly plan."` (write/right homophone); one noisy command becomes `"Open the path."`. There is no vocabulary/prompt API, so the deterministic command grammar must tolerate known homophones rather than expecting a better WER. Q5_K_M and Q4_K_M sit exactly on the 95% line — a larger corpus would likely move it, and the WP 11.3/11.4 command-grammar work is a prerequisite, not a polish item.
+3. **Proper names are the weak stratum.** Name WER is 56.3% for every Cohere size and for whisper `base.en` (`Canmore` → `"Ken Moore"`/`"10 more"`, `Latham` → `"Later."`). Overall WER looks good only because commands are short. Dictation naming quality should not be advertised beyond measured evidence.
+4. **Quantization:** Q5_K_M is the recommended default (smallest model that reaches 95% intent, 448 MB CPU peak / 163 MB Vulkan); Q4_K_M is measurably faster and smaller with equal intent, and is the constrained-machine fallback; Q8_0 adds 142 MB and loses 1.2 points of intent. Select on accuracy + p95 + RAM, not file size.
+5. **Cancellation on GPU is hard-kill.** Cooperative abort lands within the 250 ms fence on CPU; mid-inference Vulkan compute is not interruptible, so the manager terminates the process and reloads lazily. That is acceptable (0.77 s) but must be documented as the GPU stop path.
+6. **The runtime is bigger than planned.** ~57 MB installed with Vulkan changes installer and disk-space budgets; a CPU-only payload would be ~14 MB, at the cost of the 25 ms GPU latency.
+
+### Not run, deliberately
+
+- **Physical microphone / real room audio** — requires the owner at the machine; procedure below. No result is claimed for it.
+- **Gemini Live side-by-side** — would spend money and cannot appear in the $0 default path. Cloud remains available and unchanged; the comparison is deferred to a funded evaluation if the owner wants it.
+- **Non-English synthetic speech** — only en-US SAPI voices are installed; the FLEURS reference clips cover the language matrix instead.
+
+### Owner physical-microphone procedure (required before any "verified" claim)
+
+1. On the target Windows machine, run `npm run speech:setup` then `npm run speech:fixtures` (synthetic baseline for the same session).
+2. Record each of the 16 command phrases and 16 dictation sentences five times with the production microphone at the intended desk position, normal speaking volume, via the existing Settings test-recording path; save as 16 kHz mono WAV under a scratch folder (never committed).
+3. Repeat 10 times each with: a fan/air-conditioner on, a TV or second speaker talking, and speech at roughly half normal volume.
+4. Include the 3 silence and 2 noise probes, plus 2 minutes of room tone with nobody speaking.
+5. Write the recordings into a scratch corpus folder with a `corpus.json` in the same shape as `.test-artifacts/speech-benchmark/corpus.json` (`file`, `kind`, `reference`, `variant`) and run `node scripts/evaluate-local-speech.mjs --engine=transcribe --model=Q5_K_M --device=cpu --corpus=<scratch>/corpus.json` (and `--device=auto` where Vulkan is available). Record the output table here with the machine name, microphone model, and Windows build.
+6. Explicitly confirm: no silence probe dispatched an action; no cancelled utterance produced text after Stop; the warm p95 held under 500 ms.
+
+## Clean-machine installation acceptance plan (WP 11.10) — not executed
+
+*Unchanged and still proposed. Nothing below has been run.*
+
+- **Standard Edition (Online):** Install without UAC elevation -> verify no developer tools required -> complete Onboarding Screens 1–5 -> approve ~386 MB model download -> observe real byte progress & SHA-256 verification -> pass mic RMS + test recording -> run `"Open Notepad"` locally -> restart Latham -> confirm model is retained without re-download -> disconnect network -> verify local speech + deterministic commands continue offline.
 - **Offline Edition (Air-Gapped):** Disable network adapter prior to install -> run Offline NSIS installer -> launch Latham -> confirm bundled runtime + Cohere Nano verify without network -> complete mic setup -> execute `"Open Notepad"` and local Notepad dictation -> restart and repeat offline.
 - **Failure & Recovery Acceptance Matrix:** Interrupted download + resume (`Range` retry); insufficient disk space block; corrupted SHA-256 hash rejection + `.part` cleanup; simulated runtime sidecar crash + clean recovery; mid-inference Stop (`Ctrl+Alt+.`) with zero dispatched actions; switching `Cohere Nano` <-> `Gemini Live` <-> `Whisper.cpp` with zero silent fallback; upgrade preserving `%APPDATA%\Latham\` and verified models; clean uninstall (with and without optional model removal).
 

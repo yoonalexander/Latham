@@ -1,6 +1,6 @@
 # Standard & Offline Windows Distribution Specification
 
-**Status:** Proposed packaging & distribution architecture (Phase 11, Work Packages 11.8 and 11.9). **Not yet implemented.**  
+**Status:** Proposed packaging & distribution architecture (Phase 11, Work Packages 11.8 and 11.9). **Not yet implemented.** Speech runtime and model sizes are now measured (WP 11.1–11.2, 2026-12-12); the installer shell size remains unmeasured.  
 **Current implemented packaging:** Unsigned portable developer preview ZIP (`scripts/package-preview.mjs`).  
 **Related documents:** [Phase 11 Roadmap](phase11.md), [Release Operations](release-operations.md), [Model & Runtime Management](model-management.md), [Threat Model](threat-model.md).
 
@@ -15,9 +15,9 @@ Latham will ship two official Windows x64 downloadable installers built from the
 | Electron desktop app + React UI | Bundled | Bundled |
 | Native C# helpers (`ControlKey`, `ComputerAgent`, `DesktopAgent`, `SpeechDetector`, `ImageOcr`, `NativeHost`) | Bundled | Bundled |
 | Local speech inference runtime (`transcribe.cpp` native DLLs + Koffi binding) | **Bundled** | **Bundled** |
-| Cohere Transcribe 2 Nano weights (`Q8_0.gguf`) | Downloaded during onboarding (with user consent) | **Bundled** inside installer resources |
+| Cohere Transcribe 2 Nano weights (`Q5_K_M.gguf`, 385,788,960 B) | Downloaded during onboarding (with user consent) | **Bundled** inside installer resources |
 | Model provenance & Apache 2.0 / MIT notices | Included (plus per-model manifest notice) | Included |
-| Target installer size (preliminary estimate, unmeasured) | **~150–250 MB** | **~700–850 MB** |
+| Installer size | Shell estimate **~150–250 MB** (unmeasured) + optional **386 MB** model download | Shell + **386 MB** model ≈ **~540–640 MB** raw (unmeasured shell) |
 | Internet required for initial local speech setup | Yes (unless user chooses Cloud) | **No** (works offline immediately after install) |
 | Cohere API key required | No | No |
 | Optional BYOK Cloud AI (Gemini) | Supported | Supported |
@@ -26,7 +26,7 @@ Latham will ship two official Windows x64 downloadable installers built from the
 
 ### Why Both Editions Bundle the Native Speech Runtime
 
-Bundling the ~5–15 MB `transcribe.cpp` native DLLs and Koffi binding inside **both** editions means:
+Bundling the **measured 54.1 MiB (56,750,723 B)** `transcribe.cpp` native payload and Koffi binding inside **both** editions means:
 1. Onboarding **never downloads executable code** from the internet—only verified, checksum-pinned `.gguf` data weights.
 2. Supply-chain and Authenticode code-signing audits apply uniformly to one installer build pipeline.
 3. The Offline edition differs from Standard **only** by including the verified `bundled-models/` directory and an edition metadata flag (`edition: "standard" | "offline"`).
@@ -54,9 +54,12 @@ The existing `0.9.0` packager (`scripts/package-preview.mjs`):
 | **MSIX / AppX** | Larger footprint, strict UWP containerization can complicate HKCU native-messaging host registration and UIA helper spawning | Supported | Complex manifest | Store / signing friction | Not recommended initially |
 | **Custom ZIP (`package-preview.mjs`)** | Poor UX for ordinary consumers | Works | N/A | $0 | Retain for CI/portable smoke tests only |
 
-**Size guardrails:**
-- Standard NSIS installer (`Latham-Setup-<ver>-x64.exe`): Electron + React + C# helpers + `transcribe.cpp` CPU/Vulkan DLLs + Koffi -> preliminary estimate **150–250 MB**.
-- Offline NSIS installer (`Latham-Offline-Setup-<ver>-x64.exe`): Standard + `cohere-transcribe-2.0-nano-Q8_0.gguf` (~528 MB raw; note GGUF weights are high-entropy and compress modestly, ~5–15% under LZMA) -> preliminary estimate **700–850 MB**, safely under both the **2 GB NSIS compiler limit** and the **2 GB GitHub Releases per-file limit**.
+**Size guardrails (speech components measured 2026-12-12):**
+- Speech runtime payload: **56,750,723 B (54.1 MiB)** with Vulkan (`ggml-vulkan.dll` is 43,355,648 B of it); CPU-only dispatch is ~14 MB; Koffi addon 1,357,312 B.
+- Model weights: Q5_K_M **385,788,960 B (367.9 MiB)** default, Q4_K_M 334,728,224 B, Q8_0 527,797,280 B.
+- Standard NSIS installer (`Latham-Setup-<ver>-x64.exe`): shell (unmeasured, previously estimated **150–250 MB**) + 54 MB runtime; the 386 MB model is a separate consented onboarding download, so the installer itself stays in that band.
+- Offline NSIS installer (`Latham-Offline-Setup-<ver>-x64.exe`): shell + runtime + Q5_K_M -> **~540–640 MB raw**, ~500–600 MB after LZMA (GGUF weights are high-entropy and compress only ~5–15%). A Q8_0 variant would add another 142 MB. Both remain far under the **2 GB NSIS compiler limit** and the **2 GB GitHub Releases per-file limit**.
+- **Decision:** Q5_K_M, not Q8_0. Q8_0 cost 142 MB more, produced *lower* command intent accuracy (93.8% vs. 95.0%), and did not improve silence behaviour (3/5 hallucinated probes either way).
 
 ---
 
@@ -66,7 +69,7 @@ The existing `0.9.0` packager (`scripts/package-preview.mjs`):
 - **Per-user install by default (`perMachine: false`):** Installs into `%LOCALAPPDATA%\Programs\Latham\` with **no UAC administrator elevation prompt**, consistent with Latham's non-elevated security model.
 - Creates Start Menu shortcut (`Latham`) and optional Desktop shortcut.
 - Registers Add/Remove Programs (`Uninstall Latham`).
-- **Edition detection:** Offline installer places `resources/bundled-models/cohere-transcribe-2.0-nano-Q8_0.gguf` + `manifest.json`. On first launch, `ModelManager` verifies its SHA-256 and marks on-device voice ready without network access.
+- **Edition detection:** Offline installer places `resources/bundled-models/cohere-transcribe-2.0-nano-Q5_K_M.gguf` + `manifest.json`. On first launch, `ModelManager` verifies its SHA-256 and marks on-device voice ready without network access.
 
 ### 3.2 Upgrade Behavior
 - Upgrading Standard -> newer Standard or Offline -> newer Offline preserves:
@@ -79,7 +82,7 @@ The existing `0.9.0` packager (`scripts/package-preview.mjs`):
 - Removes `%LOCALAPPDATA%\Programs\Latham\`, Start Menu/Desktop shortcuts, and HKCU `com.latham.host` Chrome/Edge native messaging registry keys (leaving user Chrome/Edge profiles intact).
 - **User data prompt (optional checkbox in uninstaller):**
   - Default unchecked (safe): preserves settings and downloaded models for reinstall.
-  - Checked (`"Also remove downloaded AI models and local Latham settings"`): removes `%LOCALAPPDATA%\Latham\` (~530+ MB freed) and `%APPDATA%\Latham\`.
+  - Checked (`"Also remove downloaded AI models and local Latham settings"`): removes `%LOCALAPPDATA%\Latham\` (~390+ MB freed with Q5_K_M) and `%APPDATA%\Latham\`.
 
 ---
 
@@ -115,4 +118,4 @@ Trusted consumer Windows distribution is **BLOCKED** until the owner decides bet
 
 - **Scope:** Deferred to **Phase 12** (not part of Standard/Offline v1 speech installers).
 - **Finding:** Bundling a capable local reasoning/vision LLM (e.g., 1.5B–4B quantized GGUF + `mmproj` ~1.2–2.8 GB) inside an Offline installer would push the installer near or above the **2 GB GitHub Releases and NSIS limit**.
-- **Recommendation:** Do **not** inflate the Offline edition with a multi-GB LLM. Instead, keep Standard (~150–250 MB) and Offline (~700–850 MB) focused on local speech + deterministic control, and distribute an optional **Local Reasoning Pack** in Phase 12 via in-app `ModelManager` (or a separate companion `.latham-pack` download) using `llama.cpp` (`llama-server` / `node-llama-cpp`) without requiring manual Ollama installation.
+- **Recommendation:** Do **not** inflate the Offline edition with a multi-GB LLM. Instead, keep Standard (installer ~150–250 MB + 386 MB speech model download) and Offline (~540–640 MB) focused on local speech + deterministic control, and distribute an optional **Local Reasoning Pack** in Phase 12 via in-app `ModelManager` (or a separate companion `.latham-pack` download) using `llama.cpp` (`llama-server` / `node-llama-cpp`) without requiring manual Ollama installation.

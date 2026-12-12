@@ -1,6 +1,6 @@
 # Phase 11 & Consumer-Ready Milestones Specification
 
-**Status:** Proposed roadmap specification. **Implementation has not started.**  
+**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3–11.12 not started.**  
 **Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.  
 **Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
 
@@ -51,7 +51,7 @@
 - **Acceptance criteria:** Isolated prototype transcribes `tests/fixtures` / `.test-artifacts/speech-corpus` via `transcribe.cpp` in-memory PCM with zero temp files, handles forced termination on cancel, and reproduces verified SHA-256 GGUF weights.
 - **Required evidence:** Feasibility report in `docs/evaluation.md` with exact versions, binary sizes, DLL list, and verified GGUF conversion checksums.
 - **Known risks:** `transcribe.cpp` `cohere_v2` CPU-only speed on older Intel laptops; MSVC runtime DLL missing on clean Windows; community GGUF drift.
-- **Status:** `Not started` (upstream documentation verified 2026-12-11).
+- **Status:** `Complete` (2026-12-12). Evidence: isolated worker in `services/local-speech-worker/` (JSON-line child process, no mic/network/OS authority, zero temp audio or transcript files), pinned runtime `transcribe-cpp@0.6.0` + `@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0` + `koffi@3.5.0` (56.8 MB installed), verified GGUF SHA-256 for Q8_0/Q5_K_M/Q4_K_M, and real in-memory transcription of the FLEURS clips in all 14 languages (mean CER 4.1%). Runtime provenance manifest: `scripts/local-speech-manifest.mjs`; verifier: `scripts/setup-local-speech-runtime.mjs`. See [Evaluation §Phase 11.1](evaluation.md#phase-111--runtime-feasibility-evidence).
 
 ### WP 11.2 — Hardware and Speech Performance Benchmarking
 - **Objective:** Measure Cohere Transcribe 2 Nano (`Q8_0`, `Q5_K_M`, `Q4_K_M`) vs. `whisper.cpp` (`base.en`, `tiny.en`) vs. `GeminiLiveSpeech` on identical audio fixtures and physical microphones.
@@ -60,8 +60,8 @@
 - **Implementation requirements:** Separate synthetic TTS corpus results from physical-microphone results; establish measured minimum/recommended RAM and CPU requirements; determine optimal quantization (`Q8_0` default vs. lighter fallback).
 - **Acceptance criteria:** Repeatable measurements collected on named hardware; default quantization selected based on WER + p95 latency + RAM trade-off (no selection by file size alone); target check against p95 < 500 ms (preferred) / < 1,000 ms (max) and >= 95% command accuracy.
 - **Required evidence:** Signed-off benchmark JSON reports in `.test-artifacts/` and summary table in `docs/evaluation.md` (with hardware specs, thread count, and CPU vs. Vulkan split).
-- **Known risks:** Cohere Nano may exceed 500 ms on CPU-only low-power laptops; Q4_K_M may degrade command accuracy; short < 4 s clips require explicit language setting.
-- **Status:** `Not started`.
+- **Known risks:** Cohere Nano may exceed 500 ms on CPU-only laptops; Q4_K_M may degrade command accuracy; short < 4 s clips require explicit language setting.
+- **Status:** `Complete for synthetic + reference-audio evidence; physical microphone runs outstanding` (2026-12-12). Measured on Ryzen 7 5800X / 32 GB / RTX 5060: warm p95 198–275 ms on CPU and 40–42 ms on Vulkan; Q5_K_M and Q4_K_M reach exactly 95.0% command intent accuracy; silence probes produce hallucinated text unless a pre-model energy gate is applied (3/5 → 0/5). `whisper.cpp base.en` needs 784 ms p50/945 ms p95 per utterance and hallucinated on all 5 probes. Quantization recommendation: **Q5_K_M default, Q4_K_M for constrained machines**, conditional on the WP 11.3/11.4 silence gate and command-grammar tolerance. Full table and the owner microphone procedure: [Evaluation §Phase 11.2](evaluation.md#phase-112--speech-benchmark-evidence); reproducible commands in `package.json` (`speech:fixtures`, `speech:benchmark`, `speech:lifecycle`, `speech:safety`).
 
 ### WP 11.3 — Independent Provider Architecture
 - **Objective:** Decouple speech recognition providers from AI reasoning providers in contracts, persistence, controllers, IPC, and UI with backward-compatible settings migration.

@@ -1,7 +1,7 @@
 # Latham Roadmap
 
-**Updated:** December 11, 2026\
-**Status:** Phases 0–9 retain their published scope; Phase 10A–10C have a working implementation preview. Phase 10D physical voice, broader native-app and display acceptance is open. **Phase 11 (Consumer-Ready Setup and Local Speech Infrastructure)** and Phases 12–15 are planned; implementation has not started. Billing is disabled; other platforms and public launch remain gated.\
+**Updated:** December 12, 2026\
+**Status:** Phases 0–9 retain their published scope; Phase 10A–10C have a working implementation preview. Phase 10D physical voice, broader native-app and display acceptance is open. **Phase 11 WP 11.1–11.2 are complete as isolated feasibility + benchmark evidence (2026-12-12); WP 11.3–11.12 are not started.** Billing is disabled; other platforms and public launch remain gated.\
 **Companion specification:** [Latham_Design_Document.md](Latham_Design_Document.md), version 1.24.
 
 **Current product direction:** the owner clarified that Latham should be a
@@ -281,12 +281,12 @@ The universal Windows development route is implemented alongside the older narro
 
 **Goal:** evolve Latham from a developer preview requiring manual runtimes, model files, and API keys into a local-first, voice-first Windows assistant that installs and runs like a polished consumer desktop app under a **$0 additional development and infrastructure budget**.
 
-**Status:** Specification and architecture documented (`2026-12-11`); implementation has not started. See [Phase 11 specification](docs/phase11.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
+**Status:** WP 11.1–11.2 complete as isolated feasibility and benchmark evidence (`2026-12-12`); WP 11.3–11.12 not started. See [Phase 11 specification](docs/phase11.md), [Evaluation](docs/evaluation.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
 
 | Work Package | Scope | Status |
 |---|---|---|
-| 11.1 | Upstream research and runtime feasibility (`CohereLabs/cohere-transcribe-2.0-nano` + `transcribe.cpp` spike) | Not started |
-| 11.2 | Hardware and speech performance benchmarking (Cohere Nano vs. Whisper vs. Gemini Live) | Not started |
+| 11.1 | Upstream research and runtime feasibility (`CohereLabs/cohere-transcribe-2.0-nano` + `transcribe.cpp` spike) | Complete — isolated worker prototype, pinned provenance, 14-language reference audio |
+| 11.2 | Hardware and speech performance benchmarking (Cohere Nano vs. Whisper vs. Gemini Live) | Complete for synthetic + reference audio; physical microphone and Gemini Live outstanding |
 | 11.3 | Independent speech and reasoning provider architecture + settings migration | Not started |
 | 11.4 | Cohere Nano integration (isolated native ASR sidecar, warm residency, idle unload) | Not started |
 | 11.5 | Automatic model and runtime management (`ModelManager`, signed manifests, SHA-256 verification) | Not started |

@@ -1,0 +1,19 @@
+{
+  "name": "@latham/local-speech-worker",
+  "version": "0.0.0-phase11.1",
+  "private": true,
+  "type": "module",
+  "description": "Isolated local speech inference worker prototype (Phase 11.1 feasibility). Not wired into the production pipeline.",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "src/manager.mjs",
+  "exports": {
+    ".": "./src/manager.mjs",
+    "./worker": "./src/worker.mjs",
+    "./protocol": "./src/protocol.mjs"
+  },
+  "scripts": {
+    "start": "node src/worker.mjs"
+  }
+}

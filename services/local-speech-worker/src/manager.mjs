@@ -1,0 +1,378 @@
+// Parent-side manager for the isolated local speech worker.
+//
+// Responsibilities the worker cannot have:
+//   * lifecycle — spawn, warm, idle unload, explicit unload, restart;
+//   * the cancellation fence — a cancelled turn can never resolve later;
+//   * hard termination — a cooperative abort that does not land in time ends
+//     in TerminateProcess, never in a silent hang;
+//   * crash containment — a dead worker fails the pending turn and stays dead
+//     until the next explicit warm-up. It never auto-retries and never falls
+//     back to a cloud provider.
+//
+// The manager holds no microphone, network or OS-authority surface either: it
+// only moves bounded PCM in and validated text out.
+
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { MAX_LINE_BYTES, MAX_PCM16_BYTES, MIN_PCM16_BYTES, parseResult, validateTranscript } from "./protocol.mjs";
+
+export const States = Object.freeze({
+  stopped: "stopped",
+  loading: "loading",
+  warm: "warm",
+  inferring: "inferring",
+  dead: "dead"
+});
+
+const defaultOptions = {
+  workerPath: null,
+  modelPath: null,
+  modulePath: null,
+  device: "auto",
+  threads: 0,
+  cancelFenceMs: 250,
+  inferenceTimeoutMs: 20_000,
+  loadTimeoutMs: 60_000,
+  idleUnloadMs: 5 * 60_000,
+  terminateOnIdleUnload: true,
+  execPath: process.execPath
+};
+
+export class LocalSpeechWorker {
+  #options;
+  #child = null;
+  #state = States.stopped;
+  #pending = new Map();
+  #generation = 0;
+  #turnCounter = 0;
+  #requestCounter = 0;
+  #activeTurn = null;
+  #activeRequestId = null;
+  #cancelAck = null;
+  #idleTimer = null;
+  #startedAt = 0;
+  #warmAt = 0;
+  #lastError = null;
+  #loads = 0;
+  #warmPromise = null;
+
+  constructor(options = {}) {
+    this.#options = { ...defaultOptions, ...options };
+    if (!this.#options.workerPath) throw new Error("missing_worker_path");
+    this.#options.workerPath = resolve(this.#options.workerPath);
+    if (this.#options.modelPath) this.#options.modelPath = resolve(this.#options.modelPath);
+    if (this.#options.modulePath) this.#options.modulePath = resolve(this.#options.modulePath);
+  }
+
+  get state() { return this.#state; }
+  get generation() { return this.#generation; }
+  get lastError() { return this.#lastError; }
+  get pid() { return this.#child?.pid ?? null; }
+  get loads() { return this.#loads; }
+  get loaded() { return this.#state === States.warm || this.#state === States.inferring; }
+  get uptimeMs() { return this.#startedAt ? Date.now() - this.#startedAt : 0; }
+  get warmSinceMs() { return this.#warmAt ? Date.now() - this.#warmAt : 0; }
+
+  // Spawns and loads the model. Idempotent while warm or loading.
+  async warm() {
+    if (this.#state === States.warm) return { loadMs: 0, reused: true, device: null };
+    if (this.#state === States.loading && this.#warmPromise) return this.#warmPromise;
+    if (this.#state === States.dead) {
+      this.#state = States.stopped;
+      this.#child = null;
+      this.#warmPromise = null;
+    }
+    this.#spawn();
+    this.#state = States.loading;
+    this.#warmPromise = this.#request({
+      t: "init",
+      modelPath: this.#options.modelPath,
+      modulePath: this.#options.modulePath,
+      device: this.#options.device,
+      threads: this.#options.threads
+    }, this.#options.loadTimeoutMs)
+      .then(message => {
+        this.#state = States.warm;
+        this.#warmAt = Date.now();
+        this.#loads += 1;
+        this.#armIdleTimer();
+        return { loadMs: message.loadMs, device: message.device, modelBytes: message.modelBytes, reused: false };
+      })
+      .catch(error => {
+        this.#lastError = error.message;
+        // A cancellation is a state change the caller asked for, not a crash.
+        // Any other load failure leaves the worker dead until warm() is retried.
+        if (error.message === "cancelled") {
+          if (this.#state === States.loading) this.#hardKill(States.stopped);
+        } else {
+          this.#hardKill(States.dead);
+        }
+        throw error;
+      });
+    return this.#warmPromise;
+  }
+
+  // One bounded utterance. Rejects with `cancelled` and can never resolve later
+  // if cancel()/kill()/dispose() runs first.
+  async transcribe(pcm16, { language = "en", style = "verbatim", timeoutMs } = {}) {
+    if (!(pcm16 instanceof Uint8Array) || pcm16.byteLength === 0) throw new Error("invalid_audio");
+    if (pcm16.byteLength % 2 !== 0) throw new Error("invalid_audio");
+    if (pcm16.byteLength < MIN_PCM16_BYTES) throw new Error("audio_too_short");
+    // Bounded before the IPC hop: an oversized utterance must never become a
+    // multi-megabyte frame that the worker has to parse and discard.
+    if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
+    if (this.#state === States.dead) throw new Error("worker_crashed");
+    if (this.#state === States.stopped) await this.warm();
+    if (this.#state !== States.warm) throw new Error("worker_not_ready");
+    this.#clearIdleTimer();
+    const turnId = `turn-${++this.#turnCounter}-${randomUUID().slice(0, 8)}`;
+    const generation = this.#generation;
+    this.#state = States.inferring;
+    this.#activeTurn = turnId;
+    try {
+      const message = await this.#request({
+        t: "transcribe",
+        turnId,
+        pcm16: Buffer.from(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength).toString("base64"),
+        language,
+        style
+      }, timeoutMs ?? this.#options.inferenceTimeoutMs, generation);
+      if (generation !== this.#generation) throw new Error("stale_result");
+      return parseResult(message, { turnId });
+    } finally {
+      if (this.#activeTurn === turnId) this.#activeTurn = null;
+      this.#activeRequestId = null;
+      if (this.#state === States.inferring) this.#state = this.#child ? States.warm : States.dead;
+      if (this.#state === States.warm) this.#armIdleTimer();
+    }
+  }
+
+  // Generation fence. The in-flight turn is rejected synchronously, so no
+  // caller can act on it again; a late worker result is discarded by turn id.
+  // The worker gets `cancelFenceMs` to stand down cooperatively, after which the
+  // process is terminated.
+  async cancel(reason = "cancelled") {
+    this.#generation += 1;
+    const activeTurn = this.#activeTurn;
+    const requestId = this.#activeRequestId;
+    this.#activeTurn = null;
+    this.#clearIdleTimer();
+    const rejected = this.#rejectAll(reason);
+    if (!this.#child || this.#state === States.stopped) {
+      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
+    }
+    // A native model load cannot be interrupted cooperatively, so cancelling
+    // during load ends the process rather than leaving a half-loaded model
+    // resident behind a request nobody is waiting for.
+    if (this.#state === States.loading) {
+      this.#hardKill(States.stopped);
+      return { rejected, killed: true, latencyMs: 0, turnId: activeTurn, duringLoad: true };
+    }
+    if (!requestId) {
+      if (this.#state === States.inferring) this.#state = States.warm;
+      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
+    }
+    const t0 = Date.now();
+    const child = this.#child;
+    const ack = new Promise(resolveAck => { this.#cancelAck = { id: requestId, resolve: resolveAck }; });
+    try {
+      child.stdin.write(`${JSON.stringify({ t: "cancel", id: requestId })}\n`);
+    } catch {
+      this.#hardKill(States.dead);
+      return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn };
+    }
+    const cooperative = await Promise.race([
+      ack,
+      new Promise(done => { const timer = setTimeout(() => done(false), this.#options.cancelFenceMs); timer.unref?.(); })
+    ]);
+    this.#cancelAck = null;
+    if (cooperative) {
+      if (this.#state === States.inferring) this.#state = States.warm;
+      this.#armIdleTimer();
+      return { rejected, killed: false, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: true };
+    }
+    this.#hardKill(States.dead);
+    return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: false };
+  }
+
+  // Disposes the model. `terminate: true` ends the process, reclaiming the Koffi
+  // and DLL pages plus the Node heap. `terminate: false` disposes the model but
+  // keeps the process, so a later warm() reloads the GGUF without a respawn. The
+  // lifecycle experiment measures both; the default is configuration, not a
+  // premature decision.
+  async unload({ terminate = this.#options.terminateOnIdleUnload } = {}) {
+    this.#clearIdleTimer();
+    if (!this.#child) { this.#state = States.stopped; return { terminated: false }; }
+    if (this.#state === States.stopped) { this.#hardKill(States.stopped); return { terminated: true }; }
+    if (terminate) {
+      this.#hardKill(States.stopped);
+      return { terminated: true };
+    }
+    try {
+      await this.#request({ t: "unload" }, 10_000);
+    } catch {
+      this.#hardKill(States.stopped);
+      return { terminated: true };
+    }
+    // Cooperative disposal succeeded: the model is gone, the process stays.
+    this.#state = States.stopped;
+    this.#warmAt = 0;
+    this.#rejectAll("worker_stopped");
+    return { terminated: false };
+  }
+
+  // Unintentional death: the caller sees `worker_killed`/`worker_crashed` and
+  // the worker stays dead until an explicit warm().
+  kill() {
+    this.#hardKill(States.dead);
+    return true;
+  }
+
+  async stats() {
+    if (!this.#child) return { loaded: false, rss: 0, state: this.#state };
+    const message = await this.#request({ t: "stats" }, 5_000);
+    return { loaded: message.loaded, rss: message.rss, heapUsed: message.heapUsed, device: message.device, loadMs: message.loadMs, state: this.#state };
+  }
+
+  async dispose() {
+    await this.unload({ terminate: true });
+  }
+
+  // ---- internals ----
+
+  #hardKill(nextState) {
+    const child = this.#child;
+    this.#child = null;
+    this.#generation += 1;
+    this.#clearIdleTimer();
+    this.#activeTurn = null;
+    this.#activeRequestId = null;
+    this.#cancelAck = null;
+    this.#rejectAll(nextState === States.dead ? "worker_killed" : "worker_stopped");
+    this.#state = nextState;
+    if (child) {
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+  }
+
+  #spawn() {
+    if (this.#child) return;
+    const child = spawn(this.#options.execPath, [this.#options.workerPath], {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, LATHAM_ASR_WORKER: "1" }
+    });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", () => {});
+    child.stdin.on("error", () => {});
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    lines.on("line", line => this.#onLine(line));
+    child.once("error", error => {
+      this.#lastError = error.message;
+      if (this.#child === child) this.#child = null;
+      this.#rejectAll("worker_unavailable");
+      this.#state = States.dead;
+    });
+    child.once("exit", code => {
+      if (this.#child === child) {
+        this.#child = null;
+        this.#lastError = `worker_exit_${code}`;
+        this.#rejectAll(this.#state === States.dead ? "worker_killed" : "worker_crashed");
+        this.#state = States.dead;
+      }
+    });
+    this.#child = child;
+    this.#startedAt = Date.now();
+  }
+
+  #onLine(line) {
+    if (Buffer.byteLength(line) > MAX_LINE_BYTES) {
+      this.#rejectAll("frame_too_large");
+      this.#hardKill(States.dead);
+      return;
+    }
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      this.#rejectAll("malformed_frame");
+      this.#hardKill(States.dead);
+      return;
+    }
+    if (!message || typeof message !== "object") return;
+    // A cancelled request is acknowledged by any terminal frame for its id: an
+    // `error`/`cancelled`, or a `result` that arrived after the abort was
+    // requested (native compute cannot always stop mid-flight). Either way the
+    // worker has stood down and the process can stay alive.
+    if (this.#cancelAck && message.id === this.#cancelAck.id) {
+      this.#cancelAck.resolve(true);
+      return;
+    }
+    if (message.t === "cancelled" || message.t === "pong") return;
+    if (message.t === "error") {
+      const pending = message.id ? this.#pending.get(message.id) : null;
+      if (!pending) return;
+      this.#pending.delete(message.id);
+      clearTimeout(pending.timer);
+      pending.reject(new Error(typeof message.code === "string" ? message.code : "worker_error"));
+      return;
+    }
+    const pending = message.id ? this.#pending.get(message.id) : null;
+    if (!pending) return; // late result for a fenced turn: never delivered
+    this.#pending.delete(message.id);
+    clearTimeout(pending.timer);
+    pending.resolve(message);
+  }
+
+  #request(payload, timeoutMs, generation = this.#generation) {
+    return new Promise((resolvePromise, rejectPromise) => {
+      if (!this.#child) { rejectPromise(new Error("worker_not_running")); return; }
+      if (generation !== this.#generation) { rejectPromise(new Error("cancelled")); return; }
+      const id = `req-${++this.#requestCounter}-${randomUUID().slice(0, 8)}`;
+      if (payload.t === "transcribe") this.#activeRequestId = id;
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        rejectPromise(new Error("timeout"));
+        // A timeout means the native library stopped cooperating. Restart
+        // cleanly rather than leaving a wedged model resident.
+        this.#hardKill(States.dead);
+      }, timeoutMs);
+      this.#pending.set(id, { resolve: resolvePromise, reject: rejectPromise, timer });
+      try {
+        this.#child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`);
+      } catch {
+        clearTimeout(timer);
+        this.#pending.delete(id);
+        rejectPromise(new Error("worker_not_running"));
+      }
+    });
+  }
+
+  #rejectAll(code) {
+    let count = 0;
+    for (const [id, pending] of this.#pending) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(code));
+      this.#pending.delete(id);
+      count += 1;
+    }
+    return count;
+  }
+
+  #armIdleTimer() {
+    this.#clearIdleTimer();
+    const ms = this.#options.idleUnloadMs;
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    this.#idleTimer = setTimeout(() => { void this.unload(); }, ms);
+    this.#idleTimer.unref?.();
+  }
+
+  #clearIdleTimer() {
+    if (this.#idleTimer) { clearTimeout(this.#idleTimer); this.#idleTimer = null; }
+  }
+}
+
+export { validateTranscript };

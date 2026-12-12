@@ -134,6 +134,26 @@ guarantee future availability, free access or physical-microphone accuracy.
 
 ---
 
+## Phase 11 Local Speech Prototype (installed under gitignored `.test-artifacts/`, NOT a workspace dependency)
+
+WP 11.1–11.2 installed and exercised the runtime on **2026-12-12**. These artifacts are **not** in `package.json`, `package-lock.json`, or any packaged release: `scripts/setup-local-speech-runtime.mjs` installs them into `.test-artifacts/local-ai/` with `--ignore-scripts`-free npm installs and hash verification, and `.test-artifacts/` is gitignored. No model weights, runtime binaries, or benchmark media are committed.
+
+| Installed component | Pinned version / revision | License | Measured footprint | Verified SHA-256 / integrity |
+|---|---|---|---|---|
+| `transcribe-cpp` (ESM + Koffi binding) | `0.6.0` | MIT | binding code | `sha512-tWm0W3i+…` |
+| `@transcribe-cpp/win32-x64-cpu-vulkan` | `0.6.0` | MIT | 13 DLLs, 56,750,723 B total | per-file hashes in `scripts/local-speech-manifest.mjs` |
+| `koffi` | `3.5.0` | MIT | `koffi.node` 1,357,312 B | `sha512-1csUJlk/…` |
+| `transcribe.cpp` release tarball | tag `v0.6.0`, commit `fcdf11ce393741db1bf7a84c9d3b6d74c6684866` | MIT | 18,044,508 B archive | `d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f` |
+| Cohere Nano Q8_0 GGUF | `handy-computer/cohere-transcribe-2.0-nano-gguf@e964315c…` | Apache-2.0 | 527,797,280 B | `2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89` |
+| Cohere Nano Q5_K_M GGUF | same repository | Apache-2.0 | 385,788,960 B | `b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f` |
+| Cohere Nano Q4_K_M GGUF | same repository | Apache-2.0 | 334,728,224 B | `96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81` |
+| whisper.cpp baseline | tag `b5907` | MIT | `whisper-cli.exe` 500,736 B; `base.en` 147,964,211 B; `tiny.en` 77,704,715 B | in the manifest |
+| FLEURS reference clips (14) | `CohereLabs/cohere-transcribe-2.0-nano@bb5db01c…`, `tests/audio` | CC-BY-4.0 | 14 × ~10 s WAV | SHA-256 per clip in the manifest |
+
+Native runtime requirement discovered during install: the prebuilt DLLs link the **Microsoft Visual C++ 2015–2022 x64 runtime** (`vcruntime140.dll` ≥ 14.40). That is a packaging prerequisite (bundle or preflight), not a developer-only concern.
+
+`scripts/setup-local-speech-runtime.mjs --verify` re-checks every artifact without network access. The worker prototype lives in `services/local-speech-worker/`; its tests are `tests/security/local-speech-worker.test.ts`.
+
 ## Researched Candidate Dependencies (Phase 11–12 Planned — NOT YET INSTALLED)
 
 The components below were researched against primary sources on **December 11, 2026** for planned Phase 11–12 work. **None of these packages, native binaries, or model weights are currently installed in `package.json`, `package-lock.json`, or packaged releases.**
