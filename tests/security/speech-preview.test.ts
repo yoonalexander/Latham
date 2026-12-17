@@ -1,14 +1,23 @@
 import { expect, test, vi, afterEach } from "vitest";
-import { SpeechPreview } from "../../apps/desktop/src/main/speech-preview";
+import { SpeechPreview, createLiveSpeech } from "../../apps/desktop/src/main/speech-preview";
 import type { DetectorEvent, DetectorFactory } from "../../apps/desktop/src/main/local-detector";
 import { Handsfree } from "../../apps/desktop/src/main/handsfree";
 import { Voice } from "../../apps/desktop/src/main/voice";
 import { ProviderStore } from "../../apps/desktop/src/main/provider-store";
+import { providerDefaults } from "../../packages/contracts/src/setup";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-afterEach(() => vi.useRealTimers());
+class FakeSocket {
+  static urls: string[] = [];
+  binaryType = "arraybuffer"; bufferedAmount = 0;
+  constructor(url: string) { FakeSocket.urls.push(url); }
+  addEventListener(): void {}
+  send(): void {}
+  close(): void {}
+}
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); FakeSocket.urls = []; });
 function fixture() {
   let receive!: (event: DetectorEvent) => void;
   const push = vi.fn(), close = vi.fn(), changed = vi.fn();
@@ -71,7 +80,7 @@ test("streaming cloud words and final transcription share one recognizer, withou
   let partial!: (text: string) => void, commit!: (text: string) => void;
   const live = { push: vi.fn(), cancel: vi.fn(), finish: vi.fn(() => new Promise<string>(resolve => { commit = resolve; })) }, local = vi.fn<DetectorFactory>();
   const preview = new SpeechPreview(local, () => {}, receive => { partial = receive; return live; });
-  const store = new ProviderStore(mkdtempSync(join(tmpdir(), "latham-stream-")), { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => "" }); store.settings.mode = "cloud";
+  const store = new ProviderStore(mkdtempSync(join(tmpdir(), "latham-stream-")), { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => "" }); store.settings = { ...store.settings, speechProvider: "gemini_live", reasoningProvider: "deterministic" };
   const voice = new Voice(store, () => {}, undefined, preview), id = voice.begin(); const pcm = new Int16Array(2048).fill(2000).buffer;
   voice.frame(id, 0, pcm); partial("open note"); expect(voice.transcript).toBe("");
   const result = voice.finish(id, pcm); expect(voice.status).toBe("transcribing"); expect(local).not.toHaveBeenCalled(); expect(live.push).toHaveBeenCalledOnce();
@@ -84,8 +93,33 @@ test("stopping streaming transcription discards late finals and direct-record co
   let commit!: (text: string) => void;
   const live = { push: vi.fn(), cancel: vi.fn(), finish: vi.fn(() => new Promise<string>(resolve => { commit = resolve; })) };
   const preview = new SpeechPreview(vi.fn<DetectorFactory>(), () => {}, () => live);
-  const store = new ProviderStore(mkdtempSync(join(tmpdir(), "latham-stream-cancel-")), { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => "" }); store.settings.mode = "cloud";
+  const store = new ProviderStore(mkdtempSync(join(tmpdir(), "latham-stream-cancel-")), { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => "" }); store.settings = { ...store.settings, speechProvider: "gemini_live", reasoningProvider: "deterministic" };
   const voice = new Voice(store, () => {}, undefined, preview), id = voice.begin(), result = voice.finish(id, new Int16Array(2048).fill(2000).buffer);
   expect(live.push).toHaveBeenCalledOnce(); voice.cancel(); commit("late command"); await result;
   expect(voice.transcript).toBe(""); expect(preview.state.text).toBe(""); expect(live.cancel).toHaveBeenCalled();
+});
+
+test("Gemini Live is created only for gemini_live while local and managed speech keep System.Speech preview captions", () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const key = vi.fn(() => "SYNTHETIC_LIVE_KEY_1234567890");
+  for (const speechProvider of ["cohere_nano", "whisper_cpp", "managed"] as const) {
+    const local = vi.fn<DetectorFactory>(() => ({ push: vi.fn(), close: vi.fn() }));
+    const preview = new SpeechPreview(local, () => {}, partial => createLiveSpeech({ ...providerDefaults, speechProvider }, key, partial));
+    try {
+      preview.start();
+      expect(local, speechProvider).toHaveBeenCalledOnce();
+      expect(key, speechProvider).not.toHaveBeenCalled();
+      expect(FakeSocket.urls, speechProvider).toEqual([]);
+      expect(preview.state.status).toBe("listening");
+    } finally { preview.clear(); }
+  }
+  const liveLocal = vi.fn<DetectorFactory>(() => ({ push: vi.fn(), close: vi.fn() }));
+  const livePreview = new SpeechPreview(liveLocal, () => {}, partial => createLiveSpeech({ ...providerDefaults, speechProvider: "gemini_live" }, key, partial));
+  try {
+    livePreview.start();
+    expect(liveLocal).not.toHaveBeenCalled();
+    expect(key).toHaveBeenCalledOnce();
+    expect(FakeSocket.urls).toHaveLength(1);
+    expect(FakeSocket.urls[0]).toContain("SYNTHETIC_LIVE_KEY_1234567890");
+  } finally { livePreview.clear(); }
 });

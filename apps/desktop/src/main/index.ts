@@ -30,8 +30,7 @@ import type { CompanionState } from "../../../../packages/contracts/src/companio
 import type { HandsfreeTarget } from "../../../../packages/contracts/src/handsfree";
 import { ControlHold, watchControl } from "./control-hold";
 import { Computer, WindowsComputer, computerDecision } from "./computer";
-import { SpeechPreview } from "./speech-preview";
-import { GeminiLiveSpeech } from "../../../../packages/speech/src/live-transcribe";
+import { SpeechPreview, createLiveSpeech } from "./speech-preview";
 
 protocol.registerSchemesAsPrivileged([{ scheme: "latham", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 app.setName("Latham");
@@ -132,7 +131,7 @@ async function boot(): Promise<void> {
     companion?.send();
   };
   speechPreview = new SpeechPreview(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
-    partial => providerStore.settings.mode === "cloud" ? new GeminiLiveSpeech(providerStore.key(), providerStore.settings, partial) : undefined);
+    partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
   voice = new Voice(providerStore, setupSend, managed, speechPreview);
   const chrome = new ChromeBridge(providerStore, setupSend);
   browser = new BrowserController(chrome, providerStore, setupSend, managed);
@@ -287,7 +286,10 @@ async function boot(): Promise<void> {
     } catch { /* Ignore invalid geometry without broadening the bridge. */ }
   });
   const idleNotice = (): string => {
-    if (providerStore.settings.mode === "local" && (!providerStore.settings.whisperExecutable || !providerStore.settings.whisperModel)) return "Choose Gemini or configure local speech in Settings.";
+    const settings = providerStore.settings;
+    if (settings.speechProvider === "cohere_nano" || settings.speechProvider === "whisper_cpp" && (!settings.whisperExecutable || !settings.whisperModel)) return "Choose Gemini or configure local speech in Settings.";
+    if (settings.speechProvider === "gemini_live" && !providerStore.keyStored) return "Connect Gemini in Settings to use your voice.";
+    if (settings.speechProvider === "managed" && !managed.state.signedIn) return "Sign in to managed AI or choose another speech provider in Settings.";
     if (companionTarget === "computer" && !computer.ready) return computer.state.needsReview ? "Inspect the previous task result in Settings before another command." : !computer.state.agreementAccepted ? "Complete Latham's one-time setup in Settings." : !computer.state.allowed ? "Universal mode is off. Enable it in Settings." : "Waiting for the previous input to stop.";
     if (companionTarget === "chrome" && !chrome.connected) return "Connect Latham's browser extension in Settings.";
     return companionNotice;
@@ -335,9 +337,10 @@ async function boot(): Promise<void> {
         : code === "voice_busy" ? "Finish or stop the current task first."
         : code === "prepare_editor" ? "Prepare Notepad in Settings first."
         : code === "computer_setup_required" ? idleNotice()
+        : code === "cohere_nano_unavailable" ? "Local Cohere speech is not yet available. Configure local speech or connect Gemini in Settings."
         : /local_asr|local_model|english_model/.test(code) ? "Connect Gemini in Settings, or configure local speech under Advanced settings."
         : /key/.test(code) ? "Connect Gemini in Settings to use your voice."
-        : /managed/.test(code) ? "Sign in to managed AI or select Gemini in Settings."
+        : /managed/.test(code) ? "Sign in to managed AI or choose another speech provider in Settings."
         : code === "chrome_reconciliation_required" && !chrome.connected ? "Connect Latham's browser extension in Settings."
         : code === "chrome_reconciliation_required" || code === "executor_reconciliation_required" ? "Inspect the previous app result in Settings before resuming."
         : "Check app permissions and setup in Settings.";

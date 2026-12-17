@@ -44,7 +44,7 @@ export class ManagedClient {
       if (generation !== this.generation) throw new Error("cancelled");
       const temp = this.path + ".tmp";
       writeFileSync(temp, this.encryption.encryptString(JSON.stringify(credentials)), { mode: 0o600 }); renameSync(temp, this.path);
-      this.accept(credentials); this.state.message = "Signed in. Select Latham-managed AI and save to switch routes. No payment or automatic capture.";
+      this.accept(credentials); this.state.message = "Signed in. Choose Latham-managed speech or reasoning explicitly and save. No payment or automatic capture.";
     } catch {
       // If enrollment succeeded but local storage failed/cancelled, revoke the issued session.
       if (issued) await this.call(origin, "/v1/session", "DELETE", undefined, issued.token, AbortSignal.timeout(5000)).catch(() => {});

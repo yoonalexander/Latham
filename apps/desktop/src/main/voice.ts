@@ -6,7 +6,7 @@ import type { SpeechPreview } from "./speech-preview";
 
 const managedErrors = ["managed_sign_in_required", "service_cancelled", "service_busy"];
 
-const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response"]);
+const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "cohere_nano_unavailable", "reasoning_provider_required", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response"]);
 export class Voice {
   status: SetupState["voice"] = "idle";
   transcript = ""; error = ""; notice = "";
@@ -18,9 +18,12 @@ export class Voice {
   constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview) {}
   prepareSession(): void {
     const settings = this.store.settings;
-    if (settings.mode === "local") inspectLocalModel(settings.whisperExecutable, settings.whisperModel, settings);
-    else if (settings.mode === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); }
-    else this.store.key();
+    switch (settings.speechProvider) {
+      case "cohere_nano": throw new Error("cohere_nano_unavailable");
+      case "whisper_cpp": inspectLocalModel(settings.whisperExecutable, settings.whisperModel, settings); break;
+      case "gemini_live": this.store.key(); break;
+      case "managed": if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); break;
+    }
   }
   checkLocalModel(): void {
     try { const s = this.store.settings, model = inspectLocalModel(s.whisperExecutable, s.whisperModel, s); this.localModel = `Model ready · ${Math.round(model.bytes / 1048576)} MiB · ${model.englishOnly ? "English only" : "multilingual weights"} · ${model.language} · ${model.threads} CPU threads. Loaded only during a turn.`; }
@@ -30,9 +33,9 @@ export class Voice {
   cancel(notify = true, clearPreview = true): void {
     clearTimeout(this.recordingTimer); this.turn++; this.controller.abort(); this.controller = new AbortController(); this.status = "idle"; this.transcript = ""; this.previewOwned = false; if (clearPreview) this.preview?.clear(); if (notify) this.changed();
   }
-  save(value: unknown): void { const settings = parseProviderSettings(value); if (settings.mode === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); } this.cancel(); this.store.save(settings); this.error = ""; this.localModel = "Settings changed · check the saved local model."; this.notice = "Settings saved. Run the decision test and record a short speech test."; this.changed(); }
+  save(value: unknown): void { const settings = parseProviderSettings(value); if (settings.speechProvider === "managed" || settings.reasoningProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); } this.cancel(); this.store.save(settings); this.error = ""; this.localModel = "Settings changed · check the saved local model."; this.notice = "Settings saved. Run the decision test and record a short speech test."; this.changed(); }
   begin(withPreview = true): number {
-    if (this.store.settings.mode === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); }
+    if (this.store.settings.speechProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); }
     this.cancel(false, withPreview); this.status = "recording"; this.error = ""; this.notice = "Release to transcribe. Nothing runs automatically."; this.previewOwned = withPreview; this.sequence = this.previewSamples = 0; if (withPreview) this.preview?.start();
     this.recordingTimer = setTimeout(() => { this.cancel(); this.error = "recording_timeout"; this.changed(); }, 31000);
     this.changed(); return this.turn;
@@ -55,7 +58,13 @@ export class Voice {
       if (Math.sqrt(energy / (bytes.length / 2)) < 0.003) throw new Error("no_usable_transcript");
       const settings = this.store.settings;
       const liveResult = this.preview?.complete(bytes);
-      const text = settings.mode === "managed" ? await this.managedTranscribe(audio, signal) : settings.mode === "cloud" ? await (liveResult ?? cloudTranscribe(audio, this.store.key(), signal)) : await localTranscribe(audio, settings.whisperExecutable, settings.whisperModel, signal, settings);
+      let text: string;
+      switch (settings.speechProvider) {
+        case "cohere_nano": throw new Error("cohere_nano_unavailable");
+        case "whisper_cpp": text = await localTranscribe(audio, settings.whisperExecutable, settings.whisperModel, signal, settings); break;
+        case "gemini_live": text = await (liveResult ?? cloudTranscribe(audio, this.store.key(), signal)); break;
+        case "managed": text = await this.managedTranscribe(audio, signal); break;
+      }
       if (generation === this.turn && !signal.aborted) { this.transcript = text; this.preview?.final(text); this.notice = "Final transcript. Review it, then insert into the prepared field or use it as an app command."; }
     } catch (error) { if (generation === this.turn) { this.preview?.clear(); this.error = signal.aborted ? "transcription_cancelled_or_timed_out" : errors.has((error as Error).message) ? (error as Error).message : "speech_failed"; } }
     finally { if (generation === this.turn) { this.status = "idle"; this.changed(); } }
@@ -64,7 +73,14 @@ export class Voice {
     this.cancel(); const generation = this.turn, signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(60000)]); this.status = "testing"; this.error = ""; this.changed();
     try {
       const candidates = [{ id: "search", label: "Search", role: "button" }, { id: "cancel", label: "Cancel", role: "button" }];
-      const result = this.store.settings.mode === "managed" ? await this.managedSelect("Choose the Search button", candidates, signal) : await selectCandidate(this.store.settings.mode === "local" ? { mode: "local", model: this.store.settings.ollamaModel } : { mode: "cloud", key: this.store.key() }, "Choose the Search button", candidates, signal);
+      const provider = this.store.settings.reasoningProvider;
+      let result: { candidateId: string | null };
+      switch (provider) {
+        case "deterministic": throw new Error("reasoning_provider_required");
+        case "managed": result = await this.managedSelect("Choose the Search button", candidates, signal); break;
+        case "ollama": result = await selectCandidate({ mode: "local", model: this.store.settings.ollamaModel }, "Choose the Search button", candidates, signal); break;
+        case "gemini": result = await selectCandidate({ mode: "cloud", key: this.store.key() }, "Choose the Search button", candidates, signal); break;
+      }
       if (generation !== this.turn || signal.aborted) throw new Error("cancelled");
       if (result.candidateId !== "search") throw new Error("invalid_selection");
       this.notice = "Decision fixture passed: Search. No website content was sent and no action was executed."; return result;

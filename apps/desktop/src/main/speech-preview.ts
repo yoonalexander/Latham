@@ -1,6 +1,11 @@
 import type { SpeechPreviewState } from "../../../../packages/contracts/src/speech-preview";
+import type { ProviderSettings } from "../../../../packages/contracts/src/setup";
 import type { Detector, DetectorFactory } from "./local-detector";
-import type { LiveSpeech } from "../../../../packages/speech/src/live-transcribe";
+import { GeminiLiveSpeech, type LiveSpeech } from "../../../../packages/speech/src/live-transcribe";
+
+export function createLiveSpeech(settings: ProviderSettings, key: () => string, partial: (text: string) => void): LiveSpeech | undefined {
+  return settings.speechProvider === "gemini_live" ? new GeminiLiveSpeech(key(), settings, partial) : undefined;
+}
 
 // Interim text is display-only; a cloud stream supplies committed text separately on release.
 export class SpeechPreview {

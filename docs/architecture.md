@@ -231,9 +231,10 @@ This section specifies how Latham evolves from `0.9.0` into a zero-configuration
 
 ### 1. Independent Speech & Reasoning Provider Separation
 
-**Runtime coupling remaining after WP 11.3.1 (`0.9.0`):**
-- `packages/contracts/src/setup.ts` now stores explicit `speechProvider` and `reasoningProvider` in `ProviderSettings` alongside the backward-compatible `mode`; persisted `providers.json` schema v3 migration is implemented in `apps/desktop/src/main/provider-store.ts` (using only a well-formed saved v2 `computer.json` route, read-only).
-- Runtime callers in `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `browser-controller.ts`, and `main/index.ts` (`idleNotice()`, `talk()`) remain coupled to `mode` until `11.3.2–11.3.4` migrate them; `apps/desktop/src/main/computer.ts` still tracks `ComputerState.route: "cloud" | "local"` separately in `computer.json`.
+**Runtime coupling remaining after WP 11.3.2 (`0.9.0`):**
+- `packages/contracts/src/setup.ts` stores explicit `speechProvider` and `reasoningProvider` in `ProviderSettings` alongside the backward-compatible `mode`; persisted `providers.json` schema v3 migration is implemented in `apps/desktop/src/main/provider-store.ts` (using only a well-formed saved v2 `computer.json` route, read-only).
+- `apps/desktop/src/main/voice.ts` routes capture preflight/finalization strictly by `speechProvider` and the decision test strictly by `reasoningProvider`; `speech-preview.ts` and `main/index.ts` (`idleNotice()`, `talk()`) follow explicit speech providers, and `managed-client.ts` allows managed speech/reasoning by explicit choice.
+- `apps/desktop/src/main/browser-controller.ts` still routes candidate decisions via `mode` until `11.3.3`; the renderer quick-setup/provider controls in `apps/desktop/src/renderer/setup.tsx` remain `mode`-based until `11.3.4`; `apps/desktop/src/main/computer.ts` still tracks `ComputerState.route: "cloud" | "local"` separately in `computer.json`.
 
 **Target orthogonal contract (`providers.json` schema v3):**
 
@@ -257,12 +258,12 @@ export type ReasoningProviderId = "deterministic" | "ollama" | "gemini" | "manag
 **Affected code paths to update in WP 11.3–11.6:**
 - `packages/contracts/src/setup.ts` & `packages/contracts/src/computer.ts`: schema v3 parser (`11.3.1` implemented), 14 Cohere `speechLanguages` (planned with `11.4.3`), `speechProvider` / `reasoningProvider` fields, backward-compatible `SetupState`.
 - `apps/desktop/src/main/provider-store.ts`: v1/v2 -> v3 migration and lock preservation (`11.3.1` implemented).
-- `apps/desktop/src/main/voice.ts`: decouple `prepareSession()` / `finish()` (reads `speechProvider`) from `test()` (reads `reasoningProvider`).
-- `apps/desktop/src/main/speech-preview.ts`: select `GeminiLiveSpeech` only when `speechProvider === "gemini_live"`; use `System.Speech` provisional captions for `cohere_nano`, `whisper_cpp`, and `managed`.
-- `apps/desktop/src/main/handsfree.ts` & `apps/desktop/src/main/index.ts`: update `idleNotice()`, `talk()`, and `companionState()` so missing reasoning does not block local speech + deterministic commands.
-- `apps/desktop/src/main/browser-controller.ts` & `apps/desktop/src/main/computer.ts`: route candidate/action decisions strictly via `reasoningProvider` (`managed` client, `ollama`, or `gemini`), refusing AI calls when `reasoningProvider === "deterministic"`.
-- `apps/desktop/src/main/managed-client.ts`: allow managed speech independently or together with managed selection per explicit user choice.
-- `apps/desktop/src/renderer/setup.tsx` & `computer.tsx`: General vs. Advanced UI and Onboarding screens.
+- `apps/desktop/src/main/voice.ts`: decouple `prepareSession()` / `finish()` (reads `speechProvider`) from `test()` (reads `reasoningProvider`) (`11.3.2` implemented).
+- `apps/desktop/src/main/speech-preview.ts`: select `GeminiLiveSpeech` only when `speechProvider === "gemini_live"`; use `System.Speech` provisional captions for `cohere_nano`, `whisper_cpp`, and `managed` (`11.3.2` implemented).
+- `apps/desktop/src/main/handsfree.ts` & `apps/desktop/src/main/index.ts`: update `idleNotice()`, `talk()`, and `companionState()` so missing reasoning does not block local speech + deterministic commands (`11.3.2` implemented for speech notices/preflight).
+- `apps/desktop/src/main/browser-controller.ts` & `apps/desktop/src/main/computer.ts`: route candidate/action decisions strictly via `reasoningProvider` (`managed` client, `ollama`, or `gemini`), refusing AI calls when `reasoningProvider === "deterministic"` (`11.3.3` pending).
+- `apps/desktop/src/main/managed-client.ts`: allow managed speech independently or together with managed selection per explicit user choice (`11.3.2` implemented).
+- `apps/desktop/src/renderer/setup.tsx` & `computer.tsx`: General vs. Advanced UI and Onboarding screens (`11.3.4` pending for explicit provider controls).
 
 ### 2. Isolated ASR Sidecar & Model Manager Flow
 

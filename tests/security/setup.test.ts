@@ -16,11 +16,20 @@ function store() {
 }
 const candidates = [{ id: "search", label: "Search", role: "button" }];
 describe("provider boundaries", () => {
-  test("hands-free preflight rejects missing local setup or cloud credentials before capture", () => {
+  test("speech preflight follows explicit speechProvider before capture without consulting reasoning or mode", () => {
     const storage = store(), voice = new Voice(storage, () => {});
-    expect(() => voice.prepareSession()).toThrow("local_asr_setup_required"); expect(voice.status).toBe("idle");
-    storage.settings.mode = "cloud"; expect(() => voice.prepareSession()).toThrow("key_setup_required");
-    storage.setKey("FAKE_PREFLIGHT_KEY_1234567890"); expect(() => voice.prepareSession()).not.toThrow(); expect(voice.status).toBe("idle");
+    expect(storage.settings.speechProvider).toBe("cohere_nano");
+    expect(() => voice.prepareSession()).toThrow("cohere_nano_unavailable");
+    expect(voice.status).toBe("idle");
+    storage.settings = { ...storage.settings, speechProvider: "whisper_cpp", mode: "cloud" };
+    expect(() => voice.prepareSession()).toThrow("local_asr_setup_required");
+    storage.settings = { ...storage.settings, speechProvider: "managed" };
+    expect(() => voice.prepareSession()).toThrow("managed_sign_in_required");
+    storage.settings = { ...storage.settings, speechProvider: "gemini_live", mode: "local", reasoningProvider: "deterministic" };
+    expect(() => voice.prepareSession()).toThrow("key_setup_required");
+    storage.setKey("FAKE_PREFLIGHT_KEY_1234567890");
+    expect(() => voice.prepareSession()).not.toThrow();
+    expect(voice.status).toBe("idle");
   });
   test("settings fail closed and deterministic shortcuts reject arbitrary schemes and origins", () => {
     expect(parseProviderSettings(providerDefaults).mode).toBe("local");
@@ -65,13 +74,15 @@ describe("provider boundaries", () => {
   });
   test("audio bounds, pause during recording, stale finals, silence and invalid local setup", async () => {
     expect(() => wav(new Uint8Array(960002))).toThrow("invalid_audio"); expect(() => wav(new Uint8Array(3201))).toThrow("invalid_audio");
-    const voice = new Voice(store(), () => {}); const id = voice.begin(); voice.cancel(); await voice.finish(id, new ArrayBuffer(3200)); expect(voice.transcript).toBe("");
+    const storage = store(); storage.settings = { ...storage.settings, speechProvider: "whisper_cpp" };
+    const voice = new Voice(storage, () => {}); const id = voice.begin(); voice.cancel(); await voice.finish(id, new ArrayBuffer(3200)); expect(voice.transcript).toBe("");
     const second = voice.begin(); await voice.finish(second, new ArrayBuffer(3200)); expect(voice.error).toBe("no_usable_transcript");
     const third = voice.begin(), samples = new Int16Array(1600).fill(1000); await voice.finish(third, samples.buffer); expect(voice.error).toBe("local_asr_setup_required"); expect(voice.status).toBe("idle");
     voice.cancel();
   });
   test("Stop rejects a late cloud final and duplicate finals never start another request", async () => {
-    const storage = store(); storage.setKey("AIza_TEST_SECRET_1234567890"); storage.settings.mode = "cloud";
+    const storage = store(); storage.setKey("AIza_TEST_SECRET_1234567890");
+    storage.settings = { ...storage.settings, mode: "local", speechProvider: "gemini_live", reasoningProvider: "deterministic" };
     let respond!: (value: Response) => void;
     const request = vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })); vi.stubGlobal("fetch", request);
     try {
@@ -80,6 +91,18 @@ describe("provider boundaries", () => {
       voice.cancel(); respond(Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "new tab" }] } }] })); await pending;
       expect(voice.transcript).toBe(""); expect(voice.status).toBe("idle"); await voice.finish(id, samples.buffer); expect(request).toHaveBeenCalledTimes(1);
       expect(readdirSync(storage.directory)).toEqual(["provider-key.bin"]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  test("local speech failures never fall back to cloud even with a saved key and mode cloud", async () => {
+    const storage = store(); storage.setKey("FAKE_NO_FALLBACK_KEY_1234567890");
+    storage.settings = { ...storage.settings, mode: "cloud", speechProvider: "whisper_cpp", reasoningProvider: "gemini" };
+    const request = vi.fn(); vi.stubGlobal("fetch", request);
+    try {
+      const voice = new Voice(storage, () => {});
+      expect(() => voice.prepareSession()).toThrow("local_asr_setup_required");
+      const id = voice.begin(); await voice.finish(id, new Int16Array(1600).fill(1000).buffer);
+      expect(voice.error).toBe("local_asr_setup_required"); expect(voice.transcript).toBe("");
+      expect(request).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });
 });
