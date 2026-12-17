@@ -281,7 +281,7 @@ The universal Windows development route is implemented alongside the older narro
 
 **Authorization required:** follow the supervised workflow in [AGENTS.md](AGENTS.md). Complete only the task assigned by the product owner or external technical lead, then stop for review.
 
-1. **Awaiting review: `11.3.2` — Speech provider decoupling** (`Implemented — awaiting review`, 2026-12-17). See the [Phase 11 specification](docs/phase11.md#1132--speech-provider-decoupling) and [development handoff](docs/handoff.md).
+1. **Awaiting review: `11.3.2` — Speech provider decoupling** (`Implemented — awaiting review`, 2026-12-17; includes the setup/quick-connect compatibility bridge and regression coverage). See the [Phase 11 specification](docs/phase11.md#1132--speech-provider-decoupling) and [development handoff](docs/handoff.md).
 2. `11.3.3` is dependency-eligible after `11.3.1` was reviewed and accepted, but has not been started or authorized; complete `11.3.2` review first. Later Phase 11 tasks follow the [Phase 11 dependency graph](docs/phase11.md#work-package-dependency-graph).
 3. Open [Phase 10D acceptance gates](#phase-10d-acceptance-checklist) remain tracked independently and require physical Windows desktop/hardware evidence.
 

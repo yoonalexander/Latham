@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { speechLanguages, type ProviderSettings, type SetupBridge, type SetupState } from "../../../../packages/contracts/src/setup";
+import { speechLanguages, resolveLegacyModeSettings, selectLegacyMode, type ProviderSettings, type SetupBridge, type SetupState } from "../../../../packages/contracts/src/setup";
 import { DesktopPanel } from "./desktop";
 import { HandsfreePanel } from "./handsfree";
 import { VisualPanel } from "./visual";
@@ -103,10 +103,10 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
   if (!state || !draft) return <main id="assistant-setup" tabIndex={-1} className="settings-loading">Loading settings…</main>;
   const patch = (value: Partial<ProviderSettings>): void => setDraft({ ...draft, ...value });
   const manualBusy = workflowActive(state.workflow.phase) || state.handsfree.phase !== "off" || state.visual.busy;
-  const { mode, whisperExecutable, whisperModel, microphoneId } = state.settings;
-  const voiceReady = mode === "cloud" ? state.keyStored : mode === "local" ? !!(whisperExecutable && whisperModel) : state.managed.signedIn;
-  const voiceProvider = mode === "cloud" ? "Gemini" : mode === "local" ? "Local Whisper" : "Latham-managed AI";
-  const geminiConfigured = mode === "cloud" && state.keyStored;
+  const { whisperExecutable, whisperModel, microphoneId, speechProvider } = state.settings;
+  const voiceReady = speechProvider === "gemini_live" ? state.keyStored : speechProvider === "whisper_cpp" ? !!(whisperExecutable && whisperModel) : speechProvider === "managed" ? state.managed.signedIn : false;
+  const voiceProvider = speechProvider === "gemini_live" ? "Gemini" : speechProvider === "whisper_cpp" ? "Local Whisper" : speechProvider === "managed" ? "Latham-managed AI" : "Local Cohere";
+  const geminiConfigured = speechProvider === "gemini_live" && state.keyStored;
   const selectedMicrophone = microphone ?? microphoneId;
   const saveVoice = (operation: () => Promise<unknown>): void => {
     if (savingVoice) return;
@@ -119,7 +119,7 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
     saveVoice(async () => {
       await window.setup.key(key.trim());
       setKey("");
-      await window.setup.save({ ...state.settings, mode: "cloud" });
+      await window.setup.save(selectLegacyMode(state.settings, "cloud"));
       setEditingKey(false);
     });
   };
@@ -166,14 +166,14 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
                 {editingKey && <button type="button" onClick={() => { setEditingKey(false); setKey(""); }}>Cancel</button>}
               </div>
             </form>
-            {state.keyStored && !geminiConfigured && <button className="settings-fit" disabled={state.providerSettingsLocked} onClick={() => saveVoice(() => window.setup.save({ ...state.settings, mode: "cloud" }))}>Use saved Gemini key</button>}
+            {state.keyStored && !geminiConfigured && <button className="settings-fit" disabled={state.providerSettingsLocked} onClick={() => saveVoice(() => window.setup.save(selectLegacyMode(state.settings, "cloud")))}>Use saved Gemini key</button>}
           </>}
           {!state.vaultAvailable && <p className="muted">Windows credential protection is unavailable.</p>}
           {state.canImportEnvironmentKey && <details className="access-options">
             <summary>Development setup</summary>
             <button disabled={!state.vaultAvailable || state.providerSettingsLocked} onClick={() => saveVoice(async () => {
               await window.setup.importEnvironmentKey();
-              await window.setup.save({ ...state.settings, mode: "cloud" });
+              await window.setup.save(selectLegacyMode(state.settings, "cloud"));
             })}>Import GEMINI_API_KEY from .env.local</button>
           </details>}
         </section>
@@ -217,9 +217,9 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
     <fieldset className="manual-controls" disabled={manualBusy}>
     <div className="setup-grid">
       <div className="setup-group"><h3>1. Choose your AI</h3>
-        <label><input type="radio" name="provider" checked={draft.mode === "local"} onChange={() => patch({ mode: "local" })} /> Use local AI</label>
-        <label><input type="radio" name="provider" checked={draft.mode === "cloud"} onChange={() => patch({ mode: "cloud" })} /> Use my API key (Gemini)</label>
-        <label><input type="radio" name="provider" checked={draft.mode === "managed"} onChange={() => patch({ mode: "managed" })} /> Latham-managed AI (optional local preview)</label>
+        <label><input type="radio" name="provider" checked={draft.mode === "local"} onChange={() => setDraft(selectLegacyMode(draft, "local"))} /> Use local AI</label>
+        <label><input type="radio" name="provider" checked={draft.mode === "cloud"} onChange={() => setDraft(selectLegacyMode(draft, "cloud"))} /> Use my API key (Gemini)</label>
+        <label><input type="radio" name="provider" checked={draft.mode === "managed"} onChange={() => setDraft(selectLegacyMode(draft, "managed"))} /> Latham-managed AI (optional local preview)</label>
         <p className="mini">{draft.mode === "managed" ? `Audio and bounded visible control labels: ${state.managed.origin || "sign in below"}, then Google Gemini. This route needs explicit service consent; it does not use your saved Gemini key.` : draft.mode === "local" ? "Audio: local whisper.cpp. Candidate labels: Ollama at 127.0.0.1:11434. No cloud fallback. Install a local model separately." : "Audio and bounded visible control labels go to Google Gemini. Google's account terms and free-tier quotas apply. Field values, frames and screenshots are excluded from target selection."}</p>
         {draft.mode === "local" ? <><label>whisper-cli.exe path<input value={draft.whisperExecutable} onChange={event => patch({ whisperExecutable: event.target.value })} spellCheck={false} /></label><label>Whisper English model path (base.en recommended)<input value={draft.whisperModel} onChange={event => patch({ whisperModel: event.target.value })} spellCheck={false} /></label><label>Installed Ollama model<input value={draft.ollamaModel} onChange={event => patch({ ollamaModel: event.target.value })} /></label></> : draft.mode === "cloud" && <button className="settings-fit" onClick={() => showPage("Voice", true)}>Manage Gemini key</button>}
         <details><summary>Local speech model options</summary>
@@ -229,12 +229,12 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
           <p className="mini">English .en models require en. Other languages need separately installed multilingual weights. Hints can bias recognition; they never authorize an action. Two threads leave CPU room for the local stop detector. Models load per turn and release on cancellation.</p>
           <button disabled={dirty || state.voice !== "idle"} onClick={() => void act(() => window.setup.checkLocalModel())}>Check saved local model</button><p role="status">{state.localModel}</p>
         </details>
-        <div className="setup-buttons"><button onClick={() => void act(() => window.setup.save(draft))}>Save AI setup</button><button disabled={state.voice !== "idle" || dirty} onClick={() => void act(() => window.setup.testDecision())}>Test saved decision setup</button></div>
+        <div className="setup-buttons"><button onClick={() => void act(() => window.setup.save(resolveLegacyModeSettings(draft, state.settings)))}>Save AI setup</button><button disabled={state.voice !== "idle" || dirty} onClick={() => void act(() => window.setup.testDecision())}>Test saved decision setup</button></div>
         {dirty && <p className="mini" role="status">Unsaved AI setup changes. Save before recording; saving pauses current work.</p>}
       </div>
       <div className="setup-group"><h3>2. Test your voice</h3><p className="mini">Gemini streams words while you speak and finalizes on release. Local/managed mode uses a provisional Windows caption and your chosen final transcription provider. Interim words may change; only final words can run a command.</p>
         <button className="primary talk" disabled={dirty || state.voice === "testing" || state.voice === "transcribing"} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); void begin(); }} onPointerUp={() => void finish()} onPointerCancel={() => { clean(); void window.setup.cancelTurn(); }} onKeyDown={event => { if ((event.key === " " || event.key === "Enter") && !event.repeat) { event.preventDefault(); void begin(); } }} onKeyUp={event => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); void finish(); } }}>Hold to talk</button>
-        <p role="status" data-testid="voice-status">Voice: {state.voice}</p><p className="mini" data-testid="speech-preview" aria-live="polite">{state.speechPreview.status === "final" ? "Final words" : draft.mode === "cloud" ? "Gemini live transcript (may change)" : "Local live preview (may change)"}: {state.speechPreview.text || (state.speechPreview.status === "unavailable" ? draft.mode === "cloud" ? "Live transcription unavailable. Check your key, quota and connection." : "Preview unavailable for the installed speech language; final transcription still works." : state.voice === "recording" ? "Listening…" : "Microphone off")}</p><label htmlFor="transcript-preview">Final transcript</label><textarea id="transcript-preview" readOnly value={state.transcript} rows={3} />
+        <p role="status" data-testid="voice-status">Voice: {state.voice}</p><p className="mini" data-testid="speech-preview" aria-live="polite">{state.speechPreview.status === "final" ? "Final words" : draft.speechProvider === "gemini_live" ? "Gemini live transcript (may change)" : "Local live preview (may change)"}: {state.speechPreview.text || (state.speechPreview.status === "unavailable" ? draft.speechProvider === "gemini_live" ? "Live transcription unavailable. Check your key, quota and connection." : "Preview unavailable for the installed speech language; final transcription still works." : state.voice === "recording" ? "Listening…" : "Microphone off")}</p><label htmlFor="transcript-preview">Final transcript</label><textarea id="transcript-preview" readOnly value={state.transcript} rows={3} />
         <div className="setup-buttons"><button disabled={!state.transcript} onClick={() => setCommand(state.transcript)}>Use transcript as browser command</button><button onClick={() => { clean(); void act(() => window.setup.cancelTurn()); }}>Cancel / clear speech</button></div>
         <p className="mini">Dictation: {state.desktop.bound ? "ready for the selected Notepad editor" : state.page.dictation ? `ready for ${state.page.dictation}` : "not bound"}. Prepare Search or editor dictation first, then record and review your words.</p>
         <button disabled={dirty || !state.chromeConnected || state.chromeNeedsReview || state.page.busy || (!state.chromeActive && !state.chromeFenceConfirmed)} onClick={() => void act(() => window.setup.prepareDictation())}>Prepare Search dictation</button>

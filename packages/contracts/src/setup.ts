@@ -125,6 +125,38 @@ export function parseProviderSettings(input: unknown, context: ProviderSettingsC
   if (!reasoningProviders.includes(reasoningProvider as ReasoningProviderId)) throw new Error(reasoningProvider === undefined ? "invalid_settings" : "invalid_reasoning_provider");
   return { mode, speechProvider: speechProvider as SpeechProviderId, reasoningProvider: reasoningProvider as ReasoningProviderId, microphoneId: value.microphoneId as string, whisperExecutable: value.whisperExecutable as string, whisperModel: value.whisperModel as string, ollamaModel: value.ollamaModel as string, speechLanguage: value.speechLanguage as string, speechVocabulary: value.speechVocabulary, speechThreads: Number(value.speechThreads) };
 }
+// Compatibility bridge for existing mode-based Settings and quick-connect actions until WP 11.3.4 exposes independent provider controls.
+// Only provider fields still derived from the legacy mode/default pair move with a mode action; explicitly selected providers stay intact.
+type ProviderSelection = Pick<ProviderSettings, "speechProvider" | "reasoningProvider">;
+const hasWhisperPaths = (settings: Pick<ProviderSettings, "whisperExecutable" | "whisperModel">): boolean => settings.whisperExecutable.trim().length > 0 && settings.whisperModel.trim().length > 0;
+export function legacyModeProviders(settings: Pick<ProviderSettings, "mode" | "whisperExecutable" | "whisperModel">): ProviderSelection {
+  if (settings.mode === "cloud") return { speechProvider: "gemini_live", reasoningProvider: "gemini" };
+  if (settings.mode === "managed") return { speechProvider: "managed", reasoningProvider: "managed" };
+  return { speechProvider: hasWhisperPaths(settings) ? "whisper_cpp" : "cohere_nano", reasoningProvider: "ollama" };
+}
+function legacyModeControls(settings: ProviderSettings, field: keyof ProviderSelection): boolean {
+  if (settings.speechProvider === providerDefaults.speechProvider && settings.reasoningProvider === providerDefaults.reasoningProvider) return true;
+  const mapped = legacyModeProviders(settings);
+  if (settings.mode === "local") return field === "speechProvider" ? settings.speechProvider === "whisper_cpp" || settings.speechProvider === "cohere_nano" : settings.reasoningProvider === "ollama";
+  return settings[field] === mapped[field];
+}
+export function selectLegacyMode(settings: ProviderSettings, mode: ProviderSettings["mode"]): ProviderSettings {
+  const next = { ...settings, mode }, mapped = legacyModeProviders(next);
+  if (legacyModeControls(settings, "speechProvider")) next.speechProvider = mapped.speechProvider;
+  if (legacyModeControls(settings, "reasoningProvider")) next.reasoningProvider = mapped.reasoningProvider;
+  return next;
+}
+export function resolveLegacyModeSettings(input: ProviderSettings, previous: ProviderSettings): ProviderSettings {
+  if (input.mode !== previous.mode) {
+    const next = { ...input }, mapped = legacyModeProviders(input);
+    if (input.speechProvider === previous.speechProvider && legacyModeControls(previous, "speechProvider")) next.speechProvider = mapped.speechProvider;
+    if (input.reasoningProvider === previous.reasoningProvider && legacyModeControls(previous, "reasoningProvider")) next.reasoningProvider = mapped.reasoningProvider;
+    return next;
+  }
+  // Fresh local setup saves previously empty whisper paths while the mode stays "local".
+  if (input.mode === "local" && previous.mode === "local" && !hasWhisperPaths(previous) && hasWhisperPaths(input) && input.speechProvider === previous.speechProvider && input.reasoningProvider === previous.reasoningProvider && previous.speechProvider === providerDefaults.speechProvider && previous.reasoningProvider === providerDefaults.reasoningProvider) return selectLegacyMode(input, "local");
+  return input;
+}
 export function parseChromeCommand(input: unknown): ChromeCommand {
   if (typeof input !== "string" || input.length > 2048) throw new Error("unsupported_chrome_command");
   const text = input.trim().replace(/[.!]$/, "").toLowerCase();
