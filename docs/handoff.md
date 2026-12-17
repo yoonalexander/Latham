@@ -1,107 +1,41 @@
 # Latham development handoff
 
-November 9, 2026. This checkpoint includes the Windows companion redesign and
-the Phase 10 implementation preview. Remaining work includes launch reliability,
-acceptance on real hardware, and a fresh package. Start with [the roadmap](../roadmap.md) and
-[the Phase 10 guide](universal-desktop.md) for scope.
+**Updated:** December 17, 2026
 
-## Set up the new PC
+This file is the concise record of current development state, outstanding blockers and the next eligible task. Work follows the supervised incremental workflow in [AGENTS.md](../AGENTS.md): complete only the assigned task, commit and push, then stop for technical lead review. Detailed requirements live in [roadmap.md](../roadmap.md) and the linked specifications.
 
-Use an interactive Windows 11 desktop, Git, and Node.js 22 or later. The native
-build uses Windows' .NET Framework C# compiler under `%WINDIR%\Microsoft.NET`.
-Run from PowerShell:
+## Current state
 
-```powershell
-git clone https://github.com/yoonalexander/Latham.git
-Set-Location Latham
-npm ci
-npm run setup:electron
-npm run dev
-```
+- Phases 0–9 remain at their published implementation scope and acceptance limits; other-platform and hardware gates stay open ([roadmap](../roadmap.md)).
+- Phase 10A–10C have a working implementation preview. Phase 10D acceptance is incomplete: `10D.1` and `10D.5` passed; `10D.2`, `10D.3`, `10D.4`, `10D.6`, `10D.7`, `10D.8` and `10D.9` remain open ([checklist](../roadmap.md#phase-10d-acceptance-checklist)).
+- Phase 11.1–11.2 are complete as isolated feasibility and benchmark evidence. Phase 11.2 physical-microphone runs and the Gemini Live comparison remain outstanding; the silence gate and command-grammar adoption conditions are carried into task `11.4.3` ([evaluation](evaluation.md#phase-112--speech-benchmark-evidence)).
+- Phase 11.3–11.12 are not started. WP 11.3 and 11.4 are subdivided into reviewable tasks `11.3.1–11.3.4` and `11.4.1–11.4.4` ([specification](phase11.md), [roadmap](../roadmap.md#phase-11--consumer-ready-setup-and-local-speech-infrastructure-planned)).
+- No production feature task is currently in progress.
 
-For an existing checkout, switch to `main` and use `git pull --ff-only origin main`
-in place of cloning. `npm run dev` rebuilds the app and helpers. `npm start`
-runs the existing build. Quit Latham from the tray before rebuilding so Windows
-releases the native executables.
+## Next eligible task
 
-On first launch, choose **Enable Latham** and try **Open Notepad**. Choose
-**Set up voice**, enter your key, and select **Connect Gemini**. The key import
-is under **Voice → Development setup**. Create an ignored `.env.local` from
-`.env.example`, set `GEMINI_API_KEY`, and use **Import GEMINI_API_KEY from
-.env.local**. Open **App access** for window image and browser access controls.
+**`11.3.1` — Provider contracts and settings schema v3 migration** ([requirements](phase11.md#1131--provider-contracts-and-settings-schema-v3-migration)).
 
-Set up the new Windows profile independently. Re-enter credentials and confirm
-permissions there. Windows protects saved keys with DPAPI, so copying the old
-Electron profile is unsuitable for migrating keys. The Git checkout provides
-source and lockfiles. Recreate `dist/`, `node_modules/`, and `.test-artifacts/`
-locally. Local speech is optional and needs the configured whisper.cpp binary
-and model. Local reasoning uses a separately configured loopback Ollama model.
+Obtain explicit authorization from the product owner or external technical lead before starting. Read `AGENTS.md`, the relevant sections of `docs/architecture.md` and `docs/phase11.md`, and the directly affected contracts, provider-store, and tests. Commit and push only this task, report the result, and stop for review; do not start `11.3.2` or later tasks automatically.
 
-## Smoke test and continue
+## Outstanding blockers and limits
 
-1. In an ordinary Windows app, hold both **left and right mouse buttons**, say “open Notepad”, and release either button.
-   Check that words appear while you speak and that Notepad comes to the front.
-   Minimize Notepad and repeat. Try “open Calculator” too. Those two standalone
-   commands are the current direct launch allowlist.
-2. Open **Settings…** from the tray on the first try after a cold start. Confirm
-   it paints and stays open. Back in the companion, move the cursor near the
-   bottom edge and check that the companion changes sides smoothly.
-3. Try **Ctrl+Alt+.** while the companion is listening or working. If an earlier
-   action is uncertain, inspect its result and select **I've checked — continue**
-   under **Universal assistant**. The previous command is never replayed.
-4. Continue with the [Phase 10D acceptance checklist](../roadmap.md#phase-10d-acceptance-checklist).
-   Startup and shutdown passed. Resume with native editing on a desktop that
-   grants foreground focus, then continue the real-device and package checks.
-   See the [November 11 results](evaluation.md#phase-10d-windows-acceptance--november-11-2026).
+- **Phase 10D acceptance:** native window discovery/focus, physical-microphone voice, hands-free recovery, multi-step/cross-app tasks, display scaling, and packaged acceptance require an interactive Windows desktop/hardware and recorded evidence.
+- **Phase 11.2:** physical microphone measurements and the Gemini Live comparison are outstanding. Production Cohere adoption remains conditional on `11.4.3` (energy/silence gate and homophone-tolerant command grammar). Q5_K_M is the measured default candidate; Q4_K_M is the constrained-machine fallback.
+- **Release gates:** Windows Authenticode signing is blocked under the $0 budget; public source license, distribution/contributor terms, provider/privacy eligibility, and managed hosting remain owner/external decisions ([release operations](release-operations.md)). Billing is disabled; no public launch or other platforms are accepted.
+- **Task dependencies:** `11.4.x` requires `11.3.x`; automatic model/runtime management is WP 11.5 (not implemented), so `11.4.x` uses the existing pinned/prototype runtime path. Handy integration remains planned, not implemented.
 
-## Checks
+## Environment, checks and code map
 
-```powershell
-npm run check
-node scripts/build-native-fixture.mjs
-npx playwright test tests/e2e/computer-native.spec.ts --project=native --grep 'existing background and minimized|direct native launch|Electron opens (Notepad|Calculator)'
-```
-
-Run native tests with the desktop unlocked and avoid changing focus while they
-run. For the full integration suite, run `npm run setup:browser` followed by
-`npm run evaluate`. The full suite builds the fixture and generates synthetic
-speech. Live Gemini cases are opt-in with `LATHAM_LIVE_GEMINI=1` and use the key
-in `.env.local`. For the live speech case alone, generate detector fixtures with
-`powershell.exe -NoProfile -File scripts/generate-detector-fixtures.ps1` and run
-the `live Gemini streams` case in `computer-native.spec.ts`.
-
-At handoff, `npm run check` passed type checking, all 154 tests, and both
-builds. In the focused Windows run, Electron opened Notepad and the native
-regression verified foreground activation and restore of the same Notepad
-window. The separate direct Notepad launch hit `computer_provider_timeout`.
-The Calculator case returned `computer_result_unknown`. Re-run these on the
-new PC before treating app launch as reliable. The
-[November 9 follow-up](evaluation.md#phase-10d-launch-and-shutdown-follow-up--november-9-2026)
-records the Calculator fix, repeated interactive launch checks and the remaining
-editing and shutdown checks.
-
-## Where to work
+- Setup and standard commands: [README](../README.md) and [AGENTS.md](../AGENTS.md). New PCs need Windows 11, Node.js 22+, a clone, `npm ci`, `npm run setup:electron`, and a local `.env.local`; re-enter credentials and permissions because DPAPI keys are profile-bound. Recreate `dist/`, `node_modules/`, and `.test-artifacts/` locally.
+- Verification rules: [AGENTS.md](../AGENTS.md) and [evaluation.md](evaluation.md). Distinguish fixture, live-provider, physical-microphone, and packaged evidence; never fabricate results.
+- Manual smoke path: hold both mouse buttons, say “open Notepad”, release; open Settings from the tray; try `Ctrl+Alt+.` during work. Resolve any uncertain action with **I've checked — continue** (the previous command is never replayed).
 
 | Area | Entry points |
 | --- | --- |
 | Companion and mouse push-to-talk | `apps/desktop/src/main/companion.ts`, `control-hold.ts`, `services/windows-helper/ControlKey.cs` |
 | Speech capture and streaming | `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `packages/speech/src/live-transcribe.ts` |
+| Providers and settings migration | `packages/contracts/src/setup.ts`, `computer.ts`, `apps/desktop/src/main/provider-store.ts` |
+| Local ASR prototype | `services/local-speech-worker/`, `scripts/local-speech-manifest.mjs` |
 | Universal task policy and Windows actions | `apps/desktop/src/main/computer.ts`, `services/windows-helper/ComputerAgent.cs` |
-| Restore and verify opened windows | `services/windows-helper/AppWindow.cs`, shared by the universal and legacy Notepad helpers |
 | Design and safety | [Design](../Latham_Design_Document.md), [threat model](threat-model.md), [repository guidelines](../AGENTS.md) |
-
-Gemini key mode uses one live stream for interim and final speech. Only the
-final transcript can trigger a task. Exact Notepad and Calculator launches
-skip the reasoning model and current-window tree scan. The shared launch helper
-looks for an existing eligible window, restores it if minimized, and verifies
-it is foreground. If Windows refuses, the task reports failure or uncertainty.
-Longer tasks use the companion confirmation. Image clicks have their own
-confirmation. Preserve explicit activation, target binding, and independent
-Stop when changing these paths.
-
-The prior laptop tests verified synthetic Gemini streaming, native Notepad
-foreground activation and restore, and the extension-free computer-use path in
-controlled windows. See [evaluation](evaluation.md) for run details and limits.
-Physical acceptance on the new PC is open. Handy integration is still a design
-plan. Public managed hosting, billing, signing, and other operating systems
-remain separate release work.

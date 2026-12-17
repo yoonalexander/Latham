@@ -1,8 +1,9 @@
 # Phase 11 & Consumer-Ready Milestones Specification
 
-**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3–11.12 not started.**  
-**Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.  
+**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3–11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1–11.3.4` and `11.4.1–11.4.4`.
+**Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.
 **Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
+**Execution model:** Work is authorized, implemented and reviewed one subtask at a time under [AGENTS.md](../AGENTS.md). Detailed requirements are owned here; [roadmap.md](../roadmap.md) owns sequence and status. Complete only the assigned subtask and stop for technical lead review.
 
 ---
 
@@ -20,25 +21,44 @@
 11.1 Upstream & Runtime Feasibility
   |
   +---> 11.2 Hardware & Speech Benchmarks
+  |
+  +---> 11.3 Independent Provider Architecture
   |       |
-  +---> 11.3 Independent Provider Architecture ---> 11.4 Cohere Nano Integration
-          |                                           |
-          +---> 11.5 Model & Runtime Management <-----+
-          |       |
-          |       +---> 11.6 Consumer Onboarding
-          |       |
-          |       +---> 11.7 Simplified & Advanced Settings
+  |       +---> 11.3.1 Contracts & Schema v3 Migration
+  |               |
+  |               +---> 11.3.2 Speech Provider Decoupling
+  |               +---> 11.3.3 Reasoning Routing & Deterministic Path
+  |                       |
+  |                       +---> 11.3.4 Provider IPC/UI & Combination Verification
+  |
+  +---> 11.4 Cohere Nano Integration (requires 11.1, 11.2, 11.3.1–11.3.4)
           |
-          +---> 11.8 Standard Edition Packaging ---> 11.9 Offline Edition Packaging
-                                                       |
-                                                       v
-                                                11.10 Clean-Machine Acceptance
-                                                       |
-                                                       v
-                                                11.11 Security, Privacy & Dependency Review
-                                                       |
-                                                       v
-                                                11.12 Documentation & Release Readiness
+          +---> 11.4.1 LocalSpeechWorker Sidecar Lifecycle
+                  |
+                  +---> 11.4.2 Turn-Fenced Cancellation & Stop
+                  +---> 11.4.3 Silence Gate, Grammar & Speech Metadata
+                          |
+                          +---> 11.4.4 Voice, Handsfree & Settings Integration
+
+11.1 + 11.4.1–11.4.4 ---> 11.5 Model & Runtime Management
+                                  |
+                                  +---> 11.6 Consumer Onboarding (also requires 11.3.1–11.3.4)
+                                          |
+                                          +---> 11.7 Simplified & Advanced Settings (also requires 11.3.1–11.3.4, 11.5)
+                                                  |
+                                                  +---> 11.8 Standard Edition Packaging (also requires 11.4.1–11.4.4, 11.5, 11.6)
+                                                          |
+                                                          v
+                                                    11.9 Offline Edition Packaging
+                                                          |
+                                                          v
+                                                    11.10 Clean-Machine Acceptance
+                                                          |
+                                                          v
+                                                    11.11 Security, Privacy & Dependency Review
+                                                          |
+                                                          v
+                                                    11.12 Documentation & Release Readiness
 ```
 
 ---
@@ -61,39 +81,141 @@
 - **Acceptance criteria:** Repeatable measurements collected on named hardware; default quantization selected based on WER + p95 latency + RAM trade-off (no selection by file size alone); target check against p95 < 500 ms (preferred) / < 1,000 ms (max) and >= 95% command accuracy.
 - **Required evidence:** Signed-off benchmark JSON reports in `.test-artifacts/` and summary table in `docs/evaluation.md` (with hardware specs, thread count, and CPU vs. Vulkan split).
 - **Known risks:** Cohere Nano may exceed 500 ms on CPU-only laptops; Q4_K_M may degrade command accuracy; short < 4 s clips require explicit language setting.
-- **Status:** `Complete for synthetic + reference-audio evidence; physical microphone runs outstanding` (2026-12-12). Measured on Ryzen 7 5800X / 32 GB / RTX 5060: warm p95 198–275 ms on CPU and 40–42 ms on Vulkan; Q5_K_M and Q4_K_M reach exactly 95.0% command intent accuracy; silence probes produce hallucinated text unless a pre-model energy gate is applied (3/5 → 0/5). `whisper.cpp base.en` needs 784 ms p50/945 ms p95 per utterance and hallucinated on all 5 probes. Quantization recommendation: **Q5_K_M default, Q4_K_M for constrained machines**, conditional on the WP 11.3/11.4 silence gate and command-grammar tolerance. Full table and the owner microphone procedure: [Evaluation §Phase 11.2](evaluation.md#phase-112--speech-benchmark-evidence); reproducible commands in `package.json` (`speech:fixtures`, `speech:benchmark`, `speech:lifecycle`, `speech:safety`).
+- **Status:** `Complete for synthetic + reference-audio evidence; physical microphone runs outstanding` (2026-12-12). Measured on Ryzen 7 5800X / 32 GB / RTX 5060: warm p95 198–275 ms on CPU and 40–42 ms on Vulkan; Q5_K_M and Q4_K_M reach exactly 95.0% command intent accuracy; silence probes produce hallucinated text unless a pre-model energy gate is applied (3/5 → 0/5). `whisper.cpp base.en` needs 784 ms p50/945 ms p95 per utterance and hallucinated on all 5 probes. Quantization recommendation: **Q5_K_M default, Q4_K_M for constrained machines**, conditional on the WP 11.4.3 silence gate and command-grammar tolerance. Full table and the owner microphone procedure: [Evaluation §Phase 11.2](evaluation.md#phase-112--speech-benchmark-evidence); reproducible commands in `package.json` (`speech:fixtures`, `speech:benchmark`, `speech:lifecycle`, `speech:safety`).
 
 ### WP 11.3 — Independent Provider Architecture
+
 - **Objective:** Decouple speech recognition providers from AI reasoning providers in contracts, persistence, controllers, IPC, and UI with backward-compatible settings migration.
-- **Scope:** Update `packages/contracts/src/setup.ts`, `computer.ts`, `provider-store.ts`, `voice.ts`, `handsfree.ts`, `speech-preview.ts`, `browser-controller.ts`, `managed-client.ts`, `main/index.ts`, and `tests/security/setup.test.ts`.
 - **Dependencies:** None (can run in parallel with `11.1`/`11.2`).
-- **Implementation requirements:**
-  - Introduce explicit `speechProvider` (`cohere_nano` | `whisper_cpp` | `gemini_live` | `managed`) and `reasoningProvider` (`deterministic` | `ollama` | `gemini` | `managed`).
-  - Migrate existing `providers.json` v2 + `computer.json` cleanly into schema v3 without altering permissions, denials, uncertainty flags, or DPAPI keys; lock future/corrupt schemas without overwrite.
-  - Implement capability-aware routing: deterministic commands (`open Notepad`, `open Calculator`, `scroll`, exact single unique UIA control commands) execute with `reasoningProvider: "deterministic"` and require zero reasoning model or API key.
-  - Enforce zero silent fallback between local and cloud on either axis.
-- **Acceptance criteria:** All 5 target combinations (Cohere+Deterministic, Cohere+Local AI, Cohere+Gemini, Whisper+Local AI, Gemini Live+Gemini) pass unit/security boundary tests; migration tests cover v1/v2/v3/corrupt schemas; local speech + deterministic commands work offline with zero network traffic.
-- **Required evidence:** Updated Vitest security suite (`setup.test.ts`, `computer.test.ts`, `handsfree.test.ts`) passing in `npm run check`.
+- **Status:** `Not started`.
+- **Parent acceptance criteria:** All 5 target combinations (Cohere+Deterministic, Cohere+Local AI, Cohere+Gemini, Whisper+Local AI, Gemini Live+Gemini) pass unit/security boundary tests; migration covers v1/v2/v3/corrupt schemas; local speech + deterministic commands work offline with zero network traffic. Evidence is the updated Vitest security suite (`setup.test.ts`, `computer.test.ts`, `handsfree.test.ts`) passing in `npm run check`.
 - **Known risks:** Breaking existing `SetupState` IPC contracts or Electron tests that read `settings.mode`.
+
+#### 11.3.1 — Provider contracts and settings schema v3 migration
+
+- **Objective:** Define explicit speech and reasoning provider contracts and migrate persisted settings to schema v3 without data loss.
+- **Scope:** `packages/contracts/src/setup.ts`, `packages/contracts/src/computer.ts`, `apps/desktop/src/main/provider-store.ts`, and focused migration/security tests.
+- **Dependencies:** None.
+- **Requirements:**
+  - Introduce explicit `speechProvider` (`cohere_nano` | `whisper_cpp` | `gemini_live` | `managed`) and `reasoningProvider` (`deterministic` | `ollama` | `gemini` | `managed`).
+  - Migrate existing `providers.json` v1/v2 + `computer.json` to schema v3 without altering permissions, denials, uncertainty flags, or DPAPI keys; lock future/corrupt schemas without overwrite or clearing `chromeUncertain`/`needsReview`.
+  - Preserve backward-compatible `SetupState` fields for existing consumers until later subtasks migrate callers.
+- **Acceptance criteria:** Migration tests cover v1, v2, v3, corrupt, and future schemas; existing permissions, denials, uncertainty state, and keys are preserved; no runtime provider behavior change is required by this subtask.
+- **Required evidence:** Focused Vitest migration tests passing and a baseline `npm run check` result.
+- **Status:** `Not started`.
+
+#### 11.3.2 — Speech provider decoupling
+
+- **Objective:** Make speech capture, preview, and managed speech depend only on `speechProvider`, independent of reasoning settings.
+- **Scope:** `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `handsfree.ts`, `managed-client.ts`, `main/index.ts` (speech notices/state), `packages/contracts/src/handsfree.ts` where affected, and focused tests.
+- **Dependencies:** `11.3.1`.
+- **Requirements:**
+  - Decouple `Voice.prepareSession()` / `finish()` (reads `speechProvider`) from `Voice.test()` (reads `reasoningProvider`).
+  - Select `GeminiLiveSpeech` only when `speechProvider === "gemini_live"`; use `System.Speech` provisional captions for `cohere_nano`, `whisper_cpp`, and `managed`.
+  - Ensure missing reasoning configuration does not block local speech or hands-free capture/deterministic commands.
+  - Allow managed speech independently or together with managed reasoning only by explicit saved user choice.
+  - Enforce zero silent fallback between local and cloud speech providers.
+- **Acceptance criteria:** Tests cover speech provider selection, missing/unavailable provider errors, no cloud fallback, independent reasoning tests, and hands-free usable with `reasoningProvider: "deterministic"` or no reasoning configured.
+- **Required evidence:** Focused Vitest security/unit tests passing.
+- **Status:** `Not started`.
+
+#### 11.3.3 — Reasoning routing and deterministic command path
+
+- **Objective:** Route reasoning strictly through `reasoningProvider` and execute deterministic commands with no reasoning model or API key.
+- **Scope:** `apps/desktop/src/main/browser-controller.ts`, `computer.ts` (routing changes as needed), and focused `computer.test.ts` / `handsfree.test.ts` coverage.
+- **Dependencies:** `11.3.1`.
+- **Requirements:**
+  - Route candidate/action decisions strictly via `reasoningProvider` (`ollama`, `gemini`, or `managed`); refuse AI calls when `reasoningProvider === "deterministic"`.
+  - Deterministic commands (`open Notepad`, `open Calculator`, scroll, allowlisted navigation keys, exact unique single-control operations, and existing deterministic local commands) execute without a reasoning model, API key, or network request.
+  - Complex or ambiguous requests under `deterministic` display a clear prompt to enable an AI reasoning provider; never silently fall back to cloud.
+- **Acceptance criteria:** Tests verify deterministic commands execute offline with zero reasoning/network calls; complex requests under `deterministic` return an actionable error; explicit local/cloud reasoning routing is honored with no silent fallback.
+- **Required evidence:** Focused Vitest security/unit tests passing.
+- **Status:** `Not started`.
+
+#### 11.3.4 — Provider IPC/UI integration and combination verification
+
+- **Objective:** Expose independent provider settings through validated IPC and minimal UI controls, and verify all target provider combinations.
+- **Scope:** `apps/desktop/src/main/index.ts` and preload/IPC validation, `apps/desktop/src/renderer/setup.tsx` (minimal provider selection only), `SetupState` serialization tests, and cross-combination security tests.
+- **Dependencies:** `11.3.1`, `11.3.2`, `11.3.3`.
+- **Requirements:**
+  - Validate new provider fields at runtime IPC boundaries and serialize them through `SetupState`.
+  - Provide minimal settings controls to select speech and reasoning providers without breaking existing `data-testid` selectors, accessibility, DPAPI masking, or recovery banners.
+  - Do not implement the WP 11.7 General/Advanced settings redesign or WP 11.6 onboarding in this subtask.
+  - Verify all 5 target combinations and offline local speech + deterministic commands with zero network traffic.
+- **Acceptance criteria:** All 5 combinations pass unit/security boundary tests; invalid provider values are rejected; migration and existing setup regressions pass.
+- **Required evidence:** Updated Vitest security suite (`setup.test.ts`, `computer.test.ts`, `handsfree.test.ts`) passing in `npm run check`.
 - **Status:** `Not started`.
 
 ### WP 11.4 — Cohere Nano Integration (Isolated Native ASR Sidecar)
+
 - **Objective:** Integrate `transcribe.cpp` + Cohere Transcribe 2 Nano into `packages/speech/` and `apps/desktop/src/main/` as an isolated child process with persistent warm loading and configurable idle unload.
-- **Scope:** New `LocalSpeechWorker` sidecar manager, `Verbatim` (commands) vs. opt-in `Clean` (dictation) mode support, 14-language expansion in `speechLanguages`, `speechVocabulary` unsupported disclosure, and integration with `Voice`, `Handsfree`, and `SpeechPreview` (`System.Speech` provisional captions).
-- **Dependencies:** `11.1`, `11.2`, `11.3`.
-- **Implementation requirements:**
-  - Bounded in-memory PCM16 -> float32 transport; zero temporary audio/transcript files.
-  - Generation-fenced cancellation (`turnId`): abort + worker `kill()` on `Ctrl+Alt+.`, timeout, or hide; never auto-retry cancelled turn.
-  - Configurable idle unload timer (default 5 min) and automatic crash recovery (marking worker unloaded, never auto-retrying the failed turn or falling back to cloud).
-- **Acceptance criteria:** Warm speech-to-transcript runs through companion mouse PTT, `Ctrl+Alt+Space`, Settings test, and hands-free; Stop cancels mid-inference within <= 250 ms fence target; worker crash leaves app responsive and fails closed; `whisper.cpp` remains selectable in Advanced Settings.
+- **Dependencies:** `11.1`, `11.2`, and `11.3.1–11.3.4` (parent gate inherited by all subtasks unless a narrower dependency is listed).
+- **Parent acceptance criteria:** Warm speech-to-transcript runs through companion mouse PTT, `Ctrl+Alt+Space`, Settings test, and hands-free; Stop cancels mid-inference within the `<= 250 ms` fence target; worker crash leaves the app responsive and fails closed; `whisper.cpp` remains selectable in Advanced Settings.
 - **Required evidence:** Vitest sidecar lifecycle/cancellation/crash tests + Electron synthetic-audio PTT & hands-free tests.
 - **Known risks:** Native addon loading inside Electron ASAR (`asarUnpack` configuration required); Vulkan driver hangs requiring hard kill.
+- **Status:** `Not started`.
+
+#### 11.4.1 — LocalSpeechWorker sidecar lifecycle
+
+- **Objective:** Add a `LocalSpeechWorker` sidecar manager around the isolated worker with bounded in-memory transport, warm residency, idle unload, and crash containment.
+- **Scope:** New `LocalSpeechWorker` manager in the speech/main boundary, spawn/ASAR-safe resolution of the existing `services/local-speech-worker/` process, runtime manifest/path configuration, and focused lifecycle tests.
+- **Dependencies:** `11.1`, `11.2` (in addition to the WP 11.4 parent gate).
+- **Requirements:**
+  - Spawn the native ASR runtime only in an isolated child process, never inside Electron main.
+  - Pass bounded in-memory PCM16 -> float32 input with zero temporary audio or transcript files.
+  - Support warm model residency and configurable idle unload (default 5 minutes).
+  - On worker crash or forced termination, mark the worker unloaded without crashing the app; never auto-retry the failed turn or fall back to cloud.
+  - Do not implement model downloads/ModelManager (WP 11.5) or UI wiring (11.4.4).
+- **Acceptance criteria:** Tests cover spawn/warm request/idle unload/crash containment, zero temporary audio or transcript files, and no cloud fallback.
+- **Required evidence:** Focused Vitest worker lifecycle tests passing with the pinned prototype runtime.
+- **Status:** `Not started`.
+
+#### 11.4.2 — Turn-fenced cancellation and Stop handling
+
+- **Objective:** Enforce generation-fenced cancellation across sidecar turns and make cancellation boundedly responsive.
+- **Scope:** `LocalSpeechWorker` request/cancel protocol, generation fencing, timeout/hide/Stop cancellation hooks in the sidecar manager, and focused cancellation tests.
+- **Dependencies:** `11.4.1`.
+- **Requirements:**
+  - Fence each turn by `turnId`; ignore late worker output from cancelled or superseded turns.
+  - On independent Stop (`Ctrl+Alt+.`), timeout, or hide, abort the active turn and `kill()` the worker when cooperative cancellation does not complete within the `<= 250 ms` fence target.
+  - Never auto-retry a cancelled turn.
+- **Acceptance criteria:** Tests verify generation fencing, late-output rejection, cooperative cancel then hard kill, null temp-file output, and no automatic retry.
+- **Required evidence:** Focused Vitest cancellation tests and recorded fence timing evidence.
+- **Status:** `Not started`.
+
+#### 11.4.3 — Silence gate, command-grammar tolerance, and speech metadata
+
+- **Objective:** Satisfy the WP 11.2 adoption conditions before production wiring: suppress silence hallucinations, tolerate known command homophones, and define speech mode/language/vocabulary metadata.
+- **Scope:** Pre-model energy/silence gate, homophone-tolerant deterministic command grammar, `Verbatim` (commands) vs. opt-in `Clean` (dictation) mode semantics, `speechLanguages` 14-language expansion, `speechVocabulary` unsupported disclosure contract, and corpus tests.
+- **Dependencies:** `11.4.1`.
+- **Requirements:**
+  - Apply a pre-model energy/VAD gate so silence probes produce no hallucinated transcript (WP 11.2 measured 3/5 -> 0/5 with the gate).
+  - Tolerate documented homophone cases (for example `write`/`right`) without weakening deterministic command safety or effect boundaries.
+  - Define `Verbatim` as the default for commands and `Clean` as explicit opt-in for dictation.
+  - Expand `speechLanguages` to the 14 supported languages and disclose that custom `speechVocabulary` is unsupported.
+- **Acceptance criteria:** Corpus tests verify zero silence hallucinations, homophone command cases, mode semantics, supported-language metadata, and vocabulary disclosure; no production UI wiring is required by this subtask.
+- **Required evidence:** Corpus test results recorded in `docs/evaluation.md`/handoff as appropriate.
+- **Status:** `Not started`.
+
+#### 11.4.4 — Voice, hands-free, and settings test integration
+
+- **Objective:** Wire Cohere Nano into companion mouse PTT, `Ctrl+Alt+Space`, Settings test, hands-free, and provisional captions while preserving the `whisper.cpp` path.
+- **Scope:** `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `handsfree.ts`, `main/index.ts`, minimal Settings test wiring in `setup.tsx`, and Electron synthetic-audio tests.
+- **Dependencies:** `11.3.2`, `11.4.1`, `11.4.2`, `11.4.3`.
+- **Requirements:**
+  - Run warm speech-to-transcript through companion mouse PTT, `Ctrl+Alt+Space`, Settings test, and hands-free.
+  - Keep `System.Speech` provisional captions while Cohere runs; surface actionable local errors for missing runtime/model without cloud fallback.
+  - Stop cancels mid-inference within the `<= 250 ms` fence target; worker crash leaves the app responsive and fails closed.
+  - Keep `whisper.cpp` selectable in Advanced Settings/existing controls and preserve its regression behavior.
+  - Do not implement the WP 11.5 ModelManager or full WP 11.7 settings redesign here; use the existing pinned/dev runtime path for tests.
+- **Acceptance criteria:** Electron synthetic-audio PTT, Settings test, and hands-free tests pass; cancellation and crash tests pass; `whisper.cpp` remains selectable; no cloud fallback occurs.
+- **Required evidence:** Vitest sidecar lifecycle/cancellation/crash tests + Electron synthetic-audio PTT & hands-free tests.
 - **Status:** `Not started`.
 
 ### WP 11.5 — Model and Runtime Management
 - **Objective:** Implement `ModelManager` in Electron main to handle hardware checks, disk space validation, trusted manifest verification, resumable downloads, SHA-256 verification, atomic installs, repair, and removal.
 - **Scope:** Trusted embedded/Ed25519-authenticated component manifest, `%LOCALAPPDATA%\Latham\` storage layout (respecting `LATHAM_TEST_DATA_DIR`), HTTP Range download client with strict HTTPS host allowlist, Offline edition bundled-model detection, and preload/IPC status bridge.
-- **Dependencies:** `11.1`, `11.4`.
+- **Dependencies:** `11.1`, `11.4.1–11.4.4`.
 - **Implementation requirements:** Bundle native speech runtime DLLs in app resources (no runtime executable downloads); implement single-flight lock, cancel/resume, constant-time SHA-256 + byte-size verification, failed-download cleanup, and repair/remove controls.
 - **Acceptance criteria:** Unit/integration tests verify interrupted download resume, SHA-256 mismatch rejection/deletion, insufficient disk block, concurrent install prevention, arbitrary URL rejection, and Offline bundled detection without internet.
 - **Required evidence:** New `tests/security/model-manager.test.ts` + Electron isolated-dir lifecycle verification.
@@ -103,7 +225,7 @@
 ### WP 11.6 — Consumer Onboarding
 - **Objective:** Build the guided first-launch onboarding wizard (Screens 1–5 + optional Screen 6) per [docs/onboarding.md](onboarding.md).
 - **Scope:** Welcome & active-window disclosure, Voice Engine choice (On-device vs. Cloud), Preparing Engine real-progress step (download/verify or Offline verify or Gemini connect), Microphone setup (device picker, live RMS meter, test recording + transcript check), Ready & First Command (`Open Notepad`), and optional Intelligent Control screen.
-- **Dependencies:** `11.3`, `11.5`.
+- **Dependencies:** `11.3.1–11.3.4`, `11.5`.
 - **Implementation requirements:** Accessibility compliance (keyboard nav, focus management, `aria-live`, DPI scaling, reduced motion), zero technical jargon on primary screens, explicit consent checkboxes, no continuous listening by default, and skipping to companion only after completion or explicit "Set up voice later".
 - **Acceptance criteria:** Playwright Electron E2E tests verify Standard download flow (mocked local HTTP server), Offline skip-download flow, Cloud flow, error recovery (disk full / hash mismatch / bad key / denied mic), and returning-user direct companion launch.
 - **Required evidence:** `tests/e2e/onboarding.spec.ts` passing + inspected screenshots across 100%/150% DPI and `680x520` viewport.
@@ -113,7 +235,7 @@
 ### WP 11.7 — Simplified and Advanced Settings
 - **Objective:** Reorganize Settings into clean consumer-facing **General** controls and power-user **Advanced settings**, with live data-destination privacy indicators.
 - **Scope:** Refactor `apps/desktop/src/renderer/setup.tsx` and subpanels; add live privacy banner reflecting `speechProvider` x `reasoningProvider` combination; add Model Storage & Repair card; place Whisper paths, Ollama, quantization, threads, GPU, idle unload, and legacy adapters cleanly under Advanced Settings.
-- **Dependencies:** `11.3`, `11.5`, `11.6`.
+- **Dependencies:** `11.3.1–11.3.4`, `11.5`, `11.6`.
 - **Implementation requirements:** Preserve all existing accessibility landmarks, skip links, DPAPI key masking, and recovery banners (`I've checked — continue`).
 - **Acceptance criteria:** Ordinary user can switch between Basic Offline, Local Speech + Cloud Gemini, and Cloud Live without seeing file paths; power users retain full Whisper/Ollama/managed/extension controls; privacy banner accurately updates on every route combination.
 - **Required evidence:** Playwright settings & accessibility checks + unit tests for `SetupState` serialization.
@@ -123,7 +245,7 @@
 ### WP 11.8 — Standard Edition Packaging
 - **Objective:** Replace raw ZIP-only preview packaging with a consumer-grade per-user Windows x64 **Standard NSIS installer** (`~150–250 MB` est.) via `electron-builder`.
 - **Scope:** Configure `electron-builder` NSIS (`perMachine: false`), `asarUnpack` for Koffi/`transcribe.cpp` DLLs and C# helpers, third-party license notices (`THIRD-PARTY-NOTICES.txt`), uninstaller cleanup options, Start Menu shortcut, and updated `scripts/check-release-signatures.ps1` covering all 7 `.exe` helpers + native addons.
-- **Dependencies:** `11.4`, `11.5`, `11.6`, `11.7`.
+- **Dependencies:** `11.4.1–11.4.4`, `11.5`, `11.6`, `11.7`.
 - **Implementation requirements:** Exclude `.env*`, test fixtures (`Latham.NativeFixture.exe`), managed-service scripts, and user data; validate installed app startup outside source checkout.
 - **Acceptance criteria:** Standard installer installs cleanly without admin rights, launches onboarding, passes `check-preview`-equivalent packaged checks, upgrades over prior Standard install preserving settings/models, and uninstalls cleanly.
 - **Required evidence:** Recorded installer byte size, clean-VM/sandbox install/upgrade/uninstall log, and signature-preflight verification (or documented signing blocker status).

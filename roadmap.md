@@ -1,7 +1,7 @@
 # Latham Roadmap
 
-**Updated:** December 12, 2026\
-**Status:** Phases 0–9 retain their published scope; Phase 10A–10C have a working implementation preview. Phase 10D physical voice, broader native-app and display acceptance is open. **Phase 11 WP 11.1–11.2 are complete as isolated feasibility + benchmark evidence (2026-12-12); WP 11.3–11.12 are not started.** Billing is disabled; other platforms and public launch remain gated.\
+**Updated:** December 17, 2026\
+**Status:** Phases 0–9 retain their published scope; Phase 10A–10C have a working implementation preview. Phase 10D physical voice, broader native-app and display acceptance is open. **Phase 11 WP 11.1–11.2 are complete as isolated feasibility + benchmark evidence (2026-12-12); WP 11.3–11.12 are not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1–11.3.4` and `11.4.1–11.4.4`. Billing is disabled; other platforms and public launch remain gated.\
 **Companion specification:** [Latham_Design_Document.md](Latham_Design_Document.md), version 1.24.
 
 **Current product direction:** the owner clarified that Latham should be a
@@ -64,6 +64,12 @@ does not change the capability/release gates below.
 | 15 | Trusted public distribution, code signing, auto-updates, and production release operations (planned) | Phase 11.11 + Owner licensing/signing decisions |
 
 Phases 0–9 establish the narrow current preview within their published acceptance limits. Phase 10 owns the missing universal Windows computer-use capability. The Chrome-first ordering records delivery history and is not a browser-extension prerequisite for the new route. Managed AI remains optional; public hosting and other platforms need not delay Windows computer use.
+
+## Incremental task execution
+
+Development follows the supervised workflow in [AGENTS.md](AGENTS.md). Tasks are authorized one at a time by the product owner or external technical lead, and completing one task does not authorize starting the next. Larger work packages are split into uniquely identified, independently reviewable subtasks with their own acceptance criteria (Phase 11 `11.3.1–11.3.4` and `11.4.1–11.4.4` are the first examples). Detailed technical requirements stay in the linked specifications and are not duplicated here.
+
+Status values: `Not started`, `In progress`, `Implemented — awaiting review`, `Blocked`, and `Complete` (only when the required evidence is recorded in [docs/evaluation.md](docs/evaluation.md) or [docs/handoff.md](docs/handoff.md)).
 
 ## Phase 0 — Foundation and evaluation harness
 
@@ -271,24 +277,34 @@ every app works or that a Gemini text/ASR key check validates computer-use model
 
 The universal Windows development route is implemented alongside the older narrow adapters. Controlled Gemini/native/Chrome acceptance does not establish every-app coverage, local-model performance or physical voice/display reliability. No paid model or cloud screen sharing is selected silently. Proven hardware, languages, distribution terms, signing and updates remain separate work. Preserve explicit denials and user-key/local choices.
 
-## Next milestone
+## Next eligible tasks
 
-**Immediate engineering track:**
-1. Continue resolving open [Phase 10D acceptance gates](#phase-10d-acceptance-checklist) (native window discovery/focus, Calculator handoff, physical voice, privacy, and display scaling).
-2. Begin **Phase 11 — Consumer-Ready Setup and Local Speech Infrastructure** (detailed work packages `11.1–11.12` and subsequent Phases `12–15` are specified in [docs/phase11.md](docs/phase11.md)).
+**Authorization required:** follow the supervised workflow in [AGENTS.md](AGENTS.md). Complete only the task assigned by the product owner or external technical lead, then stop for review.
+
+1. **Next incremental implementation task: `11.3.1` — Provider contracts and settings schema v3 migration.** See the [Phase 11 specification](docs/phase11.md#1131--provider-contracts-and-settings-schema-v3-migration) and [development handoff](docs/handoff.md).
+2. `11.3.2` and `11.3.3` become eligible after `11.3.1` is reviewed and accepted; later Phase 11 tasks follow the [Phase 11 dependency graph](docs/phase11.md#work-package-dependency-graph).
+3. Open [Phase 10D acceptance gates](#phase-10d-acceptance-checklist) remain tracked independently and require physical Windows desktop/hardware evidence.
 
 ## Phase 11 — Consumer-Ready Setup and Local Speech Infrastructure (Planned)
 
 **Goal:** evolve Latham from a developer preview requiring manual runtimes, model files, and API keys into a local-first, voice-first Windows assistant that installs and runs like a polished consumer desktop app under a **$0 additional development and infrastructure budget**.
 
-**Status:** WP 11.1–11.2 complete as isolated feasibility and benchmark evidence (`2026-12-12`); WP 11.3–11.12 not started. See [Phase 11 specification](docs/phase11.md), [Evaluation](docs/evaluation.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
+**Status:** WP 11.1–11.2 complete as isolated feasibility and benchmark evidence (`2026-12-12`); WP 11.3–11.12 not started. WP 11.3 and 11.4 are subdivided into `11.3.1–11.3.4` and `11.4.1–11.4.4`. See [Phase 11 specification](docs/phase11.md), [Evaluation](docs/evaluation.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
 
 | Work Package | Scope | Status |
 |---|---|---|
 | 11.1 | Upstream research and runtime feasibility (`CohereLabs/cohere-transcribe-2.0-nano` + `transcribe.cpp` spike) | Complete — isolated worker prototype, pinned provenance, 14-language reference audio |
 | 11.2 | Hardware and speech performance benchmarking (Cohere Nano vs. Whisper vs. Gemini Live) | Complete for synthetic + reference audio; physical microphone and Gemini Live outstanding |
-| 11.3 | Independent speech and reasoning provider architecture + settings migration | Not started |
-| 11.4 | Cohere Nano integration (isolated native ASR sidecar, warm residency, idle unload) | Not started |
+| 11.3 | Independent speech and reasoning provider architecture + settings migration ([detailed subtasks](docs/phase11.md#wp-113--independent-provider-architecture)) | Not started |
+| 11.3.1 | Provider contracts and settings schema v3 migration | Not started |
+| 11.3.2 | Speech provider decoupling | Not started |
+| 11.3.3 | Reasoning routing and deterministic command path | Not started |
+| 11.3.4 | Provider IPC/UI integration and combination verification | Not started |
+| 11.4 | Cohere Nano integration (isolated native ASR sidecar, warm residency, idle unload; [detailed subtasks](docs/phase11.md#wp-114--cohere-nano-integration-isolated-native-asr-sidecar)) | Not started |
+| 11.4.1 | LocalSpeechWorker sidecar lifecycle | Not started |
+| 11.4.2 | Turn-fenced cancellation and Stop handling | Not started |
+| 11.4.3 | Silence gate, command-grammar tolerance, and speech metadata | Not started |
+| 11.4.4 | Voice, hands-free, and settings test integration | Not started |
 | 11.5 | Automatic model and runtime management (`ModelManager`, signed manifests, SHA-256 verification) | Not started |
 | 11.6 | Consumer onboarding wizard (Screens 1–5 + optional Screen 6) | Not started |
 | 11.7 | Simplified General Settings and collapsible Advanced Settings + live privacy banner | Not started |

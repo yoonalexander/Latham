@@ -33,9 +33,66 @@ Vitest discovers `tests/security/**/*.test.ts`; Playwright uses `tests/e2e/*.spe
 
 Native integration tests require an interactive Windows desktop and run serially. Report focus failures and skipped checks explicitly. For acceptance work, read `docs/evaluation.md` and distinguish fixture, live-provider, physical-microphone, and packaged evidence.
 
+## Engineering workflow
+
+- Treat the product owner and external technical lead as the sources of task authorization.
+- Work only on the explicitly assigned task.
+- Read `AGENTS.md` and relevant specifications before implementation.
+- Use the roadmap and technical documentation as the authoritative source of requirements.
+- Retrieve only relevant documentation and source files rather than loading the entire repository unnecessarily.
+- Prefer small, independently testable and reversible changes.
+- Avoid unrelated refactoring, scope expansion and unnecessary dependencies.
+- Reuse existing architecture and functionality.
+- Escalate architectural conflicts rather than silently overriding approved decisions.
+- Remain within the approved $0 additional budget.
+
+## Implementation lifecycle
+
+For every assigned task:
+
+1. Inspect relevant code and documentation.
+2. Establish the current baseline.
+3. Implement the assigned scope.
+4. Add or update appropriate tests.
+5. Run relevant regression and security checks.
+6. Update affected documentation and task statuses.
+7. Review the changes for defects and unintended behavior.
+8. Commit and push completed changes.
+9. Stop and await technical lead review.
+
+Do not automatically proceed to subsequent roadmap tasks.
+
+## Verification
+
+- Never fabricate test results, benchmarks or implementation status.
+- Distinguish implementation from verification.
+- Mark blocked or partially verified work accurately.
+- Preserve existing acceptance gates.
+- Do not weaken tests or security requirements to achieve passing results.
+- Require explicit authorization for major architectural changes.
+
+## Completion report
+
+Keep completion reports concise and include:
+
+- Task ID and status.
+- Commit SHA.
+- Summary of changes.
+- Changed files.
+- Tests and verification results.
+- Known limitations and blockers.
+- Decisions made without explicit guidance.
+- Recommended next task.
+
+## Project management
+
+- The [roadmap](roadmap.md) owns sequence, unique task IDs and task status. Detailed technical requirements live in the relevant specification (for Phase 11, [docs/phase11.md](docs/phase11.md)) and should be linked rather than duplicated across documents.
+- Tasks are sized as small, independently testable and reviewable increments with unique IDs and explicit dependencies. A completed task is not permission to start the next one.
+- Maintain [docs/handoff.md](docs/handoff.md) as a concise record of current development state, outstanding blockers and the next eligible task. Update it when task status changes.
+
 ## Commit & Pull Request Guidelines
 
-Use concise imperative subjects matching history, for example `Implement Phase 4 opt-in hands-free sessions`. Keep commits focused. PRs should describe behavior, link relevant issues/design sections, list validation and limitations, and include screenshots for UI changes.
+Use concise imperative subjects matching history, for example `Implement Phase 4 opt-in hands-free sessions`. Keep commits focused on the assigned task. PRs should describe behavior, link relevant issues/design sections, list validation and limitations, and include screenshots for UI changes. Commit and push completed assigned work, then stop and await review; do not continue into subsequent tasks.
 
 ## Security, Cost & Consumer-Ready Architecture Boundaries
 

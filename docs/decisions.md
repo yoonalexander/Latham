@@ -6,6 +6,7 @@ the [roadmap](../roadmap.md) defines sequence.
 | Topic | Current decision | Location |
 |---|---|---|
 | Project foundation | Independent Latham code/assets; reference repos remain conceptual | Design 1.2 |
+| Engineering workflow | Supervised incremental task execution: one authorized task at a time, explicit verification, stop for review, roadmap/handoff owned per AGENTS.md | AGENTS.md |
 | First scope | Chrome on Windows; desktop applications next | Design 1.1 and roadmap |
 | Phase 0 execution | Bundled local fixture only, no live-site/OS adapter | architecture.md |
 | UI | Electron/React command desk with tray and always-available Stop | apps/desktop |
