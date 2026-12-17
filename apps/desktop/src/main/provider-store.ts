@@ -1,9 +1,12 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, unlinkSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { parseProviderSettings, providerDefaults, type ProviderSettings } from "../../../../packages/contracts/src/setup";
+import { record } from "../../../../packages/contracts/src/index";
+import { parseProviderSettings, providerDefaults, providerSettingsVersion, type ProviderSettings } from "../../../../packages/contracts/src/setup";
 import { parseBrowser, type BrowserId } from "../../../../packages/contracts/src/compatibility";
+import { parseStoredComputerRoute } from "../../../../packages/contracts/src/computer";
 import { sites } from "../../../../packages/contracts/src/sites";
 export interface Encryption { isEncryptionAvailable(): boolean; encryptString(value: string): Buffer; decryptString(value: Buffer): string; }
+const consent = (input: unknown): string[] => Array.isArray(input) ? [...new Set(input.filter((item): item is string => typeof item === "string" && sites.some(s => s.origin === item)))] : [];
 export class ProviderStore {
   settings = { ...providerDefaults };
   browser: BrowserId = "chrome";
@@ -14,22 +17,36 @@ export class ProviderStore {
   locked = false;
   constructor(readonly directory: string, private encryption: Encryption) {
     mkdirSync(directory, { recursive: true });
+    const path = join(directory, "providers.json");
     try {
-      const value = JSON.parse(readFileSync(join(directory, "providers.json"), "utf8"));
-      if (value.version !== undefined && value.version !== 2) throw new Error("unsupported_settings_version");
+      const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (!record(value)) throw new Error("invalid_settings");
+      const version = value.version === undefined ? 1 : value.version;
+      if (version !== 1 && version !== 2 && version !== 3) throw new Error("unsupported_settings_version");
       if (value.chromeUncertain !== undefined && typeof value.chromeUncertain !== "boolean") throw new Error("invalid_uncertainty");
-      const settings = parseProviderSettings(value.settings), browser = value.version === 2 ? parseBrowser(value.browser) : "chrome";
-      const consent = (input: unknown): string[] => Array.isArray(input) ? [...new Set(input.filter((item): item is string => typeof item === "string" && sites.some(s => s.origin === item)))] : [];
-      const browserConsent = value.version === 2 ? { chrome: consent(value.browserConsent?.chrome), edge: consent(value.browserConsent?.edge) } : { chrome: consent(value.consent), edge: [] };
+      const legacy = version < 3;
+      const settings = parseProviderSettings(value.settings, { version, ...(legacy ? { computerRoute: this.storedComputerRoute() } : {}) });
+      const browser: BrowserId = version === 1 ? "chrome" : parseBrowser(value.browser);
+      if (value.browserConsent !== undefined && !record(value.browserConsent)) throw new Error("invalid_browser_consent");
+      if (version === 3 && !record(value.browserConsent)) throw new Error("invalid_browser_consent");
+      const browserConsent: Record<BrowserId, string[]> = version === 1 ? { chrome: consent(value.consent), edge: [] } : { chrome: consent(record(value.browserConsent) ? value.browserConsent.chrome : undefined), edge: consent(record(value.browserConsent) ? value.browserConsent.edge : undefined) };
       this.settings = settings; this.browser = browser; this.browserConsent = browserConsent; this.chromeUncertain = value.chromeUncertain === true;
-    } catch { this.locked = this.chromeUncertain = existsSync(join(directory, "providers.json")); /* Malformed recovery state cannot erase uncertainty. */ }
+      // Upgrade valid v1/v2 stores in place after every field is validated; a failed write keeps the migrated in-memory state.
+      if (legacy) try { this.write(settings); } catch {}
+    } catch { this.locked = this.chromeUncertain = existsSync(path); /* Malformed or unknown recovery state cannot erase uncertainty or overwrite settings. */ }
+  }
+  private storedComputerRoute(): "cloud" | "local" {
+    try { return parseStoredComputerRoute(JSON.parse(readFileSync(join(this.directory, "computer.json"), "utf8"))) ?? "local"; } catch { return "local"; }
+  }
+  private write(settings: ProviderSettings): void {
+    const temp = join(this.directory, "providers.json.tmp");
+    writeFileSync(temp, JSON.stringify({ version: providerSettingsVersion, settings, browser: this.browser, browserConsent: this.browserConsent, chromeUncertain: this.chromeUncertain }) + "\n", { mode: 0o600 }); renameSync(temp, join(this.directory, "providers.json")); this.settings = settings;
   }
   get available(): boolean { return process.platform === "win32" && this.encryption.isEncryptionAvailable(); }
   get keyStored(): boolean { return existsSync(join(this.directory, "provider-key.bin")); }
   save(settings: ProviderSettings = this.settings): void {
     if (this.locked) throw new Error("provider_settings_locked");
-    const temp = join(this.directory, "providers.json.tmp");
-    writeFileSync(temp, JSON.stringify({ version: 2, settings, browser: this.browser, browserConsent: this.browserConsent, chromeUncertain: this.chromeUncertain }) + "\n", { mode: 0o600 }); renameSync(temp, join(this.directory, "providers.json")); this.settings = settings;
+    this.write(parseProviderSettings(settings));
   }
   key(): string {
     if (!this.available || !this.keyStored) throw new Error("key_setup_required");

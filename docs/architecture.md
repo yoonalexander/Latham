@@ -231,9 +231,9 @@ This section specifies how Latham evolves from `0.9.0` into a zero-configuration
 
 ### 1. Independent Speech & Reasoning Provider Separation
 
-**Current coupling found in `0.9.0`:**
-- `packages/contracts/src/setup.ts` defines a single `ProviderSettings.mode: "local" | "cloud" | "managed"`.
-- `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `browser-controller.ts`, and `main/index.ts` (`idleNotice()`, `talk()`) assume `mode === "local"` means *both* `whisper.cpp` (requiring manual paths) and Ollama, while `apps/desktop/src/main/computer.ts` already tracks `ComputerState.route: "cloud" | "local"` separately in `computer.json`.
+**Runtime coupling remaining after WP 11.3.1 (`0.9.0`):**
+- `packages/contracts/src/setup.ts` now stores explicit `speechProvider` and `reasoningProvider` in `ProviderSettings` alongside the backward-compatible `mode`; persisted `providers.json` schema v3 migration is implemented in `apps/desktop/src/main/provider-store.ts` (using only a well-formed saved v2 `computer.json` route, read-only).
+- Runtime callers in `apps/desktop/src/main/voice.ts`, `speech-preview.ts`, `browser-controller.ts`, and `main/index.ts` (`idleNotice()`, `talk()`) remain coupled to `mode` until `11.3.2–11.3.4` migrate them; `apps/desktop/src/main/computer.ts` still tracks `ComputerState.route: "cloud" | "local"` separately in `computer.json`.
 
 **Target orthogonal contract (`providers.json` schema v3):**
 
@@ -247,14 +247,14 @@ export type ReasoningProviderId = "deterministic" | "ollama" | "gemini" | "manag
   - Complex/ambiguous commands require `reasoningProvider` to be `ollama` (local) or `gemini` (cloud) or `managed`; if `reasoningProvider === "deterministic"`, Latham prompts the user clearly (`"This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings."`) and never silently falls back to cloud.
 - **Zero silent fallback:** If `cohere_nano` fails or is missing, Latham surfaces an actionable local error/repair prompt; it never routes audio to `gemini_live` or `managed` without explicit user reconfiguration.
 - **Explicit settings migration (`v1/v2` -> `v3`):**
-  - Existing `mode: "local"` -> `speechProvider: "whisper_cpp"` (if `whisperExecutable`/`whisperModel` non-empty, else `"cohere_nano"` for fresh installs) + `reasoningProvider: computer.json.route === "cloud" ? "gemini" : "ollama"` (if Ollama configured) or `"deterministic"`.
+  - Existing `mode: "local"` -> `speechProvider: "whisper_cpp"` (if `whisperExecutable`/`whisperModel` non-empty, else `"cohere_nano"` for fresh installs) + `reasoningProvider: computer.json.route === "cloud" ? "gemini" : "ollama"` (only a well-formed saved v2 `computer.json` route is trusted; legacy/corrupt stores stay local) or `"deterministic"`.
   - Existing `mode: "cloud"` -> `speechProvider: "gemini_live"` + `reasoningProvider: "gemini"` (preserving DPAPI key).
   - Existing `mode: "managed"` -> `speechProvider: "managed"` + `reasoningProvider: "managed"` (preserving `managed-session.bin`).
-  - Corrupt or `version > 3` files lock safely (`providerSettingsLocked = true`) without overwrite or clearing `chromeUncertain` / `needsReview`.
+  - Corrupt, malformed, or `version > 3` files lock safely (`providerSettingsLocked = true`) without overwrite or clearing `chromeUncertain` / `needsReview`.
 
 **Affected code paths to update in WP 11.3–11.6:**
-- `packages/contracts/src/setup.ts` & `packages/contracts/src/computer.ts`: schema v3 parser, 14 Cohere `speechLanguages`, `speechProvider` / `reasoningProvider` fields, backward-compatible `SetupState`.
-- `apps/desktop/src/main/provider-store.ts`: v2 -> v3 migration and lock preservation.
+- `packages/contracts/src/setup.ts` & `packages/contracts/src/computer.ts`: schema v3 parser (`11.3.1` implemented), 14 Cohere `speechLanguages` (planned with `11.4.3`), `speechProvider` / `reasoningProvider` fields, backward-compatible `SetupState`.
+- `apps/desktop/src/main/provider-store.ts`: v1/v2 -> v3 migration and lock preservation (`11.3.1` implemented).
 - `apps/desktop/src/main/voice.ts`: decouple `prepareSession()` / `finish()` (reads `speechProvider`) from `test()` (reads `reasoningProvider`).
 - `apps/desktop/src/main/speech-preview.ts`: select `GeminiLiveSpeech` only when `speechProvider === "gemini_live"`; use `System.Speech` provisional captions for `cohere_nano`, `whisper_cpp`, and `managed`.
 - `apps/desktop/src/main/handsfree.ts` & `apps/desktop/src/main/index.ts`: update `idleNotice()`, `talk()`, and `companionState()` so missing reasoning does not block local speech + deterministic commands.

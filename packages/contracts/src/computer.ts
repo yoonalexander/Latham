@@ -6,6 +6,16 @@ export type ComputerConfirmation = { id: string; app: string; title: string; tar
 export const computerAgreementVersion = 1;
 export type ComputerState = { agreementAccepted: boolean; allowed: boolean; images: boolean; browserAllowed: boolean; selected: boolean; route: "cloud" | "local"; model: string; deniedApps: string[]; deniedOrigins: string[]; phase: "off" | "ready" | "observing" | "thinking" | "review" | "acting" | "complete" | "blocked"; message: string; steps: number; pending: ComputerConfirmation | null; needsReview: boolean; fenceConfirmed: boolean };
 export const emptyComputer = (): ComputerState => ({ agreementAccepted: false, allowed: false, images: false, browserAllowed: false, selected: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [], deniedOrigins: [], phase: "off", message: "Complete Latham's one-time setup in Settings.", steps: 0, pending: null, needsReview: false, fenceConfirmed: true });
+// Only an explicitly saved, well-formed v2 route is trusted for provider migration; legacy/corrupt stores stay local.
+export function parseStoredComputerRoute(value: unknown): "cloud" | "local" | null {
+  if (!record(value) || value.version !== 2 || typeof value.uncertain !== "boolean" || !Array.isArray(value.deniedApps) || value.deniedApps.some(item => typeof item !== "string") || !Array.isArray(value.deniedOrigins) || value.deniedOrigins.some(item => typeof item !== "string") || !record(value.options)) return null;
+  if (value.agreementVersion !== 0 && value.agreementVersion !== computerAgreementVersion) return null;
+  try {
+    const options = parseComputerOptions({ ...value.options, deniedApps: value.deniedApps });
+    if (options.allowed && value.agreementVersion !== computerAgreementVersion) return null;
+    return options.route;
+  } catch { return null; }
+}
 export function parseComputerOptions(value: unknown): Pick<ComputerState, "allowed" | "images" | "browserAllowed" | "route" | "model" | "deniedApps"> {
   if (!record(value) || Object.keys(value).sort().join() !== "allowed,browserAllowed,deniedApps,images,model,route" || typeof value.allowed !== "boolean" || typeof value.images !== "boolean" || typeof value.browserAllowed !== "boolean" || !["cloud", "local"].includes(String(value.route)) || typeof value.model !== "string" || !/^[a-zA-Z0-9_.:/-]{1,100}$/.test(value.model) || /cloud/i.test(value.model) || !Array.isArray(value.deniedApps) || value.deniedApps.length > 40 || value.deniedApps.some(app => typeof app !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(app))) throw new Error("invalid_computer_options");
   return { allowed: value.allowed, images: value.allowed && value.images, browserAllowed: value.allowed && value.browserAllowed, route: value.route as "cloud" | "local", model: value.model, deniedApps: [...new Set(value.deniedApps as string[])].map(app => app.toLowerCase()) };

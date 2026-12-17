@@ -15,16 +15,17 @@ const encryption = { isEncryptionAvailable: () => true, encryptString: (v: strin
 const directory = () => mkdtempSync(join(tmpdir(), "latham-compatibility-"));
 const sample: Trial = { task: "search", browser: "edge", provider: "local", outcome: "intervened", seconds: 40, permissionPrompts: 1, effort: "some", resourceBurden: "low" };
 test("legacy settings migrate Chrome consent only, retaining mode/key and uncertainty", () => {
-  const path = directory(); writeFileSync(join(path, "providers.json"), JSON.stringify({ settings: { ...providerDefaults, mode: "cloud" }, consent: ["https://www.google.com", "https://unreviewed.example"], chromeUncertain: true }));
+  const path = directory(), { speechProvider: _speechProvider, reasoningProvider: _reasoningProvider, ...legacy } = providerDefaults;
+  writeFileSync(join(path, "providers.json"), JSON.stringify({ settings: { ...legacy, mode: "cloud" }, consent: ["https://www.google.com", "https://unreviewed.example"], chromeUncertain: true }));
   writeFileSync(join(path, "provider-key.bin"), "EXISTING_TEST_KEY");
   const store = new ProviderStore(path, encryption);
-  expect(store.browser).toBe("chrome"); expect(store.consent).toEqual(["https://www.google.com"]); expect(store.chromeUncertain).toBe(true); expect(store.settings.mode).toBe("cloud");
+  expect(store.browser).toBe("chrome"); expect(store.consent).toEqual(["https://www.google.com"]); expect(store.chromeUncertain).toBe(true); expect(store.settings).toMatchObject({ mode: "cloud", speechProvider: "gemini_live", reasoningProvider: "gemini" });
   store.browser = "edge"; expect(store.consent).toEqual([]); store.save();
   const restarted = new ProviderStore(path, encryption); expect(restarted.browser).toBe("edge"); expect(restarted.consent).toEqual([]); expect(restarted.key()).toBe("EXISTING_TEST_KEY");
   restarted.consent = ["https://www.youtube.com"]; restarted.save(); restarted.browser = "chrome"; expect(restarted.consent).toEqual(["https://www.google.com"]);
 });
 test("newer/corrupt provider stores block overwrites and retain uncertain recovery", () => {
-  for (const content of ["{bad", JSON.stringify({ version: 3, settings: providerDefaults }), JSON.stringify({ version: 2, browser: "firefox", settings: providerDefaults }), JSON.stringify({ settings: providerDefaults, chromeUncertain: "unknown" })]) {
+  for (const content of ["{bad", JSON.stringify({ version: 4, settings: providerDefaults }), JSON.stringify({ version: 2, browser: "firefox", settings: providerDefaults }), JSON.stringify({ settings: providerDefaults, chromeUncertain: "unknown" })]) {
     const path = directory(); writeFileSync(join(path, "providers.json"), content); const store = new ProviderStore(path, encryption);
     expect(store.locked).toBe(true); expect(store.chromeUncertain).toBe(true); expect(store.consent).toEqual([]); expect(() => store.save()).toThrow("provider_settings_locked"); expect(readFileSync(join(path, "providers.json"), "utf8")).toBe(content);
   }

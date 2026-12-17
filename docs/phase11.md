@@ -1,6 +1,6 @@
 # Phase 11 & Consumer-Ready Milestones Specification
 
-**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3–11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1–11.3.4` and `11.4.1–11.4.4`.
+**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1 implemented — awaiting review (2026-12-17); WP 11.3.2–11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1–11.3.4` and `11.4.1–11.4.4`.
 **Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.
 **Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented and reviewed one subtask at a time under [AGENTS.md](../AGENTS.md). Detailed requirements are owned here; [roadmap.md](../roadmap.md) owns sequence and status. Complete only the assigned subtask and stop for technical lead review.
@@ -87,7 +87,7 @@
 
 - **Objective:** Decouple speech recognition providers from AI reasoning providers in contracts, persistence, controllers, IPC, and UI with backward-compatible settings migration.
 - **Dependencies:** None (can run in parallel with `11.1`/`11.2`).
-- **Status:** `Not started`.
+- **Status:** `In progress` (`11.3.1` implemented — awaiting review).
 - **Parent acceptance criteria:** All 5 target combinations (Cohere+Deterministic, Cohere+Local AI, Cohere+Gemini, Whisper+Local AI, Gemini Live+Gemini) pass unit/security boundary tests; migration covers v1/v2/v3/corrupt schemas; local speech + deterministic commands work offline with zero network traffic. Evidence is the updated Vitest security suite (`setup.test.ts`, `computer.test.ts`, `handsfree.test.ts`) passing in `npm run check`.
 - **Known risks:** Breaking existing `SetupState` IPC contracts or Electron tests that read `settings.mode`.
 
@@ -102,7 +102,7 @@
   - Preserve backward-compatible `SetupState` fields for existing consumers until later subtasks migrate callers.
 - **Acceptance criteria:** Migration tests cover v1, v2, v3, corrupt, and future schemas; existing permissions, denials, uncertainty state, and keys are preserved; no runtime provider behavior change is required by this subtask.
 - **Required evidence:** Focused Vitest migration tests passing and a baseline `npm run check` result.
-- **Status:** `Not started`.
+- **Status:** `Implemented — awaiting review` (2026-12-17). Evidence: `tests/security/provider-migration.test.ts` covers schema v1/v2/v3 migration, explicit provider validation, corruption/future locks, preserved consent/chrome uncertainty/DPAPI and managed credentials, and read-only `computer.json` route handling; `npm run check` passed (typecheck, 18 files / 185 tests, production build). Runtime routing remains `mode`-based until `11.3.2–11.3.4`.
 
 #### 11.3.2 — Speech provider decoupling
 
