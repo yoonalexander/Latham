@@ -147,14 +147,18 @@ export function selectLegacyMode(settings: ProviderSettings, mode: ProviderSetti
   return next;
 }
 export function resolveLegacyModeSettings(input: ProviderSettings, previous: ProviderSettings): ProviderSettings {
+  const whisperSetupChanged = input.mode === "local" && input.speechProvider === "cohere_nano" && hasWhisperPaths(input) && (previous.mode !== "local" || !hasWhisperPaths(previous) || input.whisperExecutable !== previous.whisperExecutable || input.whisperModel !== previous.whisperModel);
   if (input.mode !== previous.mode) {
     const next = { ...input }, mapped = legacyModeProviders(input);
     if (input.speechProvider === previous.speechProvider && legacyModeControls(previous, "speechProvider")) next.speechProvider = mapped.speechProvider;
     if (input.reasoningProvider === previous.reasoningProvider && legacyModeControls(previous, "reasoningProvider")) next.reasoningProvider = mapped.reasoningProvider;
+    if (whisperSetupChanged) next.speechProvider = "whisper_cpp";
     return next;
   }
   // Fresh local setup saves previously empty whisper paths while the mode stays "local".
   if (input.mode === "local" && previous.mode === "local" && !hasWhisperPaths(previous) && hasWhisperPaths(input) && input.speechProvider === previous.speechProvider && input.reasoningProvider === previous.reasoningProvider && previous.speechProvider === providerDefaults.speechProvider && previous.reasoningProvider === providerDefaults.reasoningProvider) return selectLegacyMode(input, "local");
+  // Gemini-to-local switching can save cohere_nano before the user enters valid whisper paths; activating those paths must select whisper.cpp.
+  if (whisperSetupChanged) return { ...input, speechProvider: "whisper_cpp" };
   return input;
 }
 export function parseChromeCommand(input: unknown): ChromeCommand {

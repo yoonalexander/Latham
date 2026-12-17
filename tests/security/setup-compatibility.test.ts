@@ -80,6 +80,30 @@ describe("mode-based setup compatibility bridge", () => {
     expect(stored(path).settings.speechProvider).toBe("whisper_cpp");
   });
 
+  test("Gemini-to-local switching followed by valid Whisper paths activates local Whisper", () => {
+    const path = directory(), fixture = localFixture(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
+    voice.save({ ...storage.settings, mode: "cloud" });
+    expect(storage.settings).toMatchObject({ mode: "cloud", speechProvider: "gemini_live", reasoningProvider: "gemini" });
+    voice.save({ ...storage.settings, mode: "local" });
+    expect(storage.settings).toMatchObject({ mode: "local", speechProvider: "cohere_nano", reasoningProvider: "ollama" });
+
+    const configured = resolveLegacyModeSettings({ ...storage.settings, whisperExecutable: fixture.executable, whisperModel: fixture.model }, storage.settings);
+    expect(configured).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
+    voice.save(configured);
+    expect(storage.settings).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
+    expect(new ProviderStore(path, encryption).settings).toEqual(storage.settings);
+    expect(() => voice.prepareSession()).not.toThrow();
+
+    const unsavedPath = directory(), unsaved = new ProviderStore(unsavedPath, encryption), unsavedVoice = new Voice(unsaved, () => {});
+    unsavedVoice.save({ ...unsaved.settings, mode: "cloud" });
+    const localDraft = selectLegacyMode(unsaved.settings, "local");
+    const withPaths = resolveLegacyModeSettings({ ...localDraft, whisperExecutable: fixture.executable, whisperModel: fixture.model }, unsaved.settings);
+    expect(withPaths).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
+    unsavedVoice.save(withPaths);
+    expect(unsaved.settings).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
+    expect(() => unsavedVoice.prepareSession()).not.toThrow();
+  });
+
   test("independently selected providers are preserved across saves and unrelated mode switches", () => {
     const path = directory(), fixture = localFixture(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
     const independent: ProviderSettings = { ...providerDefaults, speechProvider: "whisper_cpp", reasoningProvider: "deterministic", whisperExecutable: fixture.executable, whisperModel: fixture.model };
