@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { providerDefaults, type ProviderSettings } from "../../packages/contracts/src/setup";
-import { providerPrivacy, speechRoute } from "../../apps/desktop/src/renderer/disclosures";
+import { providerPrivacy, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy } from "../../apps/desktop/src/renderer/disclosures";
 
 describe("provider privacy disclosures", () => {
   test("explicit speech and reasoning providers, not legacy mode, determine the disclosure", () => {
@@ -48,5 +48,28 @@ describe("provider privacy disclosures", () => {
     expect(speechRoute("whisper_cpp")).toBe("local Whisper");
     expect(speechRoute("cohere_nano")).toContain("local Cohere");
     expect(speechRoute("managed")).toBe("Latham-managed");
+  });
+
+  test("reasoningRoute labels follow the explicit reasoning provider", () => {
+    expect(reasoningRoute("deterministic")).toBe("deterministic commands only");
+    expect(reasoningRoute("ollama")).toBe("local Ollama at 127.0.0.1:11434");
+    expect(reasoningRoute("gemini")).toBe("Google Gemini");
+    expect(reasoningRoute("managed")).toBe("Latham-managed AI (speech and page-target selection only)");
+  });
+
+  test("computerAgreementPrivacy reflects each reasoning provider", () => {
+    expect(computerAgreementPrivacy("deterministic")).toContain("Deterministic commands run locally without an AI reasoning model.");
+    expect(computerAgreementPrivacy("deterministic")).toContain("Multi-step requests wait for Gemini or local AI to be enabled in Settings.");
+    expect(computerAgreementPrivacy("ollama")).toContain("local Ollama model at 127.0.0.1:11434.");
+    expect(computerAgreementPrivacy("gemini")).toContain("Google Gemini.");
+    expect(computerAgreementPrivacy("managed")).toContain("speech and page-target selection only");
+    expect(computerAgreementPrivacy("managed")).toContain("universal computer tasks wait");
+  });
+
+  test("computerImagePrivacy reflects each reasoning provider", () => {
+    expect(computerImagePrivacy("deterministic")).toContain("no AI reasoning model receives them.");
+    expect(computerImagePrivacy("ollama")).toContain("Ollama can process an image of the active window locally.");
+    expect(computerImagePrivacy("gemini")).toContain("Gemini can receive an image of the active window.");
+    expect(computerImagePrivacy("managed")).toContain("Managed AI does not receive window images");
   });
 });

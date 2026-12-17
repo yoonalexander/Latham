@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SetupState } from "../../../../packages/contracts/src/setup";
+import { computerAgreementPrivacy, computerImagePrivacy } from "./disclosures";
 type PanelProps = { state: SetupState; act(operation: () => Promise<unknown>): Promise<void> };
 
 export function ComputerStart({ state, act, voiceReady, showVoice }: PanelProps & { voiceReady: boolean; showVoice(): void }) {
@@ -18,7 +19,7 @@ export function ComputerStart({ state, act, voiceReady, showVoice }: PanelProps 
       <button disabled={!computer.fenceConfirmed} onClick={() => void act(() => window.setup.computerReconcile())}>I've checked — continue</button>
     </div>}
     {!computer.allowed ? <div role="region" aria-label="Latham first-run agreement">
-      <p>Let Latham read and control the active app when you ask. AI tasks share visible text and field values with {computer.route === "cloud" ? "Google Gemini" : "your local Ollama model"}.</p>
+      <p>Let Latham read and control the active app when you ask. {computerAgreementPrivacy(state.settings.reasoningProvider)}</p>
       <button className="primary" disabled={busy || !computer.fenceConfirmed || computer.needsReview} onClick={enable}>Enable Latham</button>
     </div> : <>
       <p>{voiceReady ? <>Hold the left and right mouse buttons, say “open Notepad,” then release either button.</> : "Open Notepad now, or connect a voice provider to speak your commands."}</p>
@@ -42,12 +43,12 @@ export function ComputerPanel({ state, act }: PanelProps) {
     <fieldset className="computer-access-fields" disabled={firstRun || busy}>
     <label><input type="checkbox" checked={allowed} onChange={event => setAllowed(event.target.checked)} /> Enable assistant on this device</label>
     <label><input type="checkbox" checked={images} aria-describedby="window-image-scope" onChange={event => setImages(event.target.checked)} /> Allow window images</label>
-    <p id="window-image-scope" className="mini access-note">{route === "cloud" ? "Gemini can receive an image of the active window." : "Ollama can process an image of the active window."} Detected password fields are masked.</p>
+    <p id="window-image-scope" className="mini access-note">{computerImagePrivacy(state.settings.reasoningProvider)} Detected password fields are masked.</p>
     <label><input type="checkbox" checked={browser} onChange={event => setBrowser(event.target.checked)} /> Include browser windows without the extension</label>
     <details className="access-options">
       <summary>Provider and app blocks</summary>
       <label>Computer-use provider<select value={route} onChange={event => { setRoute(event.target.value as "cloud" | "local"); setModel(event.target.value === "cloud" ? "gemini-3.1-flash-lite" : state.settings.ollamaModel); }}><option value="cloud">My Gemini key</option><option value="local">Installed local Ollama model</option></select></label>
-      <p className="mini">{route === "cloud" ? "Gemini receives your task, app text, field values, and any images you enable." : "Ollama processes app context locally. Images require a vision model."}</p>
+      <p className="mini">{computerAgreementPrivacy(state.settings.reasoningProvider)}</p>
       <label>Computer-use model<input value={model} readOnly={route === "cloud"} onChange={event => setModel(event.target.value)} maxLength={100} /></label>
       <label>Blocked process names (comma separated)<input value={denied} onChange={event => setDenied(event.target.value)} maxLength={1000} /></label>
       {state.computer.deniedOrigins.map(origin => <p key={origin}>Blocked website: {origin} <button disabled={busy} onClick={() => void act(() => window.setup.computerUnblock(origin))}>Explicitly clear this site block</button></p>)}

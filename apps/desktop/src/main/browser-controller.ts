@@ -9,6 +9,8 @@ import { searchDestination, filterDestination } from "../../../../packages/contr
 
 const reasons: Record<string, string> = {
   managed_sign_in_required: "Sign in to the managed service or explicitly select a different AI route.",
+  reasoning_provider_required: "This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.",
+  reasoning_not_available: "This reasoning provider does not support this browser target. Enable Gemini or local AI in Settings.",
   page_loading: "Wait for the page to finish loading, then try again.",
   scope_denied: "Approve this supported website and start a Chrome session first.", unsupported_page: "This page is outside the reviewed public search/read profiles.",
   stale_target: "The document or control changed. Inspect the page again.", cancelled: "Cancelled. No pending command will be replayed.",
@@ -87,8 +89,22 @@ export class BrowserController {
             else if (candidates.length) {
               this.state.status = "Selecting within the current approved page"; this.changed();
               const options = candidates.map(target => ({ id: target.id, label: target.name, role: target.role }));
-              if (this.store.settings.mode === "managed" && !this.managed) throw new Error("managed_sign_in_required");
-              const selection = this.store.settings.mode === "managed" ? await this.managed!.select(`${kind} ${intent.label}`, options, signal) : await selectCandidate(this.store.settings.mode === "local" ? { mode: "local", model: this.store.settings.ollamaModel } : { mode: "cloud", key: this.store.key() }, `${kind} ${intent.label}`, options, signal);
+              const provider = this.store.settings.reasoningProvider;
+              let selection: { candidateId: string | null };
+              switch (provider) {
+                case "deterministic": throw new Error("reasoning_provider_required");
+                case "managed":
+                  if (!this.managed) throw new Error("managed_sign_in_required");
+                  selection = await this.managed.select(`${kind} ${intent.label}`, options, signal);
+                  break;
+                case "ollama":
+                  selection = await selectCandidate({ mode: "local", model: this.store.settings.ollamaModel }, `${kind} ${intent.label}`, options, signal);
+                  break;
+                case "gemini":
+                  selection = await selectCandidate({ mode: "cloud", key: this.store.key() }, `${kind} ${intent.label}`, options, signal);
+                  break;
+                default: throw new Error("reasoning_not_available");
+              }
               signal.throwIfAborted(); candidates = candidates.filter(target => target.id === selection.candidateId);
               if (!candidates.length) throw new Error("provider_abstained");
             }

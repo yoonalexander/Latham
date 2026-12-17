@@ -2,7 +2,7 @@ import { test, expect, vi, afterEach } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { Computer, computerDecision, type ComputerBroker } from "../../apps/desktop/src/main/computer";
-import { emptyComputer, parseComputerAction, parseComputerOptions, isDirectComputerAction, type ComputerAction, type ComputerObservation } from "../../packages/contracts/src/computer";
+import { emptyComputer, parseComputerAction, parseComputerOptions, isDirectComputerAction, type ComputerAction, type ComputerObservation, type ComputerState } from "../../packages/contracts/src/computer";
 const observation = (): ComputerObservation => ({ hwnd: "123", pid: 10, started: "100", app: "fixture", title: "Synthetic window", revision: "first", imageHash: "", inputTick: 1, capturedAt: Date.now(), width: 600, height: 400, targets: [{ id: "edit", name: "Draft", role: "Edit", actions: ["type", "focus"] }, { id: "search", name: "Search", role: "Button", actions: ["click"] }], image: "" });
 const action = (kind: ComputerAction["kind"] = "done", fields: Partial<ComputerAction> = {}): ComputerAction => ({ kind, target: "", text: "", x: 0, y: 0, verifiedPrevious: true, reason: "Synthetic evidence", ...fields });
 const options = { allowed: true, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] };
@@ -146,12 +146,18 @@ test("a complex task waits for one-use approval and requires a fresh unchanged w
 });
 
 test("explicit single-control actions run directly but do not authorize extra model steps", async () => {
-  const f = fixture(); f.computer.configure(options); f.decide.mockResolvedValueOnce(action("type", { target: "edit", text: "hello" })).mockResolvedValueOnce(action("click", { target: "search" })).mockResolvedValueOnce(action("done"));
-  const run = f.computer.run("replace Draft with hello"); await vi.waitFor(() => expect(f.computer.state.pending).not.toBeNull());
-  expect(f.broker.act).toHaveBeenCalledOnce(); expect(f.computer.state.pending?.scope).toBe("task");
-  f.computer.approve(f.computer.state.pending!.id, false); expect(await run).toBe(false); expect(f.broker.act).toHaveBeenCalledOnce();
-  const g = fixture(); g.computer.configure(options); g.decide.mockResolvedValueOnce(action("click", { target: "search" })).mockResolvedValueOnce(action("done"));
-  expect(await g.computer.run("click Search")).toBe(true); expect(g.computer.state.pending).toBeNull(); expect(g.broker.restore).not.toHaveBeenCalled();
+  const f = fixture(); f.computer.configure(options);
+  const run = f.computer.run("replace Draft with hello");
+  expect(await run).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  expect(f.computer.state.pending).toBeNull();
+  expect(f.computer.state.phase).toBe("complete");
+  const g = fixture(); g.computer.configure(options);
+  expect(await g.computer.run("click Search")).toBe(true);
+  expect(g.computer.state.pending).toBeNull();
+  expect(g.broker.restore).not.toHaveBeenCalled();
+  expect(g.decide).not.toHaveBeenCalled();
 });
 
 test("one complex-task confirmation covers bounded steps but coordinate clicks ask separately", async () => {
@@ -217,4 +223,138 @@ test("URL fields cannot be used to execute script or privileged URI schemes", ()
   const current = observation(); current.targets[0]!.name = "Address and search bar";
   for (const text of ["javascript:alert(1)", "file:///C:/private.txt", "ms-settings:privacy", "data:text/html,script"]) expect(() => parseComputerAction(action("type", { target: "edit", text }), current)).toThrow("computer_launch_blocked");
   expect(parseComputerAction(action("type", { target: "edit", text: "https://example.com" }), current).text).toBe("https://example.com");
+});
+
+// Deterministic provider fixtures
+function deterministicFixture() {
+  const directory = mkdtempSync(resolve(".test-artifacts/computer-deterministic-"));
+  const broker: ComputerBroker = { observe: vi.fn(async () => observation()), launch: vi.fn(async () => {}), act: vi.fn(async () => {}), restore: vi.fn(async () => {}), stop: vi.fn(async () => {}) };
+  const decide = vi.fn(async () => { throw new Error("decide must not be called under deterministic provider"); });
+  const changed = vi.fn();
+  const computer = new Computer(directory, broker, decide, changed, () => false, { reasoningProvider: () => "deterministic" as const, ollamaModel: () => "qwen2.5:1.5b" });
+  return { directory, broker, decide, changed, computer };
+}
+
+test("deterministic click Search executes directly without decide, review, or network", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const run = f.computer.run("click Search");
+  expect(await run).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  expect(f.broker.restore).not.toHaveBeenCalled();
+  expect(f.broker.observe).toHaveBeenCalledTimes(2); // initial observe + post-act verify
+  expect(f.computer.state.phase).toBe("complete");
+  expect(f.computer.state.message).toContain("Exact command applied to Search");
+});
+
+test("deterministic replace Draft with hello executes directly without decide or review", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const run = f.computer.run("replace Draft with hello");
+  expect(await run).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  expect(f.computer.state.phase).toBe("complete");
+  expect(f.computer.state.message).toContain("Exact command applied to Draft");
+});
+
+test("deterministic press Escape executes directly without decide", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const run = f.computer.run("press Escape");
+  expect(await run).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  expect(f.computer.state.phase).toBe("complete");
+  expect(f.computer.state.message).toContain("Pressed Escape");
+});
+
+test("deterministic scroll down executes directly when exactly one scroll-capable target", async () => {
+  const f = deterministicFixture();
+  f.computer.configure({ ...options, images: false });
+  const scrollObs = { ...observation(), targets: [{ id: "pane", name: "Content", role: "Pane", actions: ["scroll"] }] };
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(scrollObs).mockResolvedValueOnce(scrollObs);
+  const run = f.computer.run("scroll down");
+  expect(await run).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  expect(f.computer.state.phase).toBe("complete");
+});
+
+test("deterministic scroll down with no scroll-capable target is not a direct command", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const run = f.computer.run("scroll down");
+  expect(await run).toBe(false);
+  expect(f.decide).not.toHaveBeenCalled(); // decideAction throws before calling decide
+  expect(f.computer.state.message).toBe("This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.");
+});
+
+test("deterministic complex request returns the authoritative prompt and never falls back to cloud", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const run = f.computer.run("explain the current window and summarize what changed");
+  expect(await run).toBe(false);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).not.toHaveBeenCalled();
+  expect(f.computer.state.message).toBe("This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.");
+});
+
+test("deterministic ambiguous click with duplicate targets is not direct and refuses AI", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const dupe = observation(); dupe.targets.push({ ...dupe.targets[1]!, id: "other" });
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(dupe).mockResolvedValueOnce(dupe);
+  const run = f.computer.run("click Search");
+  expect(await run).toBe(false);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.computer.state.message).toBe("This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.");
+});
+
+// Explicit provider routing tests
+function providerFixture(reasoningProvider: "ollama" | "gemini" | "managed") {
+  const directory = mkdtempSync(resolve(".test-artifacts/computer-provider-"));
+  const broker: ComputerBroker = { observe: vi.fn(async () => observation()), launch: vi.fn(async () => {}), act: vi.fn(async () => {}), restore: vi.fn(async () => {}), stop: vi.fn(async () => {}) };
+  const decide = vi.fn(async () => action("done", { text: "done" }));
+  const changed = vi.fn();
+  const providers = { reasoningProvider: () => reasoningProvider, ollamaModel: () => "qwen2.5:1.5b" };
+  const computer = new Computer(directory, broker, decide, changed, () => false, providers);
+  return { directory, broker, decide, changed, computer, providers };
+}
+
+test("explicit ollama routing uses local route with saved ollama model and calls decide", async () => {
+  const f = providerFixture("ollama"); f.computer.configure(options);
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce(observation());
+  expect(await f.computer.run("explain the current window")).toBe(true);
+  expect(f.decide).toHaveBeenCalledOnce();
+  const call = f.decide.mock.calls[0]! as unknown as [string, ComputerObservation, string[], ComputerState, AbortSignal];
+  const [goal, _obs, _history, opts, _signal] = call;
+  expect(goal).toBe("explain the current window");
+  expect(opts.route).toBe("local");
+  expect(opts.model).toBe("qwen2.5:1.5b");
+  expect(f.computer.state.phase).toBe("complete");
+});
+
+test("explicit gemini routing uses cloud route with cloud model and calls decide", async () => {
+  const f = providerFixture("gemini"); f.computer.configure(options);
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce(observation());
+  expect(await f.computer.run("explain the current window")).toBe(true);
+  expect(f.decide).toHaveBeenCalledOnce();
+  const call = f.decide.mock.calls[0]! as unknown as [string, ComputerObservation, string[], ComputerState, AbortSignal];
+  const [goal, _obs, _history, opts, _signal] = call;
+  expect(goal).toBe("explain the current window");
+  expect(opts.route).toBe("cloud");
+  expect(opts.model).toBe("gemini-3.1-flash-lite");
+  expect(f.computer.state.phase).toBe("complete");
+});
+
+test("explicit managed routing refuses universal computer tasks with actionable error", async () => {
+  const f = providerFixture("managed"); f.computer.configure(options);
+  expect(await f.computer.run("explain the current window")).toBe(false);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.computer.state.message).toBe("Managed AI supports speech and page-target selection only. Enable Gemini or local AI in Settings for universal computer tasks.");
+});
+
+test("no silent cloud fallback under deterministic provider even when a Gemini key is saved", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const run = f.computer.run("search for something complex and ambiguous");
+  expect(await run).toBe(false);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).not.toHaveBeenCalled();
+  expect(f.computer.state.message).toBe("This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.");
 });

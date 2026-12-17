@@ -139,7 +139,7 @@ async function boot(): Promise<void> {
   const nativeTesting = !app.isPackaged && process.argv.includes("--latham-test") && process.env.LATHAM_TEST_NATIVE_FIXTURE === "1";
   const nativeApp = nativeTesting ? "fixture" : "notepad";
   desktop = new DesktopController(app.getPath("userData"), join(__dirname, "native/Latham.DesktopAgent.exe"), () => Number(win.getNativeWindowHandle().readBigUInt64LE()), setupSend, nativeTesting);
-  computer = new Computer(app.getPath("userData"), new WindowsComputer(join(__dirname, "native/Latham.ComputerAgent.exe")), computerDecision(() => providerStore.key()), setupSend, () => desktop.state.denied);
+  computer = new Computer(app.getPath("userData"), new WindowsComputer(join(__dirname, "native/Latham.ComputerAgent.exe")), computerDecision(() => providerStore.key()), setupSend, () => desktop.state.denied, { reasoningProvider: () => providerStore.settings.reasoningProvider, ollamaModel: () => providerStore.settings.ollamaModel });
   chrome.onRevoke = origins => origins.forEach(origin => computer.blockOrigin(origin));
   desktop.onInvalidate = () => { if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "desktop") handsfree.end("Editor binding changed. Microphone off; prepare the editor again."); };
   chrome.onInvalidate = () => { workflow.cancel("workflow_interrupted"); visual?.stop(); browser.stop(); if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "chrome") handsfree.end("Chrome context changed. Microphone off; inspect Chrome before restarting."); };

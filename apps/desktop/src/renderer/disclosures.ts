@@ -24,6 +24,30 @@ function reasoningPrivacy(provider: ReasoningProviderId, managedOrigin: string):
     case "managed": return `Candidate labels go to ${managedOrigin}, then Google Gemini.`;
   }
 }
+export function reasoningRoute(provider: ReasoningProviderId): string {
+  switch (provider) {
+    case "deterministic": return "deterministic commands only";
+    case "ollama": return "local Ollama at 127.0.0.1:11434";
+    case "gemini": return "Google Gemini";
+    case "managed": return "Latham-managed AI (speech and page-target selection only)";
+  }
+}
+export function computerAgreementPrivacy(provider: ReasoningProviderId): string {
+  switch (provider) {
+    case "deterministic": return "Deterministic commands run locally without an AI reasoning model. Multi-step requests wait for Gemini or local AI to be enabled in Settings.";
+    case "ollama": return "Complex AI tasks share visible app text and field values with your local Ollama model at 127.0.0.1:11434.";
+    case "gemini": return "Complex AI tasks share visible app text and field values with Google Gemini.";
+    case "managed": return "Managed AI supports speech and page-target selection only; universal computer tasks wait until you enable Gemini or local AI in Settings.";
+  }
+}
+export function computerImagePrivacy(provider: ReasoningProviderId): string {
+  switch (provider) {
+    case "deterministic": return "Window images stay on this device; no AI reasoning model receives them.";
+    case "ollama": return "Ollama can process an image of the active window locally.";
+    case "gemini": return "Gemini can receive an image of the active window.";
+    case "managed": return "Managed AI does not receive window images for universal computer tasks.";
+  }
+}
 export function providerPrivacy(settings: Pick<ProviderSettings, "speechProvider" | "reasoningProvider">, managedOrigin = "the managed service"): string {
   const cloud = settings.speechProvider === "gemini_live" || settings.speechProvider === "managed" || settings.reasoningProvider === "gemini" || settings.reasoningProvider === "managed";
   const managed = settings.speechProvider === "managed" || settings.reasoningProvider === "managed";

@@ -261,7 +261,7 @@ export type ReasoningProviderId = "deterministic" | "ollama" | "gemini" | "manag
 - `apps/desktop/src/main/voice.ts`: decouple `prepareSession()` / `finish()` (reads `speechProvider`) from `test()` (reads `reasoningProvider`) (`11.3.2` implemented).
 - `apps/desktop/src/main/speech-preview.ts`: select `GeminiLiveSpeech` only when `speechProvider === "gemini_live"`; use `System.Speech` provisional captions for `cohere_nano`, `whisper_cpp`, and `managed` (`11.3.2` implemented).
 - `apps/desktop/src/main/handsfree.ts` & `apps/desktop/src/main/index.ts`: update `idleNotice()`, `talk()`, and `companionState()` so missing reasoning does not block local speech + deterministic commands (`11.3.2` implemented for speech notices/preflight).
-- `apps/desktop/src/main/browser-controller.ts` & `apps/desktop/src/main/computer.ts`: route candidate/action decisions strictly via `reasoningProvider` (`managed` client, `ollama`, or `gemini`), refusing AI calls when `reasoningProvider === "deterministic"` (`11.3.3` pending).
+- `apps/desktop/src/main/browser-controller.ts` & `apps/desktop/src/main/computer.ts`: route candidate/action decisions strictly via `reasoningProvider` (`managed` client, `ollama`, or `gemini`), refusing AI calls when `reasoningProvider === "deterministic"` (`11.3.3` implemented — awaiting review).
 - `apps/desktop/src/main/managed-client.ts`: allow managed speech independently or together with managed selection per explicit user choice (`11.3.2` implemented).
 - `apps/desktop/src/renderer/setup.tsx` & `computer.tsx`: General vs. Advanced UI and Onboarding screens (`11.3.4` pending for explicit provider controls).
 

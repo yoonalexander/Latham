@@ -4,13 +4,20 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { record } from "../../../../packages/contracts/src/index";
 import { emptyComputer, computerAgreementVersion, parseComputerAction, parseComputerOptions, isDirectComputerAction, type ComputerState, type ComputerAction, type ComputerObservation } from "../../../../packages/contracts/src/computer";
+import type { ReasoningProviderId } from "../../../../packages/contracts/src/setup";
 import { boundedJson, cloudModel } from "../../../../packages/speech/src/providers";
+
+export type ComputerProviders = { reasoningProvider(): ReasoningProviderId; ollamaModel(): string };
+const directKeys = ["Tab", "Shift+Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Ctrl+f", "Ctrl+l", "Ctrl+a"] as const;
 
 export interface ComputerBroker { observe(images: boolean, browserAllowed: boolean, deniedApps: string[], siteBlocked: boolean, signal: AbortSignal): Promise<ComputerObservation>; launch(app: "notepad" | "calculator", options: ComputerState, signal: AbortSignal): Promise<void>; act(observation: ComputerObservation, action: ComputerAction, options: ComputerState, signal: AbortSignal): Promise<void>; restore(observation: ComputerObservation, options: ComputerState, signal: AbortSignal): Promise<void>; stop(): Promise<void>; }
 
 function computerFailureMessage(error: unknown, signal: AbortSignal): string {
   if (signal.aborted) return "Task stopped or timed out. No pending action will be replayed.";
   const code = error instanceof Error ? error.message : "";
+  if (code === "reasoning_provider_required") return "This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.";
+  if (code === "managed_computer_unavailable") return "Managed AI supports speech and page-target selection only. Enable Gemini or local AI in Settings for universal computer tasks.";
+  if (code === "local_model_required") return "Choose a valid saved local Ollama model in Settings before running AI tasks.";
   if (code === "computer_tree_limit") return "This window exposes too many accessibility controls for Latham to scan. Try a simpler window. Direct open Notepad and open Calculator commands are still available.";
   if (code === "computer_result_unknown" && error instanceof Error && error.cause === "computer_focus_denied") {
     return "Windows did not confirm that the intended window came to the front. Check the app, then choose I've checked — continue in Settings.";
@@ -19,6 +26,38 @@ function computerFailureMessage(error: unknown, signal: AbortSignal): string {
     return "Windows did not confirm that the intended window came to the front. Check the app, select its window, and start a new command when ready.";
   }
   return `Task blocked: ${/^[a-z_]+$/.test(code) ? code : "computer_operation_failed"}. Inspect the target app before retrying.`;
+}
+
+// Resolve exact deterministic computer commands from the fresh observation without any AI provider, key or network request.
+export function directComputerAction(goal: string, observation: ComputerObservation): ComputerAction | null {
+  const normalized = (text: string): string => text.trim().replace(/[.!?]+$/, "").trim().toLowerCase();
+  const text = normalized(goal).replace(/^please\s+/, "").replace(/\s+please$/, "");
+  if (!text) return null;
+  const candidate = (kind: ComputerAction["kind"], fields: Partial<ComputerAction>): ComputerAction => ({ kind, target: "", text: "", x: 0, y: 0, verifiedPrevious: true, reason: "Exact deterministic command", ...fields });
+  const verify = (action: ComputerAction): ComputerAction | null => isDirectComputerAction(goal, action, observation) ? action : null;
+  const scroll = /^scroll\s+(up|down)$/.exec(text);
+  if (scroll) {
+    const targets = observation.targets.filter(target => target.actions.includes("scroll"));
+    return targets.length === 1 ? verify(candidate("scroll", { target: targets[0]!.id, text: scroll[1]! })) : null;
+  }
+  const key = /^press\s+(.+)$/.exec(text);
+  if (key) {
+    const match = directKeys.find(item => item.toLowerCase() === key[1]);
+    if (match) return verify(candidate("key", { text: match }));
+  }
+  const command = /^(focus|click|select|press)\s+(?:the\s+)?(.+)$/.exec(text);
+  if (command) {
+    const kind = command[1] === "focus" ? "focus" : "click", label = normalized(command[2]!);
+    const targets = observation.targets.filter(target => normalized(target.name) === label && target.actions.includes(kind));
+    return targets.length === 1 ? verify(candidate(kind, { target: targets[0]!.id })) : null;
+  }
+  const replacement = /^(?:replace|fill|set)\s+(?:the\s+)?(.+?)\s+(?:with|to)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  if (replacement) {
+    const label = normalized(replacement[1]!), payload = replacement[2]!.trim();
+    const targets = observation.targets.filter(target => normalized(target.name) === label && target.actions.includes("type"));
+    return targets.length === 1 ? verify(candidate("type", { target: targets[0]!.id, text: payload })) : null;
+  }
+  return null;
 }
 
 export class WindowsComputer implements ComputerBroker {
@@ -95,7 +134,7 @@ export class Computer {
   private generation = 0; private abort = new AbortController(); private busy = false;
   private approval: ((approved: boolean) => void) | undefined;
   private readonly path: string;
-  constructor(directory: string, private broker: ComputerBroker, private decide: ComputerDecision, private changed: () => void, private deniedNative: () => boolean) {
+  constructor(directory: string, private broker: ComputerBroker, private decide: ComputerDecision, private changed: () => void, private deniedNative: () => boolean, private providers?: ComputerProviders) {
     this.path = join(directory, "computer.json");
     try {
       const value: unknown = JSON.parse(readFileSync(this.path, "utf8"));
@@ -143,6 +182,28 @@ export class Computer {
     const { images, browserAllowed, deniedApps, deniedOrigins } = this.effectiveOptions;
     return this.broker.observe(images, browserAllowed, deniedApps, deniedOrigins.length > 0, signal);
   }
+  private localModel(): string {
+    if (!this.providers) throw new Error("local_model_required");
+    const model = this.providers.ollamaModel();
+    if (!/^[a-zA-Z0-9_.:/-]{1,100}$/.test(model) || /cloud/i.test(model)) throw new Error("local_model_required");
+    return model;
+  }
+  private async decideAction(goal: string, observation: ComputerObservation, history: string[], signal: AbortSignal): Promise<ComputerAction> {
+    let options: ComputerState;
+    if (!this.providers) {
+      // Legacy constructor without explicit providers: honor the saved route.
+      options = { ...this.state, route: this.state.route === "local" ? "local" : "cloud", model: this.state.route === "local" ? this.state.model : cloudModel };
+    } else {
+      switch (this.providers.reasoningProvider()) {
+        case "deterministic": throw new Error("reasoning_provider_required");
+        case "gemini": options = { ...this.state, route: "cloud", model: cloudModel }; break;
+        case "ollama": options = { ...this.state, route: "local", model: this.localModel() }; break;
+        case "managed": throw new Error("managed_computer_unavailable");
+        default: throw new Error("reasoning_provider_required");
+      }
+    }
+    return parseComputerAction(await this.decide(goal, observation, history, options, signal), observation);
+  }
   private async review(pending: NonNullable<ComputerState["pending"]>, image: string, signal: AbortSignal): Promise<boolean> {
     this.state.phase = "review"; this.state.pending = pending; this.pendingImage = image; this.state.message = "A quick confirmation is beside Latham. Ctrl+Alt+. cancels.";
     const accepted = await new Promise<boolean>(resolve => {
@@ -171,7 +232,15 @@ export class Computer {
       }
       for (let step = 0; step < 9; step++) {
         check(); this.state.phase = "observing"; this.state.message = "Reading the permitted foreground window."; this.emit(); const observation = await this.observe(signal); check();
-        this.state.phase = "thinking"; this.state.message = "Choosing one action from current window context."; this.emit(); const action = parseComputerAction(await this.decide(goal, observation, history, this.state, signal), observation); check();
+        const direct = step === 0 ? directComputerAction(goal, observation) : null;
+        let action: ComputerAction;
+        if (direct) {
+          this.state.phase = "acting"; this.state.message = "Applying exact command without an AI model."; this.emit();
+          action = parseComputerAction(direct, observation); check();
+        } else {
+          this.state.phase = "thinking"; this.state.message = "Choosing one action from current window context."; this.emit();
+          action = await this.decideAction(goal, observation, history, signal); check();
+        }
         if (history.length && !action.verifiedPrevious) throw new Error("computer_previous_effect_unverified");
         if (action.kind === "done") { this.state.phase = "complete"; this.state.message = action.text || action.reason || "Task complete against a fresh observation."; return true; }
         if (action.kind === "ask" || action.kind === "blocked") { this.state.phase = "blocked"; this.state.message = action.text || action.reason || "Clarify the request or inspect the current app."; return false; }
@@ -192,6 +261,11 @@ export class Computer {
         this.persist(true); this.state.needsReview = true; mutated = true;
         await this.broker.act(fresh, action, this.effectiveOptions, signal); check(); this.persist(false); this.state.needsReview = false; mutated = false;
         this.state.steps++; history.push(`${action.kind} ${action.target || action.text.slice(0, 100)}: native input completed; verify intended effect now.`);
+        if (direct) {
+          this.state.phase = "complete";
+          this.state.message = action.kind === "key" ? `Pressed ${action.text}. Inspect the app to confirm the result.` : action.kind === "scroll" ? `Scrolled ${action.text}. Inspect the app to confirm the result.` : `Exact command applied to ${observation.targets.find(target => target.id === action.target)?.name || "the foreground window"}. Inspect the app to confirm the result.`;
+          return true;
+        }
         await new Promise(resolve => setTimeout(resolve, 180));
       }
       throw new Error("computer_step_budget");
