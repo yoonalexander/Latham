@@ -102,7 +102,7 @@
   - Preserve backward-compatible `SetupState` fields for existing consumers until later subtasks migrate callers.
 - **Acceptance criteria:** Migration tests cover v1, v2, v3, corrupt, and future schemas; existing permissions, denials, uncertainty state, and keys are preserved; no runtime provider behavior change is required by this subtask.
 - **Required evidence:** Focused Vitest migration tests passing and a baseline `npm run check` result.
-- **Status:** `Implemented — awaiting review` (2026-12-17). Evidence: `tests/security/provider-migration.test.ts` covers schema v1/v2/v3 migration, explicit provider validation, corruption/future locks, preserved consent/chrome uncertainty/DPAPI and managed credentials, and read-only `computer.json` route handling; `npm run check` passed (typecheck, 18 files / 185 tests, production build). Runtime routing remains `mode`-based until `11.3.2–11.3.4`.
+- **Status:** `Implemented — awaiting review` (2026-12-17; review findings addressed). Evidence: `tests/security/provider-migration.test.ts` covers schema v1/v2/v3 migration, strict v3 browser-consent validation (required fields, arrays, allowed origins) with tolerant v1/v2 filtering, explicit provider validation, corruption/future locks, preserved consent/chrome uncertainty/DPAPI and managed credentials, read-only `computer.json` route handling, and simulated migration/save write failures with recoverable `persistenceError`; `npm run check` passed (typecheck, 18 files / 189 tests, production build). Runtime routing remains `mode`-based until `11.3.2–11.3.4`.
 
 #### 11.3.2 — Speech provider decoupling
 

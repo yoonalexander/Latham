@@ -7,6 +7,15 @@ import { parseStoredComputerRoute } from "../../../../packages/contracts/src/com
 import { sites } from "../../../../packages/contracts/src/sites";
 export interface Encryption { isEncryptionAvailable(): boolean; encryptString(value: string): Buffer; decryptString(value: Buffer): string; }
 const consent = (input: unknown): string[] => Array.isArray(input) ? [...new Set(input.filter((item): item is string => typeof item === "string" && sites.some(s => s.origin === item)))] : [];
+const strictConsent = (input: unknown): Record<BrowserId, string[]> => {
+  if (!record(input) || Object.keys(input).sort().join() !== "chrome,edge") throw new Error("invalid_browser_consent");
+  const origins = (value: unknown): string[] => {
+    if (!Array.isArray(value)) throw new Error("invalid_browser_consent");
+    return [...new Set(value.map(item => { if (typeof item !== "string" || !sites.some(s => s.origin === item)) throw new Error("invalid_browser_consent"); return item; }))];
+  };
+  return { chrome: origins(input.chrome), edge: origins(input.edge) };
+};
+const legacyBrowserConsent = (input: unknown): Record<BrowserId, string[]> => ({ chrome: record(input) ? consent(input.chrome) : [], edge: record(input) ? consent(input.edge) : [] });
 export class ProviderStore {
   settings = { ...providerDefaults };
   browser: BrowserId = "chrome";
@@ -15,6 +24,7 @@ export class ProviderStore {
   set consent(value: string[]) { this.browserConsent[this.browser] = value; }
   chromeUncertain = false;
   locked = false;
+  persistenceError = "";
   constructor(readonly directory: string, private encryption: Encryption) {
     mkdirSync(directory, { recursive: true });
     const path = join(directory, "providers.json");
@@ -27,12 +37,10 @@ export class ProviderStore {
       const legacy = version < 3;
       const settings = parseProviderSettings(value.settings, { version, ...(legacy ? { computerRoute: this.storedComputerRoute() } : {}) });
       const browser: BrowserId = version === 1 ? "chrome" : parseBrowser(value.browser);
-      if (value.browserConsent !== undefined && !record(value.browserConsent)) throw new Error("invalid_browser_consent");
-      if (version === 3 && !record(value.browserConsent)) throw new Error("invalid_browser_consent");
-      const browserConsent: Record<BrowserId, string[]> = version === 1 ? { chrome: consent(value.consent), edge: [] } : { chrome: consent(record(value.browserConsent) ? value.browserConsent.chrome : undefined), edge: consent(record(value.browserConsent) ? value.browserConsent.edge : undefined) };
+      const browserConsent: Record<BrowserId, string[]> = version === 1 ? { chrome: consent(value.consent), edge: [] } : version === 2 ? legacyBrowserConsent(value.browserConsent) : strictConsent(value.browserConsent);
       this.settings = settings; this.browser = browser; this.browserConsent = browserConsent; this.chromeUncertain = value.chromeUncertain === true;
-      // Upgrade valid v1/v2 stores in place after every field is validated; a failed write keeps the migrated in-memory state.
-      if (legacy) try { this.write(settings); } catch {}
+      // Upgrade valid v1/v2 stores in place after every field is validated; failure keeps original files and marks a recoverable error.
+      if (legacy) try { this.write(settings); } catch { this.persistenceError = "provider_settings_migration_failed"; }
     } catch { this.locked = this.chromeUncertain = existsSync(path); /* Malformed or unknown recovery state cannot erase uncertainty or overwrite settings. */ }
   }
   private storedComputerRoute(): "cloud" | "local" {
@@ -40,13 +48,16 @@ export class ProviderStore {
   }
   private write(settings: ProviderSettings): void {
     const temp = join(this.directory, "providers.json.tmp");
-    writeFileSync(temp, JSON.stringify({ version: providerSettingsVersion, settings, browser: this.browser, browserConsent: this.browserConsent, chromeUncertain: this.chromeUncertain }) + "\n", { mode: 0o600 }); renameSync(temp, join(this.directory, "providers.json")); this.settings = settings;
+    try { writeFileSync(temp, JSON.stringify({ version: providerSettingsVersion, settings, browser: this.browser, browserConsent: this.browserConsent, chromeUncertain: this.chromeUncertain }) + "\n", { mode: 0o600 }); renameSync(temp, join(this.directory, "providers.json")); }
+    catch (error) { try { unlinkSync(temp); } catch {} throw error; }
+    this.settings = settings;
   }
   get available(): boolean { return process.platform === "win32" && this.encryption.isEncryptionAvailable(); }
   get keyStored(): boolean { return existsSync(join(this.directory, "provider-key.bin")); }
   save(settings: ProviderSettings = this.settings): void {
     if (this.locked) throw new Error("provider_settings_locked");
-    this.write(parseProviderSettings(settings));
+    const next = parseProviderSettings(settings);
+    try { this.write(next); this.persistenceError = ""; } catch (error) { this.persistenceError = "provider_settings_persist_failed"; throw error; }
   }
   key(): string {
     if (!this.available || !this.keyStored) throw new Error("key_setup_required");

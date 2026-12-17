@@ -250,6 +250,8 @@ export type ReasoningProviderId = "deterministic" | "ollama" | "gemini" | "manag
   - Existing `mode: "local"` -> `speechProvider: "whisper_cpp"` (if `whisperExecutable`/`whisperModel` non-empty, else `"cohere_nano"` for fresh installs) + `reasoningProvider: computer.json.route === "cloud" ? "gemini" : "ollama"` (only a well-formed saved v2 `computer.json` route is trusted; legacy/corrupt stores stay local) or `"deterministic"`.
   - Existing `mode: "cloud"` -> `speechProvider: "gemini_live"` + `reasoningProvider: "gemini"` (preserving DPAPI key).
   - Existing `mode: "managed"` -> `speechProvider: "managed"` + `reasoningProvider: "managed"` (preserving `managed-session.bin`).
+  - Schema v3 strictly validates `browserConsent` (`chrome`/`edge` required arrays of allowed origins); v1/v2 migration keeps tolerant consent filtering.
+  - Valid v1/v2 stores upgrade atomically to v3 on load. If that write fails, the original file, credentials, consent and uncertainty stay untouched, the migrated settings remain usable in memory with explicit `persistenceError = "provider_settings_migration_failed"`, and a later successful `save()` retries persistence and clears the error.
   - Corrupt, malformed, or `version > 3` files lock safely (`providerSettingsLocked = true`) without overwrite or clearing `chromeUncertain` / `needsReview`.
 
 **Affected code paths to update in WP 11.3–11.6:**

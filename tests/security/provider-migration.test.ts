@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseProviderSettings, providerDefaults, providerSettingsVersion, type ProviderSettings } from "../../packages/contracts/src/setup";
@@ -62,7 +62,7 @@ describe("provider store schema v3 migration", () => {
     writeFileSync(join(path, "providers.json"), JSON.stringify({ settings: { ...legacyDefaults, mode: "local", whisperExecutable: "C:\\tools\\whisper-cli.exe", whisperModel: "C:\\models\\ggml-base.en.bin" }, consent: ["https://www.google.com", "https://unreviewed.example", "https://www.google.com"], chromeUncertain: true }));
     writeFileSync(join(path, "provider-key.bin"), encryption.encryptString("EXISTING_V1_KEY_1234567890"));
     const store = new ProviderStore(path, encryption);
-    expect(store.locked).toBe(false); expect(store.chromeUncertain).toBe(true); expect(store.browser).toBe("chrome"); expect(store.consent).toEqual(["https://www.google.com"]);
+    expect(store.locked).toBe(false); expect(store.persistenceError).toBe(""); expect(store.chromeUncertain).toBe(true); expect(store.browser).toBe("chrome"); expect(store.consent).toEqual(["https://www.google.com"]);
     expect(store.settings).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
     expect(store.keyStored).toBe(true); expect(store.key()).toBe("EXISTING_V1_KEY_1234567890");
     const file = stored(path);
@@ -129,6 +129,76 @@ describe("provider store schema v3 migration", () => {
     expect(stored(path)).toMatchObject({ version: 3, settings: { mode: "local", speechProvider: "cohere_nano", reasoningProvider: "ollama" }, browser: "edge", chromeUncertain: true });
     expect(() => store.save({ ...settings, speechProvider: "invalid" as never })).toThrow("invalid_speech_provider");
     expect(stored(path).settings.speechProvider).toBe("cohere_nano");
+  });
+  test("v2 legacy browser consent stays tolerant while migrating allowed origins only", () => {
+    const path = directory();
+    writeFileSync(join(path, "providers.json"), JSON.stringify({ version: 2, settings: { ...legacyDefaults }, browser: "edge", browserConsent: { chrome: ["https://www.google.com", "https://unreviewed.example", 42, "https://www.google.com"], edge: "not-an-array" }, chromeUncertain: false }));
+    const store = new ProviderStore(path, encryption);
+    expect(store.locked).toBe(false); expect(store.consent).toEqual([]);
+    expect(stored(path).browserConsent).toEqual({ chrome: ["https://www.google.com"], edge: [] });
+    const tolerantPath = directory();
+    writeFileSync(join(tolerantPath, "providers.json"), JSON.stringify({ version: 2, settings: { ...legacyDefaults }, browser: "chrome", browserConsent: "garbage", chromeUncertain: false }));
+    const tolerant = new ProviderStore(tolerantPath, encryption);
+    expect(tolerant.locked).toBe(false); expect(tolerant.consent).toEqual([]);
+    expect(stored(tolerantPath).browserConsent).toEqual({ chrome: [], edge: [] });
+  });
+  test("v3 browser consent requires exact fields, arrays and allowed origins and locks without overwrite", () => {
+    const malformed = [
+      { chrome: [] },
+      { edge: [] },
+      { chrome: ["https://www.google.com"], edge: [], extra: [] },
+      { chrome: "https://www.google.com", edge: [] },
+      { chrome: ["https://unreviewed.example"], edge: [] },
+      { chrome: [42], edge: [] },
+      { chrome: ["https://www.google.com"], edge: null }
+    ];
+    for (const browserConsent of [undefined, null, [], ...malformed]) {
+      const path = directory(), content = JSON.stringify({ version: 3, settings: providerDefaults, browser: "chrome", ...(browserConsent === undefined ? {} : { browserConsent }), chromeUncertain: false });
+      writeFileSync(join(path, "providers.json"), content);
+      const store = new ProviderStore(path, encryption);
+      expect(store.locked).toBe(true); expect(store.chromeUncertain).toBe(true); expect(store.consent).toEqual([]);
+      expect(() => store.save()).toThrow("provider_settings_locked");
+      expect(readBytes(path, "providers.json")).toBe(content);
+    }
+    const validPath = directory(), raw = JSON.stringify({ version: 3, settings: providerDefaults, browser: "edge", browserConsent: { chrome: ["https://www.google.com", "https://www.google.com"], edge: ["https://www.youtube.com"] }, chromeUncertain: false });
+    writeFileSync(join(validPath, "providers.json"), raw);
+    const valid = new ProviderStore(validPath, encryption);
+    expect(valid.locked).toBe(false); expect(valid.browser).toBe("edge"); expect(valid.consent).toEqual(["https://www.youtube.com"]);
+    valid.browser = "chrome"; expect(valid.consent).toEqual(["https://www.google.com"]); expect(readBytes(validPath, "providers.json")).toBe(raw);
+  });
+  test("migration write failure reports a recoverable persistence error without altering originals or credentials", () => {
+    for (const uncertain of [false, true]) {
+      const path = directory(), original = JSON.stringify({ version: 2, settings: { ...legacyDefaults, mode: "cloud" }, browser: "edge", browserConsent: { chrome: ["https://www.youtube.com"], edge: ["https://www.google.com"] }, chromeUncertain: uncertain });
+      writeFileSync(join(path, "providers.json"), original);
+      writeFileSync(join(path, "provider-key.bin"), encryption.encryptString("MIGRATION_FAILURE_KEY_123456"));
+      const blocker = join(path, "providers.json.tmp"); mkdirSync(blocker);
+      const store = new ProviderStore(path, encryption);
+      expect(store.locked).toBe(false); expect(store.persistenceError).toBe("provider_settings_migration_failed");
+      expect(store.settings).toMatchObject({ mode: "cloud", speechProvider: "gemini_live", reasoningProvider: "gemini" });
+      expect(store.browser).toBe("edge"); expect(store.consent).toEqual(["https://www.google.com"]); expect(store.chromeUncertain).toBe(uncertain);
+      expect(store.keyStored).toBe(true); expect(store.key()).toBe("MIGRATION_FAILURE_KEY_123456");
+      expect(readBytes(path, "providers.json")).toBe(original);
+      rmSync(blocker, { recursive: true, force: true });
+      store.save();
+      expect(store.persistenceError).toBe("");
+      expect(stored(path)).toMatchObject({ version: 3, settings: { mode: "cloud", speechProvider: "gemini_live", reasoningProvider: "gemini" }, browser: "edge", browserConsent: { chrome: ["https://www.youtube.com"], edge: ["https://www.google.com"] }, chromeUncertain: uncertain });
+      expect(store.key()).toBe("MIGRATION_FAILURE_KEY_123456");
+      expect(store.consent).toEqual(["https://www.google.com"]);
+    }
+  });
+  test("save write failure sets an explicit persistence error, preserves the original file, and recovers on retry", () => {
+    const path = directory(), store = new ProviderStore(path, encryption);
+    store.save();
+    const original = readBytes(path, "providers.json"), next: ProviderSettings = { ...providerDefaults, speechProvider: "cohere_nano", reasoningProvider: "ollama" };
+    const blocker = join(path, "providers.json.tmp"); mkdirSync(blocker);
+    expect(() => store.save(next)).toThrow();
+    expect(store.persistenceError).toBe("provider_settings_persist_failed");
+    expect(store.settings).toEqual(providerDefaults);
+    expect(readBytes(path, "providers.json")).toBe(original);
+    rmSync(blocker, { recursive: true, force: true });
+    store.save(next);
+    expect(store.persistenceError).toBe("");
+    expect(stored(path)).toMatchObject({ version: 3, settings: next });
   });
   test("future, corrupt, and malformed stores lock without overwrite or clearing uncertainty or keys", () => {
     const cases = [
