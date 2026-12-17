@@ -9,8 +9,10 @@ const options = { allowed: true, images: false, browserAllowed: false, route: "c
 function fixture(deniedNative = () => false) {
   const directory = mkdtempSync(resolve(".test-artifacts/computer-unit-"));
   const broker: ComputerBroker = { observe: vi.fn(async () => observation()), launch: vi.fn(async () => {}), act: vi.fn(async () => {}), restore: vi.fn(async () => {}), stop: vi.fn(async () => {}) };
-  const decide = vi.fn(async () => action()), changed = vi.fn(); const computer = new Computer(directory, broker, decide, changed, deniedNative);
-  return { directory, broker, decide, changed, computer };
+  const decide = vi.fn(async () => action()), changed = vi.fn();
+  const providers = { reasoningProvider: () => "gemini" as const, ollamaModel: () => "qwen2.5:1.5b" };
+  const computer = new Computer(directory, broker, decide, changed, deniedNative, providers);
+  return { directory, broker, decide, changed, computer, providers };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -107,28 +109,28 @@ test("universal capture starts without consent off and cannot be enabled by a mo
   const f = fixture(); expect(f.computer.ready).toBe(false); await expect(f.computer.run("read this window")).rejects.toThrow("computer_setup_required"); expect(f.broker.observe).not.toHaveBeenCalled();
   for (const value of [{ ...options, autoApprove: true }, { ...options, model: "remote/cloud" }, { ...options, deniedApps: ["../path"] }]) expect(() => parseComputerOptions(value)).toThrow();
   f.computer.configure(options); await expect(f.computer.run("read this window")).resolves.toBe(true); expect(f.broker.act).not.toHaveBeenCalled();
-  const restarted = new Computer(f.directory, f.broker, f.decide, f.changed, () => false);
+  const restarted = new Computer(f.directory, f.broker, f.decide, f.changed, () => false, f.providers);
   expect(restarted.ready).toBe(true); expect(restarted.active).toBe(false); expect(restarted.state.pending).toBeNull();
 });
 
 test("remembered agreement restores chosen scopes and provider, while disable remains off after restart", async () => {
   const f = fixture(); f.computer.configure({ ...options, images: true, browserAllowed: true, route: "local", model: "fixture-vision", deniedApps: ["notepad"] });
   f.computer.blockOrigin("https://www.google.com"); await vi.waitFor(() => expect(f.computer.state.fenceConfirmed).toBe(true));
-  const restarted = new Computer(f.directory, f.broker, f.decide, f.changed, () => false);
+  const restarted = new Computer(f.directory, f.broker, f.decide, f.changed, () => false, f.providers);
   expect(restarted.state).toMatchObject({ agreementAccepted: true, allowed: true, images: true, browserAllowed: true, route: "local", model: "fixture-vision", deniedApps: ["notepad"], deniedOrigins: ["https://www.google.com"] });
   expect(restarted.ready).toBe(true); expect(f.broker.observe).not.toHaveBeenCalled(); expect(f.decide).not.toHaveBeenCalled();
   restarted.configure({ ...options, allowed: false });
-  const disabled = new Computer(f.directory, f.broker, f.decide, f.changed, () => false);
+  const disabled = new Computer(f.directory, f.broker, f.decide, f.changed, () => false, f.providers);
   expect(disabled.state.agreementAccepted).toBe(true); expect(disabled.ready).toBe(false); expect(disabled.state.allowed).toBe(false);
 });
 
 test("old, corrupt or future agreement storage cannot auto-grant access or erase known recovery state", () => {
   const f = fixture(), path = join(f.directory, "computer.json");
   writeFileSync(path, JSON.stringify({ version: 1, uncertain: true, deniedApps: ["notepad"], deniedOrigins: ["https://www.google.com"] }));
-  const old = new Computer(f.directory, f.broker, f.decide, f.changed, () => false);
+  const old = new Computer(f.directory, f.broker, f.decide, f.changed, () => false, f.providers);
   expect(old.state).toMatchObject({ agreementAccepted: false, allowed: false, needsReview: true, deniedApps: ["notepad"], deniedOrigins: ["https://www.google.com"] });
   for (const raw of ["invalid", JSON.stringify({ version: 3, uncertain: false }), JSON.stringify({ version: 2, agreementVersion: 999, options, uncertain: false, deniedApps: ["notepad"], deniedOrigins: [] })]) {
-    writeFileSync(path, raw); const invalid = new Computer(f.directory, f.broker, f.decide, f.changed, () => false);
+    writeFileSync(path, raw); const invalid = new Computer(f.directory, f.broker, f.decide, f.changed, () => false, f.providers);
     expect(invalid.ready).toBe(false); expect(invalid.state.agreementAccepted).toBe(false); expect(invalid.state.needsReview).toBe(true);
   }
 });
@@ -136,16 +138,21 @@ test("model actions are bounded, grounded and consequential operations and unsup
   for (const a of [action("click", { target: "missing" }), action("click"), action("scroll", { text: "down" }), action("key", { text: "Ctrl+Shift+Delete" }), action("open", { text: "powershell" }), action("type", { target: "edit", reason: "send the message" }), { ...action(), x: -1 }, { ...action(), grant: true }]) expect(() => parseComputerAction(a, observation())).toThrow();
   expect(parseComputerAction(action("type", { target: "edit", text: "hello" }), observation()).kind).toBe("type");
 });
-test("a complex task waits for one-use approval and requires a fresh unchanged window", async () => {
-  const f = fixture(); f.computer.configure(options); f.decide.mockResolvedValueOnce(action("type", { target: "edit", text: "hello" })).mockResolvedValueOnce(action("done", { text: "Visible change verified" }));
-  const run = f.computer.run("Focus Draft, then replace it with hello"); await vi.waitFor(() => expect(f.computer.state.phase).toBe("review"));
+test("a complex task waits for one-use approval and requires fresh observations between steps", async () => {
+  const f = fixture(); f.computer.configure(options);
+  const initial = observation(), focused = { ...observation(), revision: "focused" }, typed = { ...observation(), revision: "typed" };
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(initial).mockResolvedValueOnce(initial).mockResolvedValueOnce(focused).mockResolvedValueOnce(focused).mockResolvedValueOnce(typed);
+  f.decide.mockResolvedValueOnce(action("focus", { target: "edit" })).mockResolvedValueOnce(action("type", { target: "edit", text: "hello" })).mockResolvedValueOnce(action("done", { text: "Visible change verified" }));
+  const run = f.computer.run("Focus Draft, replace Draft with hello, then verify the edit"); await vi.waitFor(() => expect(f.computer.state.phase).toBe("review"));
   expect(f.broker.act).not.toHaveBeenCalled(); const id = f.computer.state.pending!.id;
   expect(() => f.computer.approve("wrong", true)).toThrow(); f.computer.approve(id, true); expect(() => f.computer.approve(id, true)).toThrow();
-  expect(await run).toBe(true); expect(f.broker.act).toHaveBeenCalledOnce(); expect(f.broker.observe).toHaveBeenCalledTimes(3); expect(f.computer.state.message).toBe("Visible change verified");
+  expect(await run).toBe(true); expect(f.broker.act).toHaveBeenCalledTimes(2); expect(f.broker.observe).toHaveBeenCalledTimes(5); expect(f.computer.state.message).toBe("Visible change verified");
+  const plannedObservations = f.decide.mock.calls.map(call => (call as unknown as [string, ComputerObservation])[1].revision);
+  expect(plannedObservations).toEqual(["first", "focused", "typed"]);
   expect(readFileSync(join(f.directory, "computer.json"), "utf8")).not.toContain("hello");
 });
 
-test("explicit single-control actions run directly but do not authorize extra model steps", async () => {
+test("explicit single-control actions run directly without a model or approval", async () => {
   const f = fixture(); f.computer.configure(options);
   const run = f.computer.run("replace Draft with hello");
   expect(await run).toBe(true);
@@ -180,10 +187,10 @@ test("direct action authority must match an unambiguous user-named target and ex
 test("changed targets after review are blocked before dispatch, and unverified previous effects stop the loop", async () => {
   const f = fixture(); f.computer.configure(options); f.decide.mockResolvedValue(action("click", { target: "search" }));
   vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce({ ...observation(), revision: "changed" });
-  const run = f.computer.run("search"); await vi.waitFor(() => expect(f.computer.state.pending).not.toBeNull()); f.computer.approve(f.computer.state.pending!.id, true);
+  const run = f.computer.run("click Search, then inspect the result"); await vi.waitFor(() => expect(f.computer.state.pending).not.toBeNull()); f.computer.approve(f.computer.state.pending!.id, true);
   expect(await run).toBe(false); expect(f.broker.act).not.toHaveBeenCalled();
   const g = fixture(); g.computer.configure(options); g.decide.mockResolvedValueOnce(action("click", { target: "search" })).mockResolvedValueOnce(action("done", { verifiedPrevious: false }));
-  const next = g.computer.run("search"); await vi.waitFor(() => expect(g.computer.state.pending).not.toBeNull()); g.computer.approve(g.computer.state.pending!.id, true); expect(await next).toBe(false); expect(g.computer.state.message).toContain("previous_effect_unverified");
+  const next = g.computer.run("click Search, then confirm the result"); await vi.waitFor(() => expect(g.computer.state.pending).not.toBeNull()); g.computer.approve(g.computer.state.pending!.id, true); expect(await next).toBe(false); expect(g.computer.state.message).toContain("previous_effect_unverified");
 });
 test("Stop cancels pending inference and cannot authorize a late provider reply", async () => {
   const f = fixture(); f.computer.configure(options); let release!: (a: ComputerAction) => void; f.decide.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
@@ -198,7 +205,7 @@ test("approval expiration, revocation and rejection cannot dispatch or leave pen
 test("uncertain dispatched input survives restart and cannot silently resume", async () => {
   const f = fixture(); f.computer.configure(options); f.decide.mockResolvedValue(action("click", { target: "search" })); vi.mocked(f.broker.act).mockRejectedValueOnce(new Error("computer_result_unknown"));
   const run = f.computer.run("search"); await vi.waitFor(() => expect(f.computer.state.pending).not.toBeNull()); f.computer.approve(f.computer.state.pending!.id, true); expect(await run).toBe(false); expect(f.computer.state.needsReview).toBe(true);
-  const restarted = new Computer(f.directory, f.broker, f.decide, f.changed, () => false); expect(restarted.state.needsReview).toBe(true); expect(restarted.state.agreementAccepted).toBe(true); expect(restarted.ready).toBe(false); restarted.reconcile(); expect(restarted.state.needsReview).toBe(false); expect(restarted.ready).toBe(true);
+  const restarted = new Computer(f.directory, f.broker, f.decide, f.changed, () => false, f.providers); expect(restarted.state.needsReview).toBe(true); expect(restarted.state.agreementAccepted).toBe(true); expect(restarted.ready).toBe(false); restarted.reconcile(); expect(restarted.state.needsReview).toBe(false); expect(restarted.ready).toBe(true);
   f.computer.reconcile(); expect(f.computer.state.phase).toBe("ready"); expect(f.broker.act).toHaveBeenCalledOnce();
 });
 test("explicit native/site denials propagate independently of browser extension access", async () => {
@@ -331,7 +338,7 @@ test("explicit ollama routing uses local route with saved ollama model and calls
 });
 
 test("explicit gemini routing uses cloud route with cloud model and calls decide", async () => {
-  const f = providerFixture("gemini"); f.computer.configure(options);
+  const f = providerFixture("gemini"); f.computer.configure({ ...options, route: "local", model: "legacy-local-model" });
   vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce(observation());
   expect(await f.computer.run("explain the current window")).toBe(true);
   expect(f.decide).toHaveBeenCalledOnce();

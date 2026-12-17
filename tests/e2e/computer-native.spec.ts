@@ -9,6 +9,7 @@ import { localDetector, type DetectorEvent } from "../../apps/desktop/src/main/l
 import { emptyComputer } from "../../packages/contracts/src/computer";
 import { GeminiLiveSpeech } from "../../packages/speech/src/live-transcribe";
 import { Handsfree } from "../../apps/desktop/src/main/handsfree";
+const geminiComputerProviders = { reasoningProvider: () => "gemini" as const, ollamaModel: () => "qwen2.5:1.5b" };
 // Live provider tests retain metadata and synthetic screenshots, never execution traces.
 test.use({ trace: "off" });
 
@@ -234,7 +235,7 @@ test("universal native worker observes and edits a real foreground fixture witho
     execFileSync("powershell.exe", ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Drawing; $image = [Drawing.Bitmap]::new((Join-Path (Get-Location) '.test-artifacts/phase10-window-mask.png')); try { $pixel = $image.GetPixel(200, 300); if (($pixel.R + $pixel.G + $pixel.B) -ne 0) { throw 'Synthetic password region was not masked at target DPI' } } finally { $image.Dispose() }"], { windowsHide: true, stdio: "pipe" });
     expect(JSON.stringify(observation.targets)).not.toContain("PRIVATE_NATIVE_SENTINEL"); expect(observation.targets.some(target => /password/i.test(target.name))).toBe(false);
     const decide = async (_goal: string, current: typeof observation, history: string[]): Promise<ComputerAction> => history.length ? { kind: "done", target: "", text: "Fixture field updated", x: 0, y: 0, reason: "Fresh field observation", verifiedPrevious: true } : { kind: "type", target: current.targets.find(target => target.name === "Draft")!.id, text: "Phase 10 shared native action", x: 0, y: 0, reason: "Replace the synthetic Draft field", verifiedPrevious: true };
-    const computer = new Computer(mkdtempSync(resolve(".test-artifacts/computer-native-")), broker, decide, () => {}, () => false);
+    const computer = new Computer(mkdtempSync(resolve(".test-artifacts/computer-native-")), broker, decide, () => {}, () => false, geminiComputerProviders);
     computer.configure({ allowed: true, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });
     const run = computer.run("Replace Draft with Phase 10 shared native action");
     expect(await run, computer.state.message).toBe(true); await expect.poll(() => report.text).toBe("Phase 10 shared native action");
@@ -277,7 +278,7 @@ test("a reviewed task verifies two native actions before switching to Calculator
     if (history.length === 1) return { ...result, kind: "type", target: other.id, text: "Second verified edit" };
     expect(other.value).toBe("Second verified edit");
     return { ...result, kind: "open", text: "calculator" };
-  }, () => {}, () => false);
+  }, () => {}, () => false, geminiComputerProviders);
   try {
     await expect.poll(() => report.kind).toBe("ready");
     fixture.stdin.write('{"kind":"focus"}\n');
@@ -324,7 +325,7 @@ test("generic computer use works in an isolated Chrome window without an extensi
     await page.screenshot({ path: resolve(".test-artifacts/phase10-chrome-verified-edit.png") });
     await expect(broker.observe(false, false, [], false, signal)).rejects.toThrow("computer_browser_scope_denied");
     const decide = () => { throw new Error("Revoked browser access must stop before reasoning"); };
-    const computer = new Computer(mkdtempSync(resolve(".test-artifacts/computer-chrome-revoke-")), broker, decide, () => {}, () => false);
+    const computer = new Computer(mkdtempSync(resolve(".test-artifacts/computer-chrome-revoke-")), broker, decide, () => {}, () => false, geminiComputerProviders);
     computer.configure({ allowed: true, images: true, browserAllowed: true, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });
     computer.blockOrigin("https://fixture.example");
     await expect.poll(() => computer.state.fenceConfirmed).toBe(true);
@@ -344,7 +345,7 @@ test("live Gemini plans and checks a reviewed action using only a synthetic nati
   const computer = new Computer(mkdtempSync(resolve(".test-artifacts/computer-live-")), broker, (goal, observation, history, options, signal) => {
     if (observation.pid !== fixture.pid) throw new Error("computer_live_fixture_focus_changed");
     return decide(goal, observation, history, options, signal);
-  }, () => {}, () => false);
+  }, () => {}, () => false, geminiComputerProviders);
   try {
     await expect.poll(() => report.kind).toBe("ready"); fixture.stdin.write('{"kind":"focus"}\n'); await expect.poll(() => report.kind).toBe("focus"); await expect.poll(() => report.foreground === report.hwnd).toBe(true);
     computer.configure({ allowed: true, images: true, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });

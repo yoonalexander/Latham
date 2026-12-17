@@ -134,7 +134,7 @@ export class Computer {
   private generation = 0; private abort = new AbortController(); private busy = false;
   private approval: ((approved: boolean) => void) | undefined;
   private readonly path: string;
-  constructor(directory: string, private broker: ComputerBroker, private decide: ComputerDecision, private changed: () => void, private deniedNative: () => boolean, private providers?: ComputerProviders) {
+  constructor(directory: string, private broker: ComputerBroker, private decide: ComputerDecision, private changed: () => void, private deniedNative: () => boolean, private providers: ComputerProviders) {
     this.path = join(directory, "computer.json");
     try {
       const value: unknown = JSON.parse(readFileSync(this.path, "utf8"));
@@ -183,24 +183,18 @@ export class Computer {
     return this.broker.observe(images, browserAllowed, deniedApps, deniedOrigins.length > 0, signal);
   }
   private localModel(): string {
-    if (!this.providers) throw new Error("local_model_required");
     const model = this.providers.ollamaModel();
     if (!/^[a-zA-Z0-9_.:/-]{1,100}$/.test(model) || /cloud/i.test(model)) throw new Error("local_model_required");
     return model;
   }
   private async decideAction(goal: string, observation: ComputerObservation, history: string[], signal: AbortSignal): Promise<ComputerAction> {
     let options: ComputerState;
-    if (!this.providers) {
-      // Legacy constructor without explicit providers: honor the saved route.
-      options = { ...this.state, route: this.state.route === "local" ? "local" : "cloud", model: this.state.route === "local" ? this.state.model : cloudModel };
-    } else {
-      switch (this.providers.reasoningProvider()) {
-        case "deterministic": throw new Error("reasoning_provider_required");
-        case "gemini": options = { ...this.state, route: "cloud", model: cloudModel }; break;
-        case "ollama": options = { ...this.state, route: "local", model: this.localModel() }; break;
-        case "managed": throw new Error("managed_computer_unavailable");
-        default: throw new Error("reasoning_provider_required");
-      }
+    switch (this.providers.reasoningProvider()) {
+      case "deterministic": throw new Error("reasoning_provider_required");
+      case "gemini": options = { ...this.state, route: "cloud", model: cloudModel }; break;
+      case "ollama": options = { ...this.state, route: "local", model: this.localModel() }; break;
+      case "managed": throw new Error("managed_computer_unavailable");
+      default: throw new Error("reasoning_provider_required");
     }
     return parseComputerAction(await this.decide(goal, observation, history, options, signal), observation);
   }
