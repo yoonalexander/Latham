@@ -43,7 +43,8 @@ let win: BrowserWindow;
 let fixture: WebContentsView;
 let tray: Tray;
 let quitting = false;
-let shuttingDown = false;
+let shutdownInProgress = false;
+let shutdownComplete = false;
 let stopShortcutRegistered = false;
 const shortcut = "CommandOrControl+Alt+.";
 const locked = app.requestSingleInstanceLock();
@@ -408,21 +409,32 @@ async function boot(): Promise<void> {
   win.on("closed", () => { if (!fixture.webContents.isDestroyed()) fixture.webContents.close(); });
   fixture.webContents.on("render-process-gone", () => { controller.resetExecutor(); });
   // Electron does not await async before-quit listeners, so an async handler
-  // alone cannot delay process exit. Block the quit with preventDefault(), run
-  // bounded worker shutdown, then call app.quit(). The shuttingDown guard
-  // prevents reentrancy: app.quit() re-emits before-quit, and on that second
-  // emission we allow the quit to proceed rather than looping forever.
+  // alone cannot delay process exit. Block every quit request with
+  // preventDefault() until bounded worker shutdown finishes, then call
+  // app.quit() (which re-emits before-quit). The shutdownComplete guard lets
+  // that re-emission proceed rather than looping forever. Cleanup errors are
+  // caught so they cannot leave the app stuck in a permanent preventDefault
+  // state: shutdown always resumes to app.quit().
   app.on("before-quit", (event) => {
-    if (shuttingDown) return;
-    event.preventDefault();
-    shuttingDown = true;
+    if (shutdownComplete) return; // cleanup finished: allow the quit to proceed
+    event.preventDefault(); // block this quit request until cleanup completes
+    if (shutdownInProgress) return; // cleanup already started: do not restart it
+    shutdownInProgress = true;
     void (async () => {
-      quitting = true;
-      stopAll();
-      await localSpeechWorker?.shutdown();
-      chrome.close();
-      desktop.close();
-      app.quit();
+      try {
+        quitting = true;
+        stopAll();
+        await localSpeechWorker?.shutdown();
+        chrome.close();
+        desktop.close();
+      } catch (error) {
+        // A cleanup failure (for example a wedged worker or a throwing
+        // adapter) must not block application exit forever.
+        console.error("worker shutdown failed:", error);
+      } finally {
+        shutdownComplete = true;
+        app.quit();
+      }
     })();
   });
   await fixture.webContents.loadURL("latham://fixture/index.html");

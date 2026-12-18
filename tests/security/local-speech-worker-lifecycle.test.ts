@@ -16,6 +16,9 @@ type FakeManagerOpts = {
   failTranscribe?: boolean;
   deadOnTranscribe?: boolean;
   transcribeDelayMs?: number;
+  failCancel?: boolean;
+  failKill?: boolean;
+  failDispose?: boolean;
 };
 
 class FakeManager {
@@ -39,7 +42,15 @@ class FakeManager {
     this.opts = opts;
     this.state = opts.state ?? "stopped";
     this.pid = opts.pid ?? 1234;
+    // Capture failure flags at construction so they cannot be toggled mid-turn.
+    this.failCancel = opts.failCancel ?? false;
+    this.failKill = opts.failKill ?? false;
+    this.failDispose = opts.failDispose ?? false;
   }
+
+  private readonly failCancel: boolean;
+  private readonly failKill: boolean;
+  private readonly failDispose: boolean;
 
   async warm() {
     this.warmCalls += 1;
@@ -76,6 +87,7 @@ class FakeManager {
 
   async cancel(_reason = "cancelled") {
     this.cancelCalls += 1;
+    if (this.failCancel) throw new Error("cancel_failed");
     return { rejected: 1, killed: false };
   }
 
@@ -91,6 +103,7 @@ class FakeManager {
 
   kill() {
     this.killCalls += 1;
+    if (this.failKill) throw new Error("kill_failed");
     this.state = "dead";
     this.pid = null;
     if (this.transcribeTimer) { clearTimeout(this.transcribeTimer); this.transcribeTimer = null; }
@@ -100,6 +113,7 @@ class FakeManager {
   async dispose() {
     if (this.transcribeTimer) { clearTimeout(this.transcribeTimer); this.transcribeTimer = null; }
     if (this.pendingTranscribe) { this.pendingTranscribe.reject(new Error("worker_disposed")); this.pendingTranscribe = null; }
+    if (this.failDispose) throw new Error("dispose_failed");
     this.disposeCalls += 1;
   }
 }
@@ -364,6 +378,68 @@ describe("LocalSpeechWorker integration (WP 11.4.1)", () => {
     await worker.warm();
     await worker.shutdown();
     await worker.shutdown(); // second call is a no-op, does not throw
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("repeated shutdown calls during cleanup do not restart cleanup", async () => {
+    const { worker, manager } = createWorker();
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    // Fire two shutdowns concurrently: only one cleanup should run.
+    await Promise.all([worker.shutdown(), worker.shutdown()]);
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    expect(manager().disposeCalls).toBe(1); // exactly one dispose
+    expect(manager().killCalls).toBe(1); // exactly one kill
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown completes when manager.cancel throws", async () => {
+    const { worker } = createWorker({}, { failCancel: true });
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    // Shutdown must not throw even though cancel() fails.
+    await expect(worker.shutdown()).resolves.toBeUndefined();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown completes when manager.kill throws", async () => {
+    const { worker } = createWorker({}, { failKill: true });
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    // Shutdown must not throw even though kill() fails.
+    await expect(worker.shutdown()).resolves.toBeUndefined();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown completes when manager.dispose throws", async () => {
+    const { worker } = createWorker({}, { failDispose: true });
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    // Shutdown must not throw even though dispose() fails.
+    await expect(worker.shutdown()).resolves.toBeUndefined();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown completes when all cleanup methods throw", async () => {
+    const { worker } = createWorker({}, { failCancel: true, failKill: true, failDispose: true });
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    // Shutdown must swallow every cleanup error and still finish.
+    await expect(worker.shutdown()).resolves.toBeUndefined();
     expect(worker.state).toBe("stopped");
     expect(worker.loaded).toBe(false);
     expect(worker.pid).toBeNull();
