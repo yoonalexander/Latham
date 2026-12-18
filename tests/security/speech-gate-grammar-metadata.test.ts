@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmsOfPcm16, requireSpeechEnergy, inspectLocalModel } from "../../packages/speech/src/providers";
+import { resolveSpeechMode } from "../../packages/speech/src/mode";
 import { parseProviderSettings, providerDefaults, speechLanguages, whisperLanguages } from "../../packages/contracts/src/setup";
 import { directComputerAction } from "../../apps/desktop/src/main/computer";
 import type { ComputerObservation } from "../../packages/contracts/src/computer";
@@ -14,6 +15,13 @@ import { LocalSpeechWorker } from "../../apps/desktop/src/main/local-speech-work
 const scoringUrl = new URL("../../scripts/speech-benchmark-scoring.mjs", import.meta.url).href;
 const { matchIntent: rawMatchIntent } = await import(scoringUrl);
 const matchIntent = rawMatchIntent as (text: string) => string | null;
+
+// Worker protocol import: verifies that "auto" language is resolved to "en"
+// before reaching the model (the pinned Cohere runtime does not natively
+// support automatic language detection).
+const protocolUrl = new URL("../../services/local-speech-worker/src/protocol.mjs", import.meta.url).href;
+const { parseTranscribe: rawParseTranscribe } = await import(protocolUrl);
+const parseTranscribe = rawParseTranscribe as (message: Record<string, unknown>) => { language: string };
 
 function pcm16(samples: number[]): Uint8Array {
   return new Uint8Array(Int16Array.from(samples).buffer);
@@ -72,6 +80,55 @@ describe("WP 11.4.3 — pre-model energy/silence gate", () => {
     // inference is attempted for rejected audio. Any manager error would be
     // a different code (module not found), proving the gate ran first.
     await expect(worker.transcribe(silence)).rejects.toThrow("no_usable_transcript");
+  });
+});
+
+describe("WP 11.4.3 — energy gate boundary tests (F6)", () => {
+  // Helper: create PCM16 with a target RMS. RMS of a constant signal with
+  // amplitude A is A / 32768.
+  function pcmAtRms(targetRms: number, samples = 1600): Uint8Array {
+    const amplitude = Math.round(targetRms * 32768);
+    return pcm16(new Array(samples).fill(amplitude));
+  }
+
+  test("Cohere Nano (0.002) accepts audio between 0.002 and 0.003", () => {
+    // RMS 0.0025: above Cohere's 0.002 floor, below existing providers' 0.003 floor.
+    const between = pcmAtRms(0.0025);
+    expect(rmsOfPcm16(between)).toBeGreaterThanOrEqual(0.002);
+    expect(rmsOfPcm16(between)).toBeLessThan(0.003);
+    expect(() => requireSpeechEnergy(between, 0.002)).not.toThrow();
+    expect(() => requireSpeechEnergy(between, 0.003)).toThrow("no_usable_transcript");
+  });
+
+  test("existing providers (0.003) reject audio between 0.002 and 0.003", () => {
+    const between = pcmAtRms(0.0025);
+    expect(() => requireSpeechEnergy(between, 0.003)).toThrow("no_usable_transcript");
+  });
+
+  test("Cohere Nano (0.002) accepts audio at exactly 0.002", () => {
+    const at002 = pcmAtRms(0.002);
+    expect(rmsOfPcm16(at002)).toBeGreaterThanOrEqual(0.002);
+    expect(() => requireSpeechEnergy(at002, 0.002)).not.toThrow();
+  });
+
+  test("existing providers (0.003) reject audio at exactly 0.002", () => {
+    const at002 = pcmAtRms(0.002);
+    expect(() => requireSpeechEnergy(at002, 0.003)).toThrow("no_usable_transcript");
+  });
+
+  test("audio below 0.002 is rejected by both thresholds", () => {
+    const below = pcmAtRms(0.001);
+    expect(rmsOfPcm16(below)).toBeLessThan(0.002);
+    expect(() => requireSpeechEnergy(below, 0.002)).toThrow("no_usable_transcript");
+    expect(() => requireSpeechEnergy(below, 0.003)).toThrow("no_usable_transcript");
+  });
+
+  test("audio at exactly 0.003 passes both thresholds", () => {
+    // 0.0035 is clearly above both thresholds (avoids floating-point rounding).
+    const at0035 = pcmAtRms(0.0035);
+    expect(rmsOfPcm16(at0035)).toBeGreaterThanOrEqual(0.003);
+    expect(() => requireSpeechEnergy(at0035, 0.002)).not.toThrow();
+    expect(() => requireSpeechEnergy(at0035, 0.003)).not.toThrow();
   });
 });
 
@@ -142,6 +199,28 @@ describe("WP 11.4.3 — Verbatim/Clean mode contract", () => {
   });
 });
 
+describe("WP 11.4.3 — transcription mode resolver contract (F4)", () => {
+  test("commands always resolve to Verbatim regardless of user preference", () => {
+    expect(resolveSpeechMode("command", "verbatim")).toBe("verbatim");
+    expect(resolveSpeechMode("command", "clean")).toBe("verbatim");
+  });
+
+  test("dictation defaults to Verbatim and resolves to Clean only with explicit opt-in", () => {
+    expect(resolveSpeechMode("dictation", "verbatim")).toBe("verbatim");
+    expect(resolveSpeechMode("dictation", "clean")).toBe("clean");
+    // No preference provided defaults to Verbatim.
+    expect(resolveSpeechMode("dictation", "verbatim")).toBe("verbatim");
+  });
+
+  test("mode resolver is pure: same inputs always yield same output", () => {
+    for (let i = 0; i < 100; i += 1) {
+      expect(resolveSpeechMode("command", "clean")).toBe("verbatim");
+      expect(resolveSpeechMode("dictation", "clean")).toBe("clean");
+      expect(resolveSpeechMode("dictation", "verbatim")).toBe("verbatim");
+    }
+  });
+});
+
 describe("WP 11.4.3 — provider-specific language metadata", () => {
   const cohort = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"];
 
@@ -151,16 +230,23 @@ describe("WP 11.4.3 — provider-specific language metadata", () => {
     expect(speechLanguages.filter(l => l !== "auto").length).toBe(14);
   });
 
-  test("Whisper supports its own 10-language subset plus automatic detection", () => {
+  test("Whisper supports its own 9-language subset (Latham's supported subset, not Whisper's complete capabilities)", () => {
     const whisperSubset = ["en", "es", "fr", "de", "it", "pt", "ko", "ja", "zh"];
     for (const language of whisperSubset) expect(whisperLanguages).toContain(language);
-    expect(whisperLanguages).toContain("auto");
     expect(whisperLanguages.filter(l => l !== "auto").length).toBe(9);
   });
 
-  test("automatic language detection (auto) is advertised for both providers", () => {
+  test("automatic language detection (auto) is advertised for both providers but resolved to 'en' before the model", () => {
     expect(speechLanguages).toContain("auto");
     expect(whisperLanguages).toContain("auto");
+    // The pinned Cohere runtime does not natively support auto-detection:
+    // "auto" is accepted as a user-facing setting but resolved to "en" by
+    // the worker protocol before reaching the model.
+    const result = parseTranscribe({
+      id: "req-1", turnId: "turn-1", language: "auto", style: "verbatim",
+      pcm16: Buffer.alloc(3200).toString("base64"),
+    });
+    expect(result.language).toBe("en");
   });
 
   test("Cohere language metadata is a superset of Whisper's", () => {

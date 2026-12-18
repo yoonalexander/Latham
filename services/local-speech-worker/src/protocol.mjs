@@ -70,10 +70,15 @@ export function parseTranscribe(message) {
   if (!isValidId(message.id)) throw new Error("invalid_request");
   if (!isValidId(message.turnId)) throw new Error("invalid_turn");
   const language = message.language ?? "en";
-  if (!LANGUAGES.includes(language)) throw new Error("unsupported_language");
+  // The pinned Cohere Transcribe 2 Nano runtime does not natively support
+  // automatic language detection: "auto" is accepted as a user-facing setting
+  // but is resolved to "en" before reaching the model. This limitation is
+  // disclosed in docs/evaluation.md (WP 11.4.3, F5).
+  const resolvedLanguage = language === "auto" ? "en" : language;
+  if (!LANGUAGES.includes(resolvedLanguage)) throw new Error("unsupported_language");
   const style = message.style ?? "verbatim";
   if (!STYLES.includes(style)) throw new Error("unsupported_style");
-  return { id: message.id, turnId: message.turnId, language, style, pcm: decodePcm16Base64(message.pcm16) };
+  return { id: message.id, turnId: message.turnId, language: resolvedLanguage, style, pcm: decodePcm16Base64(message.pcm16) };
 }
 
 // Manager-side result validation. A native library returning a hostile or

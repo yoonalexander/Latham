@@ -55,11 +55,13 @@ export class Voice {
       if (!(pcm instanceof ArrayBuffer)) throw new Error("invalid_audio");
       const bytes = new Uint8Array(pcm), audio = wav(bytes);
       // Pre-model energy/silence gate: silence and non-speech audio must never
-      // reach the recognition model (Cohere or otherwise). Benchmark-supported RMS
-      // floor of 0.002 suppresses all silence/noise probes without dropping
-      // quiet legitimate speech (docs/evaluation.md #Phase-112). This is an
-      // energy floor, not a full VAD: it does not reject every non-speech signal.
-      requireSpeechEnergy(bytes);
+      // reach the recognition model, which hallucinates plausible text on
+      // digital silence. Existing speech providers (whisper_cpp, gemini_live,
+      // managed) retain the previous benchmark-supported RMS floor of 0.003;
+      // Cohere Nano uses the tighter 0.002 floor in LocalSpeechWorker
+      // (docs/evaluation.md #Phase-112). This is an energy floor, not a full
+      // VAD: it does not reject every non-speech signal.
+      requireSpeechEnergy(bytes, 0.003);
       const settings = this.store.settings;
       const liveResult = this.preview?.complete(bytes);
       let text: string;

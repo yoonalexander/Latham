@@ -221,27 +221,32 @@ WP 11.4.4). No production UI wiring is introduced by this subtask; the gate, gra
 speech/provider layer and the LocalSpeechWorker wrapper so they apply to Cohere inference when wired.
 
 **Pre-model energy/silence gate.** `requireSpeechEnergy()` / `rmsOfPcm16()` in `packages/speech/src/providers.ts`
-apply a benchmark-supported RMS floor of **0.002** to raw PCM16 before any inference. The gate is enforced in
-`voice.ts` `finish()` (all provider paths, including the future Cohere path) and in `LocalSpeechWorker.transcribe()`
-(the Cohere sidecar path), so silence never reaches the recognition model. **This is an energy floor, not a full
-VAD:** it does not reject every non-speech signal; non-silence noise above the floor still reaches the model
-(which may return empty text).
+apply a benchmark-supported RMS floor to raw PCM16 before any inference. The gate is an **energy floor, not a
+full VAD:** it does not reject every non-speech signal; non-silence noise above the floor still reaches the
+model (which may return empty text).
 
-**0.003 → 0.002 threshold justification.** `voice.ts` previously used a 0.003 RMS floor. WP 11.2 benchmark
-evidence (finding #1) measured that a 0.002 floor suppresses all 3 silence and 2 noise probes without dropping
-any quiet-speech clip, while 0.003 is equally safe but slightly more permissive is unnecessary — 0.002 is the
-measured minimum that achieves 0/5 hallucinations. The change to 0.002 is therefore benchmark-supported and does
-not reduce silence suppression. Verified against the full 117-clip corpus: all 28 quiet clips (RMS 0.0047–0.010)
-pass the gate and transcribe correctly; 3 silence probes (RMS 0.00000) are suppressed; 2 noise probes pass the
-gate but return empty text from the model. **0/5 hallucinations.**
+**Provider-specific thresholds (F6).** Existing speech providers (whisper_cpp, gemini_live, managed) retain the
+previous **0.003** RMS threshold in `voice.ts` `finish()`. Cohere Nano uses the tighter **0.002** floor in
+`LocalSpeechWorker.transcribe()` before Cohere inference. This ensures the shared voice gate does not
+inadvertently reject Cohere audio before its provider-specific gate: audio between 0.002 and 0.003 passes
+Cohere but would be rejected by existing providers, which is intentional — Cohere is more sensitive to quiet
+speech. Boundary tests verify audio at RMS 0.0025 passes `requireSpeechEnergy(pcm, 0.002)` but fails
+`requireSpeechEnergy(pcm, 0.003)`.
+
+**0.003 → 0.002 threshold justification (Cohere Nano only).** WP 11.2 benchmark evidence (finding #1) measured
+that a 0.002 floor suppresses all 3 silence and 2 noise probes without dropping any quiet-speech clip. The
+0.002 floor is the measured minimum that achieves 0/5 hallucinations for Cohere Nano. Verified against the full
+117-clip corpus: all 20 quiet command clips (RMS 0.0047–0.010) pass the gate and transcribe correctly; 3
+silence probes (RMS 0.00000) are suppressed; 2 noise probes pass the gate but return empty text from the model.
+**0/5 hallucinations.**
 
 **Rejected audio never invokes inference.** The gate check runs before worker warm-up/manager dispatch in
 `LocalSpeechWorker.transcribe()` and before the provider switch in `voice.ts finish()`. Silent audio throws
 `no_usable_transcript` before `#ensureManager()` or `manager.transcribe()` is reached, so no inference, no worker
 spawn, and no temporary audio or transcript file is ever created for rejected audio.
 
-Measured against the 5 hallucination probes (3 digital silence + 2 noise-only) from the WP 11.2 corpus, applying
-the gate before the Q5_K_M model:
+Measured against the 5 hallucination probes (3 digital silence + 2 noise-only) from the WP 11.2 corpus,
+applying the gate before the Q5_K_M model:
 - 3 silence probes (RMS 0.00000): **GATE_SUPPRESSED** — never reach the model.
 - 2 noise-only probes (RMS ~0.0116): pass the gate but the model returns empty text.
 - **Hallucinations: 0/5** (WP 11.2 measured 3/5 without the gate).
@@ -250,43 +255,62 @@ the gate before the Q5_K_M model:
   Gate measurement report: `.test-artifacts/speech-benchmark/reports/gate-Q5_K_M-cpu.json`
   (reproducible: `node scripts/evaluate-speech-gate.mjs --model=Q5_K_M --device=cpu --threads=4`).
 
-**Command-grammar homophone tolerance.** `directComputerAction()` in `apps/desktop/src/main/computer.ts` (the
-production deterministic command grammar) and `isDirectComputerAction()` in `packages/contracts/src/computer.ts`
-now document the `write`/`right` homophone pair in command context: `"write <payload>"` and `"right <payload>"`
-map to a `type` action into the focused field with the original payload preserved verbatim. This is
-context-specific (command grammar only, requires a focused type-capable target) — no global transcript word
-replacement, and command safety/effect boundaries/approval requirements are unchanged. `matchIntent()` in
-`scripts/speech-benchmark-scoring.mjs` mirrors the documented homophone pairs for corpus scoring.
+**Hardened corpus benchmark acceptance (F3).** The benchmark script `scripts/evaluate-speech-gate.mjs` tracks
+four mutually exclusive categories per clip: `gate_rejected`, `inference_empty`, `inference_nonempty`,
+`inference_error`. Acceptance criteria are enforced and the script exits non-zero if violated:
+- All speech clips (command/dictation/name) must reach inference successfully: **112/112 reached inference**.
+- Silence/noise probes must produce **0 hallucinations**: achieved.
+- Speech intent accuracy must be >= 80%: **98.75%** achieved.
+- Quiet speech intent accuracy must be >= 80%: **100%** (20/20 quiet command clips) achieved.
+- Unexpected inference errors must be 0: achieved.
+Results are recorded in `.test-artifacts/speech-benchmark/reports/gate-Q5_K_M-cpu.json`.
 
-**Verbatim vs Clean mode semantics.** `ProviderSettings` gains `speechStyle: "verbatim" | "clean"` (default
-`"verbatim"`). Commands default to Verbatim transcription; Clean is an explicit dictation opt-in. The command
-grammar processes the raw verbatim transcript regardless of `speechStyle` — Clean is restricted to dictation
-and never softens command text. `providerDefaults` uses `"verbatim"` and `parseProviderSettings()` accepts
-`"clean"` only when explicitly provided, rejecting invalid styles.
+**Command-grammar homophone tolerance (F1).** `directComputerAction()` in `apps/desktop/src/main/computer.ts`
+(the production deterministic command grammar) and `isDirectComputerAction()` in
+`packages/contracts/src/computer.ts` now document the `write`/`right` homophone pair in command context:
+`"write <payload>"` and `"right subject <payload>"` map to a `type` action into the focused field with the
+original payload preserved verbatim. `right` is tolerated **only** in the documented `right subject <payload>`
+context — conversational phrases like `"right now"`, `"right click the button"`, `"right arrow"` never match.
+A focused type-capable field alone is insufficient evidence of command intent. This is context-specific
+(command grammar only) — no global transcript word replacement, and command safety/effect boundaries/approval
+requirements are unchanged. `matchIntent()` in `scripts/speech-benchmark-scoring.mjs` mirrors the documented
+homophone pairs for corpus scoring.
 
-**Provider-specific language metadata.** `speechLanguages` (Cohere Nano) covers all **14 Cohere languages**
-(`en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar`) plus `auto`, matching the `protocol.mjs` `LANGUAGES`
-set the worker validates. `whisperLanguages` covers Whisper's 9 languages (`en, es, fr, de, it, pt, ko, ja, zh`)
-plus `auto`, validated independently by `inspectLocalModel()` for the `whisper_cpp` path. Automatic language
-detection (`auto`) is advertised for both providers. Unsupported provider-language combinations are rejected:
-Whisper + a Cohere-only language (e.g. "el") fails `inspectLocalModel()` with `invalid_speech_options`.
+**Transcription mode resolver contract (F4).** `resolveSpeechMode(purpose, style)` in
+`packages/speech/src/mode.ts` is a pure, testable resolver:
+- Commands always resolve to `"verbatim"` regardless of user preference.
+- Dictation defaults to `"verbatim"` and resolves to `"clean"` only with explicit opt-in.
+Tested directly with both purposes and both preferences. Production voice pipeline wiring deferred to WP 11.4.4.
 
-**Provider-specific vocabulary support.** Whisper supports custom vocabulary via `--prompt`: `inspectLocalModel()`
-and `localTranscribe()` accept non-empty `speechVocabulary` for Whisper unchanged. Cohere Transcribe 2 Nano
-exposes no vocabulary/prompt API (WP 11.2 finding #2): `LocalSpeechWorker.transcribe()` throws
-`"unsupported_vocabulary"` when `speechVocabulary` is non-empty, accurately disclosing that custom vocabulary
-cannot be applied instead of silently ignoring it. Both providers are tested independently.
+**Provider-specific language metadata (F5).** `speechLanguages` (Cohere Nano) covers all **14 Cohere languages**
+(`en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar`) plus `auto`. `whisperLanguages` covers Whisper's
+9 languages (`en, es, fr, de, it, pt, ko, ja, zh`) plus `auto` — described as Latham's supported subset, not
+Whisper's complete capabilities. Automatic language detection (`auto`) is advertised for both providers but is
+**disclosed as unsupported by the pinned Cohere runtime**: `"auto"` is accepted as a user-facing setting but
+resolved to `"en"` by the worker protocol (`parseTranscribe` in `protocol.mjs`) before reaching the model.
+Unsupported provider-language combinations are rejected: Whisper + a Cohere-only language (e.g. "el") fails
+`inspectLocalModel()` with `invalid_speech_options`.
 
-**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **23 Vitest tests
+**Provider-specific vocabulary support.** Whisper supports custom vocabulary via `--prompt`:
+`inspectLocalModel()` and `localTranscribe()` accept non-empty `speechVocabulary` for Whisper unchanged.
+Cohere Transcribe 2 Nano exposes no vocabulary/prompt API (WP 11.2 finding #2):
+`LocalSpeechWorker.transcribe()` throws `"unsupported_vocabulary"` when `speechVocabulary` is non-empty,
+accurately disclosing that custom vocabulary cannot be applied instead of silently ignoring it. Both providers
+are tested independently.
+
+**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **43 Vitest tests
 pass**: energy gate suppresses digital silence and rejects all-zero audio; rejected audio never invokes inference
 or the worker manager; quiet speech (RMS >= 0.002) passes; documented `write`/`right` homophone maps to the
-`type` command with variable payload while unrelated text is not matched; Verbatim is the default and Clean is
-an explicit dictation opt-in; invalid style is rejected; all 14 Cohere languages are present in `speechLanguages`;
-Whisper's 9-language subset is validated independently; non-empty Cohere vocabulary throws `unsupported_vocabulary`.
+`type` command with variable payload while conversational phrases ("right now", "right click", "right arrow")
+are not matched; Verbatim is the default and Clean is an explicit dictation opt-in; invalid style is rejected;
+all 14 Cohere languages present in `speechLanguages`; Whisper's 9-language subset validated independently;
+auto language detection resolved to "en"; non-empty Cohere vocabulary throws `unsupported_vocabulary`; energy
+gate boundary tests (0.002 vs 0.003 thresholds); transcription mode resolver tested directly.
 
-`npm run check` passes (typecheck, 317 Vitest tests across 26 files, production build). Cancellation, provider
-isolation, and zero cloud fallback are preserved: the gate fails closed (throws `no_usable_transcript`) on silence,
-no cloud fallback surface exists, and no temporary audio or transcript files are created.
+`npm run check` passes (typecheck, **335 Vitest tests across 26 files**, production build). Cancellation,
+provider isolation, and zero cloud fallback are preserved: the gate fails closed (throws `no_usable_transcript`)
+on silence, no cloud fallback surface exists, and no temporary audio or transcript files are created. Full voice
+pipeline integration deferred to WP 11.4.4.
 
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 

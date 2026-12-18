@@ -245,11 +245,11 @@ export class LocalSpeechWorker {
     if (options.vocabulary !== undefined && options.vocabulary.trim().length > 0) throw new Error("unsupported_vocabulary");
     // Pre-model energy/silence gate: silence and non-speech audio must never
     // reach the Cohere recognition model, which hallucinates plausible text on
-    // digital silence. Benchmark-supported RMS floor of 0.002 suppresses all
-    // silence/noise probes without dropping quiet legitimate speech
-    // (docs/evaluation.md #Phase-112). This is an energy floor, not a full VAD:
-    // it does not reject every non-speech signal.
-    requireSpeechEnergy(pcm16);
+    // digital silence. Cohere Nano uses the benchmark-supported RMS floor of
+    // 0.002 (tighter than the 0.003 floor used by existing providers in
+    // voice.ts). This is an energy floor, not a full VAD: it does not reject
+    // every non-speech signal.
+    requireSpeechEnergy(pcm16, 0.002);
     if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "dead") throw new Error("worker_crashed");
     // Cancellation is pending: no fresh inference may start until the current

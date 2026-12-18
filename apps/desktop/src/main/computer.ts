@@ -57,14 +57,28 @@ export function directComputerAction(goal: string, observation: ComputerObservat
     const targets = observation.targets.filter(target => normalized(target.name) === label && target.actions.includes("type"));
     return targets.length === 1 ? verify(candidate("type", { target: targets[0]!.id, text: payload })) : null;
   }
-  // Dictation: write free-form text into the focused field. Tolerates the
-  // documented write/right homophone in command context. The original payload
-  // is preserved verbatim; safety validation is applied by parseComputerAction
-  // via verify(); ambiguity (no focused field or multiple focused fields)
-  // returns null so the request falls through to the AI/ambiguity path.
-  const write = /^(write|right)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  // Dictation: write free-form text into the focused field. The canonical
+  // command is `write <payload>`; `right` is tolerated only as a documented
+  // homophone in the unambiguous context `right subject <payload>` (for
+  // example "right subject quarterly plan"). A focused type-capable field
+  // alone is insufficient evidence of command intent. Conversational phrases
+  // such as "right now", "right click the button", or "right arrow" never
+  // trigger direct typing — they fall through to the AI/ambiguity path.
+  const write = /^(write)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   if (write) {
     const payload = write[2]!.trim();
+    if (!payload) return null;
+    const focused = observation.targets.filter(target => target.focused && target.actions.includes("type"));
+    return focused.length === 1 ? verify(candidate("type", { target: focused[0]!.id, text: payload })) : null;
+  }
+  // Homophone tolerance: `right subject <payload>` maps to the same write
+  // command. `right` captures everything after "right "; restricted to the
+  // documented context where it starts with "subject ". Variable payload
+  // after "subject". "right now", "right click", "right arrow" do not match.
+  const rightHomophone = /^right\s+(.+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  if (rightHomophone) {
+    const payload = rightHomophone[1]!.trim();
+    if (!payload.startsWith("subject ")) return null;
     if (!payload) return null;
     const focused = observation.targets.filter(target => target.focused && target.actions.includes("type"));
     return focused.length === 1 ? verify(candidate("type", { target: focused[0]!.id, text: payload })) : null;

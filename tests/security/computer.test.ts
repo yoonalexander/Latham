@@ -197,7 +197,12 @@ test("deterministic write command types variable payload into the focused field"
 test("deterministic right homophone maps to the same write command", () => {
   const focused = observation(); focused.targets[0]!.focused = true;
   expect(isDirectComputerAction("right subject quarterly plan", action("type", { target: "edit", text: "subject quarterly plan" }), focused)).toBe(true);
-  expect(isDirectComputerAction("right hello world", action("type", { target: "edit", text: "hello world" }), focused)).toBe(true);
+  expect(isDirectComputerAction("right subject hello world", action("type", { target: "edit", text: "subject hello world" }), focused)).toBe(true);
+  // `right` without "subject" is NOT a tolerated homophone: conversational
+  // phrases must not trigger direct typing.
+  expect(isDirectComputerAction("right now", action("type", { target: "edit", text: "now" }), focused)).toBe(false);
+  expect(isDirectComputerAction("right click the button", action("type", { target: "edit", text: "click the button" }), focused)).toBe(false);
+  expect(isDirectComputerAction("right arrow", action("type", { target: "edit", text: "arrow" }), focused)).toBe(false);
 });
 
 test("deterministic write/right with no payload is not a direct command", () => {
@@ -247,11 +252,28 @@ test("deterministic right homophone executes directly end-to-end", async () => {
   const f = deterministicFixture(); f.computer.configure(options);
   const focusedObs = { ...observation(), targets: [{ ...observation().targets[0]!, focused: true }] };
   vi.mocked(f.broker.observe).mockResolvedValueOnce(focusedObs).mockResolvedValueOnce(focusedObs);
-  const run = f.computer.run("right hello world");
+  const run = f.computer.run("right subject quarterly plan");
   expect(await run).toBe(true);
   expect(f.decide).not.toHaveBeenCalled();
   expect(f.broker.act).toHaveBeenCalledOnce();
+  const actCall = vi.mocked(f.broker.act).mock.calls[0]! as unknown as [ComputerObservation, ComputerAction, ComputerState, AbortSignal];
+  expect(actCall[1].kind).toBe("type");
+  expect(actCall[1].text).toBe("subject quarterly plan");
+  expect(actCall[1].target).toBe("edit");
   expect(f.computer.state.phase).toBe("complete");
+});
+
+test("deterministic right homophone does not dispatch for conversational phrases", async () => {
+  for (const goal of ["right now", "right click the button", "right arrow"]) {
+    const f = deterministicFixture(); f.computer.configure(options);
+    const focusedObs = { ...observation(), targets: [{ ...observation().targets[0]!, focused: true }] };
+    vi.mocked(f.broker.observe).mockResolvedValueOnce(focusedObs).mockResolvedValueOnce(focusedObs);
+    const run = f.computer.run(goal);
+    expect(await run, `Unexpected dispatch for: ${goal}`).toBe(false);
+    expect(f.decide).not.toHaveBeenCalled();
+    expect(f.broker.act).not.toHaveBeenCalled();
+    expect(f.computer.state.message).toBe("This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.");
+  }
 });
 
 test("deterministic write with no focused field falls through to AI/refusal, not direct", async () => {

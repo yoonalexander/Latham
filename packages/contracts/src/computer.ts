@@ -49,16 +49,26 @@ export function isDirectComputerAction(goal: string, action: ComputerAction, obs
   const command = /^(focus|click|select|press)\s+(?:the\s+)?(.+)$/.exec(text);
   if (command && normalized(target.name) === command[2]) return action.kind === "focus" ? command[1] === "focus" : action.kind === "click" && command[1] !== "focus";
   const replacement = /^(?:replace|fill|set)\s+(?:the\s+)?(.+?)\s+(?:with|to)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
-  // Dictation: write/free-form text into the focused field. Tolerates the
-  // documented write/right homophone in command context. The payload is
-  // compared verbatim; no global transcript replacement occurs.
-  const write = /^(write|right)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  // Dictation: `write <payload>` and `right subject <payload>` map to a type
+  // action into the focused field. `right` is tolerated only as a documented
+  // homophone in the unambiguous context `right subject <payload>`;
+  // conversational phrases like "right now" never match.
+  const write = /^(write)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  const rightHomophone = /^right\s+(.+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  // `write` captures payload in group 2; `right` captures everything after
+  // "right " in group 1. `right` is only tolerated when followed by "subject ".
+  let payload = null;
+  if (write) payload = write[2]!.trim();
+  else if (rightHomophone) {
+    payload = rightHomophone[1]!.trim();
+    if (!payload.startsWith("subject ")) return false;
+  }
   if (action.kind === "type") {
     if (replacement && normalized(replacement[1]!) === normalized(target.name)) {
-      const payload = replacement[2]!.trim();
-      return payload === action.text || payload.replace(/\.$/, "") === action.text;
+      const replacementPayload = replacement[2]!.trim();
+      return replacementPayload === action.text || replacementPayload.replace(/\.$/, "") === action.text;
     }
-    if (write) return write[2]!.trim() === action.text;
+    if (payload) return payload === action.text;
     return false;
   }
   return false;
