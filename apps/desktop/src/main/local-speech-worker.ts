@@ -71,8 +71,8 @@ type ManagerConstructor = new (options: Record<string, unknown>) => SpeechWorker
 
 export class LocalSpeechWorker {
   #manager: SpeechWorkerManager | null = null;
-  #state: LocalSpeechWorkerState = "stopped";
-  #managerFactory: (options: Record<string, unknown>) => Promise<SpeechWorkerManager>;
+  #initPromise: Promise<SpeechWorkerManager> | null = null;
+  #disposed = false;
   readonly options: {
     workerPath: string;
     modelPath: string;
@@ -129,11 +129,14 @@ export class LocalSpeechWorker {
     this.#managerFactory = managerFactory;
   }
 
-  // The manager is the source of truth for lifecycle state once it exists;
-  // before that the wrapper tracks its own initial "stopped" state.
+  #managerFactory: (options: Record<string, unknown>) => Promise<SpeechWorkerManager>;
+
+  // The manager is the source of truth for lifecycle state once it exists.
+  // After disposal the worker is terminally stopped.
   get state(): LocalSpeechWorkerState {
+    if (this.#disposed) return "stopped";
     if (this.#manager) return this.#manager.state as LocalSpeechWorkerState;
-    return this.#state;
+    return "stopped";
   }
 
   get pid(): number | null {
@@ -152,17 +155,39 @@ export class LocalSpeechWorker {
     return this.state === "warm" || this.state === "inferring";
   }
 
+  // Single-flight manager creation. Concurrent callers share one in-flight
+  // initialization so a pending warm() can never spawn a duplicate worker.
+  // Once settled, #initPromise is cleared so a later (re)initialization can
+  // proceed. If disposal races initialization, the newly created manager is
+  // disposed and initialization fails with worker_disposed instead of
+  // resurrecting a worker after shutdown.
   async #ensureManager(): Promise<SpeechWorkerManager> {
     if (this.#manager) return this.#manager;
-    const manager = await this.#managerFactory(this.options);
-    this.#manager = manager;
-    return manager;
+    if (this.#initPromise) return this.#initPromise;
+    const init = (async () => {
+      const manager = await this.#managerFactory(this.options);
+      if (this.#disposed) {
+        await manager.dispose().catch(() => {});
+        throw new Error("worker_disposed");
+      }
+      this.#manager = manager;
+      return manager;
+    })();
+    this.#initPromise = init;
+    try {
+      return await init;
+    } finally {
+      if (this.#initPromise === init) this.#initPromise = null;
+    }
   }
 
-  // Spawns and loads the model. Idempotent while warm or loading. A dead
-  // worker is recovered by an explicit warm() (the manager respawns); a failed
-  // turn is never auto-retried.
+  // Spawns and loads the model. Idempotent while warm or loading: concurrent
+  // callers share the manager's own in-flight warm promise, and a warmed
+  // worker is reused without reload. A dead worker is recovered by an
+  // explicit warm() (the manager respawns); a failed turn is never
+  // auto-retried.
   async warm(): Promise<{ loadMs: number; reused: boolean }> {
+    if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "warm") return { loadMs: 0, reused: true };
     const manager = await this.#ensureManager();
     const result = await manager.warm();
@@ -179,6 +204,7 @@ export class LocalSpeechWorker {
     if (pcm16.byteLength % 2 !== 0) throw new Error("invalid_audio");
     if (pcm16.byteLength < MIN_PCM16_BYTES) throw new Error("audio_too_short");
     if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
+    if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "dead") throw new Error("worker_crashed");
     if (this.state === "stopped") await this.warm();
     if (this.state !== "warm") throw new Error("worker_not_ready");
@@ -189,6 +215,7 @@ export class LocalSpeechWorker {
   // Generation fence: cancels the in-flight turn and, if the worker does not
   // stand down within cancelFenceMs, terminates it.
   async cancel(reason = "cancelled"): Promise<{ rejected: number; killed: boolean }> {
+    if (this.#disposed) return { rejected: 0, killed: false };
     const manager = await this.#ensureManager();
     if (!manager) return { rejected: 0, killed: false };
     return manager.cancel(reason);
@@ -196,21 +223,30 @@ export class LocalSpeechWorker {
 
   // Disposes the model. terminate: true ends the process; false keeps it.
   async unload(options: { terminate?: boolean } = {}): Promise<{ terminated: boolean }> {
+    if (this.#disposed) return { terminated: false };
     const manager = await this.#ensureManager();
     if (!manager) return { terminated: false };
     return manager.unload(options);
   }
 
   async stats(): Promise<{ loaded: boolean }> {
+    if (this.#disposed) return { loaded: false };
     const manager = await this.#ensureManager();
     if (!manager) return { loaded: false };
     return manager.stats();
   }
 
+  // Terminal and idempotent disposal. After dispose() the worker cannot be
+  // re-used: warm()/transcribe() reject with worker_disposed and further
+  // dispose() calls are no-ops. A pending initialization is allowed to
+  // complete (it self-disposes via the #disposed guard) but dispose() does
+  // not block on it, so application shutdown completes in bounded time. Any
+  // already-loaded manager is terminated immediately.
   async dispose(): Promise<void> {
+    this.#disposed = true;
+    this.#initPromise = null;
     const manager = this.#manager;
     this.#manager = null;
-    this.#state = "stopped";
     if (manager) await manager.dispose().catch(() => {});
   }
 

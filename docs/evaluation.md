@@ -115,15 +115,22 @@ auto-retry; cancel delegation; crash containment; keep-process and terminate unl
 the worker source imports no network, filesystem-write, or spawn module; and neither the worker nor
 manager references http/https/net/fetch/WebSocket (no cloud fallback surface).
 
-`npm run check` passes (typecheck, 253 Vitest tests across 22 files, production build).
+`npm run check` passes (typecheck, 261 Vitest tests across 23 files, production build). This includes
+`tests/security/local-speech-worker-integration.test.ts` — **4/4 real-runtime integration tests pass**
+against the pinned Q5_K_M runtime: pinned model artifact SHA-256 verification, warm + bounded in-memory
+PCM transcription through the desktop wrapper, idle unload (1.5 s window terminates the worker, state
+→ stopped), and shutdown dispose (terminal, idempotent, fail-closed warm/transcribe after disposal).
 
-**Observation under investigation (not a 11.4.1 functional failure):** re-running
-`npm run speech:lifecycle` against the pinned Q5_K_M runtime measured warm-burst resident growth of
-329.5 MB over 30 commands, exceeding the script's 40 MB no-drift heuristic (the 11.1/12 record
-noted +24 MB). The manager code is unchanged from validated WP 11.1, so this is a transcribe.cpp
-runtime memory characteristic rather than a regression introduced here; memory management is WP 11.5
-scope. All other lifecycle experiments (idle unload, cancellation, crash recovery, shutdown, corrupt
-and missing models failing closed) passed.
+**Memory trend (not a 11.4.1 functional failure):** `scripts/evaluate-local-speech-memory.mjs` ran
+repeated warm-burst measurements against the pinned Q5_K_M runtime: base RSS 82 MB immediately after
+warm, then ~410–414 MB across 6 bursts × 8 transcribes (48 utterances), ending flat (growth −4 MB).
+A keep-process idle unload returns the wrapper to `stopped`, and a warm reload returns to ~84 MB. The
+RSS stabilizes after the initial model page-in; it does not grow continuously. The earlier
+`speech:lifecycle` figure of +329.5 MB over 30 commands was that one-time resident page-in
+(warm resolves at ~82 MB, model pages are touched on first transcribes), not a continuous leak. The
+manager code is unchanged from validated WP 11.1; memory management remains WP 11.5 scope. All other
+lifecycle experiments (idle unload, cancellation, crash recovery, shutdown, corrupt and missing models
+failing closed) passed.
 
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 

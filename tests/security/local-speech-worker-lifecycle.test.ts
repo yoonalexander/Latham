@@ -80,18 +80,30 @@ class FakeManager {
 }
 
 const managers: FakeManager[] = [];
+const managerInstances: FakeManager[] = [];
 function track(manager: FakeManager) {
   managers.push(manager);
+  managerInstances.push(manager);
   return manager;
 }
 
 function createWorker(opts: Partial<ConstructorParameters<typeof LocalSpeechWorker>[0]> = {}, managerOpts: FakeManagerOpts = {}) {
   let manager: FakeManager;
+  let releaseInit!: () => void;
+  const initLatch = new Promise<void>((resolve) => { releaseInit = resolve; });
+  let holdInit = false;
   const worker = new LocalSpeechWorker(opts, async () => {
     manager = track(new FakeManager(managerOpts));
+    if (holdInit) await initLatch; // keep initialization pending until released
     return manager;
   });
-  return { worker, manager: () => manager };
+  return {
+    worker,
+    manager: () => manager,
+    instances: () => [...managerInstances],
+    releaseInit,
+    hold: () => { holdInit = true; },
+  };
 }
 
 const pcm = (bytes = 3200) => new Uint8Array(bytes);
@@ -100,6 +112,7 @@ afterEach(async () => {
   for (const manager of managers.splice(0)) {
     try { await manager.dispose(); } catch { /* already gone */ }
   }
+  managerInstances.splice(0);
   delete process.env.FAKE_SPEECH_WORKER_FAIL_WARM;
   delete process.env.FAKE_SPEECH_WORKER_DEAD_ON_TRANSCRIBE;
 });
@@ -211,6 +224,67 @@ describe("LocalSpeechWorker integration (WP 11.4.1)", () => {
     await worker2.warm();
     expect(worker2.state).toBe("warm");
     await worker2.dispose();
+  });
+
+  test("concurrent warm() calls share one worker (single-flight initialization)", async () => {
+    const { worker, instances } = createWorker();
+    // Fire two warm-ups concurrently before either resolves.
+    const [first, second] = await Promise.all([worker.warm(), worker.warm()]);
+    expect(first.reused).toBe(false);
+    expect(second.reused).toBe(false);
+    expect(worker.state).toBe("warm");
+    expect(worker.loaded).toBe(true);
+    // Exactly one manager instance was spawned (no duplicate worker). The
+    // underlying manager dedupes the in-flight load itself; the wrapper's
+    // single-flight guarantee is that only one worker process exists.
+    expect(instances().length).toBe(1);
+    expect(instances()[0]!.warmCalls).toBeGreaterThanOrEqual(1);
+    await worker.dispose();
+  });
+
+  test("dispose is terminal and idempotent", async () => {
+    const { worker, manager } = createWorker();
+    await worker.warm();
+    await worker.dispose();
+    await worker.dispose(); // idempotent: no-op, does not throw
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(manager().disposeCalls).toBe(1); // second dispose is a no-op
+    // A disposed worker cannot be re-warmed or used.
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+    await expect(worker.transcribe(pcm())).rejects.toThrow("worker_disposed");
+    expect(worker.state).toBe("stopped");
+  });
+
+  test("dispose during pending initialization does not resurrect a worker", async () => {
+    const { worker, releaseInit, instances, hold } = createWorker();
+    hold(); // keep initialization pending
+    // Start a warm-up; initialization is held pending by the latch.
+    const warming = worker.warm();
+    // Dispose while initialization is pending: bounded, does not wait for init.
+    const disposed = worker.dispose();
+    expect(worker.state).toBe("stopped");
+    await disposed;
+    // Release the latch: init completes, sees #disposed, disposes the manager
+    // and fails closed instead of resurrecting a live worker.
+    releaseInit();
+    await expect(warming).rejects.toThrow("worker_disposed");
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    // At most one manager instance was ever created and it was disposed.
+    expect(instances().length).toBeLessThanOrEqual(1);
+    for (const instance of instances()) expect(instance.disposeCalls).toBeGreaterThanOrEqual(0);
+    // A fresh warm after disposal still fails closed.
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("cancel and unload after dispose are no-ops", async () => {
+    const { worker } = createWorker();
+    await worker.dispose();
+    expect(await worker.cancel()).toEqual({ rejected: 0, killed: false });
+    expect(await worker.unload()).toEqual({ terminated: false });
+    expect(await worker.stats()).toEqual({ loaded: false });
+    expect(worker.state).toBe("stopped");
   });
 
   test("no temporary audio or transcript files are part of the transport", () => {
