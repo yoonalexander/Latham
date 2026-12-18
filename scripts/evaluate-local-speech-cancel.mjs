@@ -10,8 +10,10 @@
 //   * Immediate model-loading termination - cancel() during warm() (state
 //     "loading") hard-kills the process immediately, no cooperative fence wait.
 //   * Inference cancellation that exhausts the cooperative fence - cancel()
-//     during transcribe() with an unresponsive worker waits the full
-//     cancelFenceMs (default 250 ms) before hard-terminating (SIGKILL).
+//     during transcribe() with an unresponsive worker waits
+//     `cancelFenceMs - cancelKillReserveMs` (default 200 ms) before
+//     hard-terminating (SIGKILL), so kill initiation still lands inside the
+//     external 250 ms fence.
 //
 // Controlled child-process fixtures simulate unresponsive native compute, so
 // this benchmark is hermetic and reproducible without the pinned GGUF runtime.
@@ -56,16 +58,36 @@ function sleep(ms) {
 
 const metric = value => (value === null || value === undefined ? null : Number(value.toFixed(2)));
 
-// The cooperative cancel fence is cancelFenceMs (250 ms). A small scheduling
-// tolerance accounts for timer granularity and context-switch jitter.
+// CANCEL_FENCE_MS is the external hard deadline for SIGKILL issuance. The
+// cooperative wait is shorter by CANCEL_KILL_RESERVE_MS so that timer
+// granularity and event-loop scheduling cannot push kill initiation past the
+// fence. The reserve was sized from measured overshoot (see docs/evaluation.md).
 const CANCEL_FENCE_MS = 250;
-const CANCEL_FENCE_TOLERANCE_MS = 50;
+const CANCEL_KILL_RESERVE_MS = 50;
+const COOPERATIVE_WAIT_MS = CANCEL_FENCE_MS - CANCEL_KILL_RESERVE_MS;
 
-function assertFenceBounds(elapsed, label) {
-  const lower = CANCEL_FENCE_MS - CANCEL_FENCE_TOLERANCE_MS;
-  const upper = CANCEL_FENCE_MS + CANCEL_FENCE_TOLERANCE_MS;
-  if (elapsed < lower || elapsed > upper) {
-    throw new Error(`${label} elapsed=${elapsed} ms outside fence bounds [${lower}, ${upper}] ms`);
+// Hard-kill initiation is the acceptance metric: it must never exceed the
+// external fence, measured from the unrounded monotonic timing mark.
+function assertHardKillWithinFence(value, label) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${label} is missing a hard-kill initiation timing`);
+  }
+  if (value > CANCEL_FENCE_MS) {
+    throw new Error(`${label} hard-kill initiation ${value} ms exceeds the ${CANCEL_FENCE_MS} ms fence`);
+  }
+}
+
+// The cooperative wait must reach its own deadline (not fire early) and must
+// not consume the whole external fence, which is what leaves the reserve.
+function assertCooperativeWait(value, label) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${label} is missing a cooperative cancellation timing`);
+  }
+  if (value < COOPERATIVE_WAIT_MS - 5) {
+    throw new Error(`${label} cooperative wait ${value} ms ended before its ${COOPERATIVE_WAIT_MS} ms deadline`);
+  }
+  if (value > CANCEL_FENCE_MS) {
+    throw new Error(`${label} cooperative wait ${value} ms consumed the ${CANCEL_FENCE_MS} ms fence`);
   }
 }
 
@@ -153,6 +175,7 @@ function createManager(childPath, opts = {}) {
     device: "cpu",
     threads: 4,
     cancelFenceMs: CANCEL_FENCE_MS,
+    cancelKillReserveMs: CANCEL_KILL_RESERVE_MS,
     inferenceTimeoutMs: 20_000,
     loadTimeoutMs: 5_000,
     idleUnloadMs: 0,
@@ -197,6 +220,7 @@ await experiment("cancel-during-load-immediate-hard-kill", async () => {
     assert(turnInvalidationMs !== null && turnInvalidationMs < 100, `expected immediate turn invalidation, saw ${turnInvalidationMs} ms`);
     const hardKillInitiationMs = cancel.timings?.hardKillInitiationMs ?? null;
     assert(hardKillInitiationMs !== null && hardKillInitiationMs < 100, `expected immediate hard-kill initiation, saw ${hardKillInitiationMs} ms`);
+    assertHardKillWithinFence(hardKillInitiationMs, "cancel-during-load");
 
     const exit = await manager.waitForExit();
     assert(exit.exited === true, "expected hard-killed loader process to be confirmed exited");
@@ -222,10 +246,12 @@ await experiment("cancel-during-load-immediate-hard-kill", async () => {
   }
 });
 
-// Experiment 2: Cancel during inference exhausts the cooperative fence. The
+// Experiment 2: Cancel during inference exhausts the cooperative wait. The
 // child answers init but never answers transcribe/cancel, so cancel() waits
-// the full cancelFenceMs (250 ms) before hard-terminating (killed: true,
-// cooperative: false, latency ~250 ms). Then an explicit fresh warm() recovers.
+// the internal deadline (cancelFenceMs - cancelKillReserveMs = 200 ms) before
+// hard-terminating (killed: true, cooperative: false), with SIGKILL issuance
+// asserted inside the external 250 ms fence. Then an explicit fresh warm()
+// recovers.
 await experiment("cancel-during-inference-exhausts-fence-hard-kill", async () => {
   const manager = createManager(unresponsiveWorker);
   try {
@@ -245,17 +271,19 @@ await experiment("cancel-during-inference-exhausts-fence-hard-kill", async () =>
 
     assert(cancel.killed === true, "expected hard-kill after fence");
     assert(cancel.cooperative === false, "expected cooperative: false after fence");
-    assertFenceBounds(elapsed, "cancel(elapsed)");
-    assertFenceBounds(cancel.latencyMs, "cancel.latencyMs");
     assert(turn.settled === "cancelled", `expected turn to settle as cancelled, saw ${turn.settled}`);
     assert(manager.pid === null, "expected no resident pid after kill");
 
     const turnInvalidationMs = turn.rejectedAt - cancelStartedAt;
     assert(turnInvalidationMs < 100, `expected immediate turn invalidation, saw ${turnInvalidationMs} ms`);
     const cooperativeCancellationMs = cancel.timings?.cooperativeCancellationMs ?? null;
-    assertFenceBounds(cooperativeCancellationMs, "cooperativeCancellationMs");
+    assertCooperativeWait(cooperativeCancellationMs, "cooperativeCancellationMs");
     const hardKillInitiationMs = cancel.timings?.hardKillInitiationMs ?? null;
-    assertFenceBounds(hardKillInitiationMs, "hardKillInitiationMs");
+    assertHardKillWithinFence(hardKillInitiationMs, "hardKillInitiationMs");
+    // cancel() resolves immediately after SIGKILL issuance, so its externally
+    // observed completion must also stay inside the fence.
+    assert(elapsed <= CANCEL_FENCE_MS, `expected cancel() to complete inside the fence, saw ${elapsed} ms`);
+    assert(cancel.latencyMs <= CANCEL_FENCE_MS, `expected cancel latency inside the fence, saw ${cancel.latencyMs} ms`);
 
     const exit = await manager.waitForExit();
     assert(exit.exited === true, "expected hard-killed worker process to be confirmed exited");
@@ -359,8 +387,14 @@ await experiment("cancelled-turn-never-auto-retried", async () => {
     const cancelStartedAt = performance.now();
     const cancel = await manager.cancel();
     assert(cancel.killed === true, "expected hard-kill");
+    assert(cancel.cooperative === false, "expected cooperative: false after fence");
     assert(turn.settled === "cancelled", `expected turn cancelled, saw ${turn.settled}`);
     const turnInvalidationMs = turn.rejectedAt - cancelStartedAt;
+    assert(turnInvalidationMs < 100, `expected immediate turn invalidation, saw ${turnInvalidationMs} ms`);
+    const cooperativeCancellationMs = cancel.timings?.cooperativeCancellationMs ?? null;
+    assertCooperativeWait(cooperativeCancellationMs, "no-auto-retry cooperativeCancellationMs");
+    const hardKillInitiationMs = cancel.timings?.hardKillInitiationMs ?? null;
+    assertHardKillWithinFence(hardKillInitiationMs, "no-auto-retry hardKillInitiationMs");
     const exit = await manager.waitForExit();
     assert(exit.exited === true, "expected hard-killed process exit confirmed");
 
@@ -480,11 +514,13 @@ const report = {
   engine: "transcribe",
   clock: "performance.now() monotonic; scenarioDurationMs wraps each scenario",
   fenceMs: CANCEL_FENCE_MS,
+  internalCooperativeWaitMs: COOPERATIVE_WAIT_MS,
+  killReserveMs: CANCEL_KILL_RESERVE_MS,
   timingDefinitions: {
     scenarioDurationMs: "entire scenario body, start to finish",
     turnInvalidationMs: "cancel() invocation to in-flight turn promise observing cancellation",
-    cooperativeCancellationMs: "cancel() invocation to cooperative ack, or to fence expiry when it times out (null when no cooperative wait was attempted)",
-    hardKillInitiationMs: "cancel() invocation to SIGKILL issuance (null when no hard kill occurred)",
+    cooperativeCancellationMs: "cancel() invocation to cooperative ack, or to the internal cooperative deadline (fenceMs - killReserveMs) when it expires (null when no cooperative wait was attempted)",
+    hardKillInitiationMs: "cancel() invocation to SIGKILL issuance (null when no hard kill occurred); must be <= fenceMs (250 ms)",
     processExitMs: "SIGKILL issuance to confirmed child process exit (null when no hard kill occurred)",
     recoveryMs: "cancellation completion to the next explicit successful fresh operation (null when not applicable); repeated scenario reports the slowest recovery with samples",
   },

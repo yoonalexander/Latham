@@ -33,7 +33,14 @@ const defaultOptions = {
   modulePath: null,
   device: "auto",
   threads: 0,
+  // External hard deadline for SIGKILL issuance after cancel() starts.
   cancelFenceMs: 250,
+  // Scheduling reserve carved out of cancelFenceMs for the cooperative wait.
+  // A timer armed for the full fence always fires late by the platform timer
+  // granularity plus event-loop delay (measured up to ~16 ms on Windows), so
+  // the cooperative wait ends early enough that kill initiation still lands
+  // inside cancelFenceMs. See docs/evaluation.md for the measurement.
+  cancelKillReserveMs: 50,
   inferenceTimeoutMs: 20_000,
   loadTimeoutMs: 60_000,
   idleUnloadMs: 5 * 60_000,
@@ -164,8 +171,10 @@ export class LocalSpeechWorker {
 
   // Generation fence. The in-flight turn is rejected synchronously, so no
   // caller can act on it again; a late worker result is discarded by turn id.
-  // The worker gets `cancelFenceMs` to stand down cooperatively, after which the
-  // process is terminated.
+  // `cancelFenceMs` is the external deadline for SIGKILL issuance, not the
+  // cooperative wait: the worker gets `cancelFenceMs - cancelKillReserveMs` to
+  // stand down cooperatively, leaving room for timer granularity and event-loop
+  // scheduling before the process is terminated.
   async cancel(reason = "cancelled") {
     // Single-flight cancellation at the manager boundary: concurrent cancel()
     // calls share the same operation so overlapping cancels cannot interleave
@@ -225,10 +234,20 @@ export class LocalSpeechWorker {
       timings.hardKillInitiationMs = killedAt - startedAt;
       return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, timings };
     }
-    const cooperative = await Promise.race([
-      ack,
-      new Promise(done => { const timer = setTimeout(() => done(false), this.#options.cancelFenceMs); timer.unref?.(); })
-    ]);
+    // The cooperative wait is bounded by a monotonic deadline shorter than the
+    // external fence, so the kill that follows still starts inside
+    // cancelFenceMs. The reserve never consumes more than half a custom fence.
+    const fenceMs = this.#options.cancelFenceMs;
+    const reserveMs = Math.min(this.#options.cancelKillReserveMs, fenceMs / 2);
+    const cooperativeWait = this.#deadlineWait(startedAt + fenceMs - reserveMs);
+    let cooperative;
+    try {
+      cooperative = await Promise.race([ack, cooperativeWait.promise]);
+    } finally {
+      // A cooperative ack wins the race: stop the deadline timer chain so no
+      // stray timer survives the cancellation.
+      cooperativeWait.cancel();
+    }
     timings.cooperativeCancellationMs = performance.now() - startedAt;
     this.#cancelAck = null;
     if (cooperative) {
@@ -294,6 +313,37 @@ export class LocalSpeechWorker {
   }
 
   // ---- internals ----
+
+  // Monotonic deadline wait. Platform timers have coarse granularity and can
+  // be delayed by event-loop scheduling, so the callback re-checks
+  // performance.now() and re-arms for the remaining time instead of trusting
+  // one timer to land on the deadline. `cancel()` stops the chain when a
+  // cooperative ack wins the race. Resolves false once the deadline is reached.
+  #deadlineWait(deadline) {
+    let timer = null;
+    let done = false;
+    const promise = new Promise(resolveWait => {
+      const arm = () => {
+        if (done) return;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) {
+          done = true;
+          resolveWait(false);
+          return;
+        }
+        timer = setTimeout(arm, Math.ceil(remaining));
+        timer.unref?.();
+      };
+      arm();
+    });
+    return {
+      promise,
+      cancel() {
+        done = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+      }
+    };
+  }
 
   #hardKill(nextState) {
     const child = this.#child;

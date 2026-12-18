@@ -28,19 +28,36 @@ const unresponsiveLoader = resolve(fixtureDir, "unresponsive-loader.mjs");
 
 const pcm100ms = new Uint8Array(3200); // 100 ms of 16 kHz mono PCM16
 
-// The cooperative cancel fence is cancelFenceMs (250 ms). A small scheduling
-// tolerance accounts for timer granularity and context-switch jitter; cancel
-// must complete within fenceMs + tolerance and not before fenceMs - tolerance.
+// cancelFenceMs (250 ms) is the external deadline for SIGKILL issuance. The
+// cooperative wait is shorter by the scheduling reserve so timer granularity
+// cannot push kill initiation past the fence.
 const CANCEL_FENCE_MS = 250;
-const CANCEL_FENCE_TOLERANCE_MS = 50;
+const CANCEL_KILL_RESERVE_MS = 50;
+const COOPERATIVE_WAIT_MS = CANCEL_FENCE_MS - CANCEL_KILL_RESERVE_MS;
 
-function assertFenceBounds(elapsed: number, label: string) {
-  const lower = CANCEL_FENCE_MS - CANCEL_FENCE_TOLERANCE_MS;
-  const upper = CANCEL_FENCE_MS + CANCEL_FENCE_TOLERANCE_MS;
-  expect(elapsed).toBeGreaterThanOrEqual(lower);
-  expect(elapsed).toBeLessThanOrEqual(upper);
-  if (elapsed < lower || elapsed > upper) {
-    throw new Error(`${label} elapsed=${elapsed} ms outside fence bounds [${lower}, ${upper}] ms`);
+function assertHardKillWithinFence(
+  value: number | null | undefined,
+  label: string,
+  fenceMs = CANCEL_FENCE_MS,
+) {
+  expect(typeof value).toBe("number");
+  expect(value as number).toBeLessThanOrEqual(fenceMs);
+  if (typeof value !== "number" || value > fenceMs) {
+    throw new Error(`${label} hard-kill initiation ${value} ms exceeds the ${fenceMs} ms fence`);
+  }
+}
+
+function assertCooperativeWait(
+  value: number | null | undefined,
+  label: string,
+  expectedMs = COOPERATIVE_WAIT_MS,
+  fenceMs = CANCEL_FENCE_MS,
+) {
+  expect(typeof value).toBe("number");
+  expect(value as number).toBeGreaterThanOrEqual(expectedMs - 5);
+  expect(value as number).toBeLessThanOrEqual(fenceMs);
+  if (typeof value !== "number" || value < expectedMs - 5 || value > fenceMs) {
+    throw new Error(`${label} cooperative wait ${value} ms outside [${expectedMs - 5}, ${fenceMs}] ms`);
   }
 }
 
@@ -103,6 +120,7 @@ function createManager(childPath: string, opts: Record<string, unknown> = {}) {
     device: "cpu",
     threads: 4,
     cancelFenceMs: CANCEL_FENCE_MS,
+    cancelKillReserveMs: CANCEL_KILL_RESERVE_MS,
     inferenceTimeoutMs: 20_000,
     loadTimeoutMs: 5_000,
     idleUnloadMs: 0,
@@ -138,12 +156,15 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     const elapsed = Date.now() - t0;
     await promise.catch(() => {}); // suppress after capture
 
-    // Cancellation settles at/after the fence boundary, with a documented
-    // scheduling tolerance around 250 ms.
+    // The cooperative wait reaches its internal deadline (fence minus the
+    // scheduling reserve), and SIGKILL issuance still lands inside the
+    // external 250 ms fence.
     expect(cancel.killed).toBe(true);
     expect(cancel.cooperative).toBe(false);
-    assertFenceBounds(elapsed, "cancel(elapsed)");
-    assertFenceBounds(cancel.latencyMs, "cancel.latencyMs");
+    assertCooperativeWait(cancel.timings?.cooperativeCancellationMs, "cooperativeCancellationMs");
+    assertHardKillWithinFence(cancel.timings?.hardKillInitiationMs, "hardKillInitiationMs");
+    expect(cancel.latencyMs).toBeLessThanOrEqual(CANCEL_FENCE_MS);
+    expect(elapsed).toBeLessThanOrEqual(CANCEL_FENCE_MS);
 
     // The in-flight turn rejects; no late result leaks from the dead child.
     expect(settled).toBe("cancelled");
@@ -153,6 +174,62 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(manager.pid).toBeNull();
     const alive = await processAlive(originalPid!);
     expect(alive).toBe(false);
+  });
+
+  test("custom cancelFenceMs preserves the scheduling reserve and external bound", async () => {
+    const customFenceMs = 120;
+    const manager = createManager(unresponsiveWorker, { cancelFenceMs: customFenceMs });
+    await manager.warm();
+    const originalPid = manager.pid;
+    expect(originalPid).not.toBeNull();
+
+    const promise = manager.transcribe(pcm100ms, { language: "en" });
+    promise.catch(() => {});
+    await new Promise(done => setTimeout(done, 50));
+
+    const cancel = await manager.cancel();
+    await promise.catch(() => {});
+    // Custom fence keeps its meaning: the reserve is clamped to half the
+    // fence, leaving the worker the other half to stand down cooperatively.
+    const expectedWaitMs = customFenceMs - Math.min(CANCEL_KILL_RESERVE_MS, customFenceMs / 2);
+    expect(cancel.killed).toBe(true);
+    expect(cancel.cooperative).toBe(false);
+    assertCooperativeWait(
+      cancel.timings?.cooperativeCancellationMs,
+      "custom cooperativeCancellationMs",
+      expectedWaitMs,
+      customFenceMs,
+    );
+    assertHardKillWithinFence(
+      cancel.timings?.hardKillInitiationMs,
+      "custom hardKillInitiationMs",
+      customFenceMs,
+    );
+    expect(manager.pid).toBeNull();
+    expect((await processAlive(originalPid!))).toBe(false);
+  });
+
+  test("responsive worker cancels cooperatively before the internal deadline", async () => {
+    const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
+    const manager = createManager(responsiveChild);
+    await manager.warm();
+    expect(manager.state).toBe("warm");
+
+    const turn = manager.transcribe(pcm100ms, { language: "en" });
+    turn.catch(() => {});
+    await new Promise(done => setTimeout(done, 10));
+
+    const cancel = await manager.cancel();
+    await turn.catch(() => {});
+    expect(cancel.killed).toBe(false);
+    expect(cancel.cooperative).toBe(true);
+    expect(typeof cancel.timings?.cooperativeCancellationMs).toBe("number");
+    expect(cancel.timings!.cooperativeCancellationMs!).toBeLessThan(COOPERATIVE_WAIT_MS - 50);
+    expect(cancel.timings?.hardKillInitiationMs).toBeUndefined();
+    // Still resident and usable after cooperative cancellation.
+    expect(manager.state).toBe("warm");
+    const fresh = await manager.transcribe(pcm100ms, { language: "en" });
+    expect(fresh.text).toBe("open notepad");
   });
 
   test("cancel during model loading terminates immediately without the fence", async () => {
