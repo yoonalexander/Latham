@@ -1,0 +1,233 @@
+import { describe, test, expect, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { LocalSpeechWorker } from "../../apps/desktop/src/main/local-speech-worker";
+
+// Fake manager standing in for the real isolated worker prototype. It exposes
+// the same `SpeechWorkerManager` interface but needs no native runtime or GGUF,
+// so the integration wrapper's lifecycle can be exercised in the default Vitest
+// run without installing the pinned speech runtime.
+
+type FakeManagerOpts = {
+  state?: "stopped" | "loading" | "warm" | "inferring" | "dead";
+  pid?: number | null;
+  failWarm?: boolean;
+  failTranscribe?: boolean;
+  deadOnTranscribe?: boolean;
+};
+
+class FakeManager {
+  state: string;
+  pid: number | null;
+  loads = 0;
+  lastError: string | null = null;
+  private readonly opts: FakeManagerOpts;
+  warmCalls = 0;
+  transcribeCalls = 0;
+  cancelCalls = 0;
+  unloadCalls = 0;
+  disposeCalls = 0;
+
+  constructor(opts: FakeManagerOpts = {}) {
+    this.opts = opts;
+    this.state = opts.state ?? "stopped";
+    this.pid = opts.pid ?? 1234;
+  }
+
+  async warm() {
+    this.warmCalls += 1;
+    if (this.opts.failWarm) throw new Error("load_failed");
+    this.state = "warm";
+    this.loads += 1;
+    this.lastError = null;
+    return { loadMs: 1, reused: false };
+  }
+
+  async transcribe(pcm: Uint8Array, _options?: { language?: string; style?: string; timeoutMs?: number }) {
+    this.transcribeCalls += 1;
+    if (!(pcm instanceof Uint8Array) || pcm.byteLength === 0) throw new Error("invalid_audio");
+    if (pcm.byteLength % 2 !== 0) throw new Error("invalid_audio");
+    if (pcm.byteLength < 16000 * 2 * 0.05) throw new Error("audio_too_short");
+    if (pcm.byteLength > 16000 * 2 * 30) throw new Error("audio_too_large");
+    if (this.opts.deadOnTranscribe) {
+      this.state = "dead";
+      this.lastError = "worker_crashed";
+      throw new Error("worker_crashed");
+    }
+    if (this.opts.failTranscribe) throw new Error("worker_error");
+    return { text: "open notepad", elapsedMs: 1 };
+  }
+
+  async cancel(_reason = "cancelled") {
+    this.cancelCalls += 1;
+    return { rejected: 1, killed: false };
+  }
+
+  async unload() {
+    this.unloadCalls += 1;
+    this.state = "stopped";
+    return { terminated: false };
+  }
+
+  async stats() {
+    return { loaded: this.state === "warm" || this.state === "inferring" };
+  }
+
+  async dispose() {
+    this.disposeCalls += 1;
+  }
+}
+
+const managers: FakeManager[] = [];
+function track(manager: FakeManager) {
+  managers.push(manager);
+  return manager;
+}
+
+function createWorker(opts: Partial<ConstructorParameters<typeof LocalSpeechWorker>[0]> = {}, managerOpts: FakeManagerOpts = {}) {
+  let manager: FakeManager;
+  const worker = new LocalSpeechWorker(opts, async () => {
+    manager = track(new FakeManager(managerOpts));
+    return manager;
+  });
+  return { worker, manager: () => manager };
+}
+
+const pcm = (bytes = 3200) => new Uint8Array(bytes);
+
+afterEach(async () => {
+  for (const manager of managers.splice(0)) {
+    try { await manager.dispose(); } catch { /* already gone */ }
+  }
+  delete process.env.FAKE_SPEECH_WORKER_FAIL_WARM;
+  delete process.env.FAKE_SPEECH_WORKER_DEAD_ON_TRANSCRIBE;
+});
+
+describe("LocalSpeechWorker integration (WP 11.4.1)", () => {
+  test("default configuration targets the pinned Q5_K_M CPU baseline and dev layout", () => {
+    const { worker } = createWorker();
+    expect(worker.options.device).toBe("cpu");
+    expect(worker.options.threads).toBe(4);
+    expect(worker.options.cancelFenceMs).toBe(250);
+    expect(worker.options.idleUnloadMs).toBe(5 * 60_000);
+    expect(worker.options.modelPath).toContain(".test-artifacts");
+    expect(worker.options.modelPath).toContain("cohere-transcribe-2.0-nano-Q5_K_M.gguf");
+    expect(worker.options.modulePath).toContain("transcribe-cpp");
+    expect(worker.options.workerPath).toMatch(/local-speech-worker[\\/]src[\\/]worker\.mjs/);
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+  });
+
+  test("warm spawns and loads the model once, then is idempotent", async () => {
+    const { worker, manager } = createWorker();
+    const first = await worker.warm();
+    expect(first.reused).toBe(false);
+    expect(worker.state).toBe("warm");
+    expect(worker.loaded).toBe(true);
+    expect(manager().warmCalls).toBe(1);
+    expect(manager().loads).toBe(1);
+
+    const second = await worker.warm();
+    expect(second.reused).toBe(true);
+    expect(second.loadMs).toBe(0);
+    expect(manager().warmCalls).toBe(1); // idempotent, no reload
+    expect(manager().loads).toBe(1);
+    await worker.dispose();
+  });
+
+  test("transcribe auto-warms when stopped and returns bounded text", async () => {
+    const { worker, manager } = createWorker();
+    const result = await worker.transcribe(pcm());
+    expect(result.text).toBe("open notepad");
+    expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+    expect(worker.state).toBe("warm");
+    expect(manager().warmCalls).toBe(1);
+    expect(manager().transcribeCalls).toBe(1);
+    await worker.dispose();
+  });
+
+  test("transcribe rejects invalid audio before reaching the worker", async () => {
+    const { worker } = createWorker();
+    await expect(worker.transcribe(new Uint8Array(0))).rejects.toThrow("invalid_audio");
+    await expect(worker.transcribe(Buffer.alloc(3201) as unknown as Uint8Array)).rejects.toThrow("invalid_audio");
+    expect(worker.state).toBe("stopped");
+    await worker.dispose();
+  });
+
+  test("a dead worker fails closed and is never auto-retried", async () => {
+    const { worker, manager } = createWorker({}, { state: "dead" });
+    // An explicit warm() recovers a dead worker; that is not an auto-retry of a turn.
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    expect(manager().warmCalls).toBe(1);
+    // A failed turn fails closed.
+    manager().state = "dead";
+    await expect(worker.transcribe(pcm())).rejects.toThrow("worker_crashed");
+    expect(worker.state).toBe("dead");
+    await expect(worker.transcribe(pcm())).rejects.toThrow("worker_crashed");
+    expect(manager().transcribeCalls).toBe(0); // dead, not retried
+    await worker.dispose();
+  });
+
+  test("cancel delegates to the worker and reports its result", async () => {
+    const { worker, manager } = createWorker();
+    await worker.warm();
+    const result = await worker.cancel();
+    expect(result).toEqual({ rejected: 1, killed: false });
+    expect(manager().cancelCalls).toBe(1);
+    await worker.dispose();
+  });
+
+  test("crash during transcribe leaves the worker dead and fails closed", async () => {
+    const { worker, manager } = createWorker({}, { deadOnTranscribe: true });
+    await worker.warm();
+    await expect(worker.transcribe(pcm())).rejects.toThrow("worker_crashed");
+    expect(worker.state).toBe("dead");
+    await expect(worker.transcribe(pcm())).rejects.toThrow("worker_crashed");
+    expect(manager().transcribeCalls).toBe(1); // first attempt only; no auto-retry
+    await worker.dispose();
+  });
+
+  test("unload keep-process stops the worker without terminating", async () => {
+    const { worker, manager } = createWorker();
+    await worker.warm();
+    const result = await worker.unload({ terminate: false });
+    expect(result.terminated).toBe(false);
+    expect(worker.state).toBe("stopped");
+    expect(manager().unloadCalls).toBe(1);
+    await worker.dispose();
+  });
+
+  test("dispose shuts the worker down and releases the manager", async () => {
+    const { worker, manager } = createWorker();
+    await worker.warm();
+    await worker.dispose();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(manager().disposeCalls).toBe(1);
+    // A disposed worker can be re-warmed through a fresh manager.
+    const { worker: worker2 } = createWorker();
+    await worker2.warm();
+    expect(worker2.state).toBe("warm");
+    await worker2.dispose();
+  });
+
+  test("no temporary audio or transcript files are part of the transport", () => {
+    const source = readFileSync(join(__dirname, "../../services/local-speech-worker/src/worker.mjs"), "utf8");
+    for (const forbidden of ["writeFile", "createWriteStream", "appendFile", "fs.write", "tmpdir", "os.tmpdir"]) {
+      expect(source).not.toContain(forbidden);
+    }
+    // The only filesystem touch is reading the model size via statSync.
+    expect(source).toContain("statSync");
+  });
+
+  test("no cloud fallback surface in the worker protocol or manager", () => {
+    const workerSource = readFileSync(join(__dirname, "../../services/local-speech-worker/src/worker.mjs"), "utf8");
+    const managerSource = readFileSync(join(__dirname, "../../services/local-speech-worker/src/manager.mjs"), "utf8");
+    for (const forbidden of ["node:http", "node:https", "node:net", "node:dgram", "fetch(", "WebSocket"]) {
+      expect(workerSource).not.toContain(forbidden);
+      expect(managerSource).not.toContain(forbidden);
+    }
+  });
+});

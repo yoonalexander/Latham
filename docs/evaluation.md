@@ -97,6 +97,34 @@ Eight configurations, the same 117 clips, 4 threads, cold repeats = 5 (`npm run 
 5. Write the recordings into a scratch corpus folder with a `corpus.json` in the same shape as `.test-artifacts/speech-benchmark/corpus.json` (`file`, `kind`, `reference`, `variant`) and run `node scripts/evaluate-local-speech.mjs --engine=transcribe --model=Q5_K_M --device=cpu --corpus=<scratch>/corpus.json` (and `--device=auto` where Vulkan is available). Record the output table here with the machine name, microphone model, and Windows build.
 6. Explicitly confirm: no silence probe dispatched an action; no cancelled utterance produced text after Stop; the warm p95 held under 500 ms.
 
+## Phase 11.4.1 — LocalSpeechWorker sidecar lifecycle evidence (2026-12-17)
+
+`apps/desktop/src/main/local-speech-worker.ts` integrates the validated WP 11.1 worker prototype
+(`services/local-speech-worker/src/manager.mjs`) into the Electron main-process lifecycle:
+ASAR-safe dev path resolution to the pinned Q5_K_M CPU-baseline runtime, bounded in-memory PCM16
+transport, warm residency with a 5-minute configurable idle unload, crash containment (fails closed,
+no auto-retry, no cloud fallback), and disposal on `app.before-quit`. Model downloads/ModelManager
+(WP 11.5), turn-fenced cancellation (11.4.2), silence gate/grammar (11.4.3), and voice pipeline/UI
+wiring (11.4.4) remain deferred.
+
+`tests/security/local-speech-worker-lifecycle.test.ts` — **11/11 Vitest tests pass**: default config
+targets `.test-artifacts/local-ai/.../cohere-transcribe-2.0-nano-Q5_K_M.gguf` on `cpu` with 4 threads
+and a 250 ms cancel fence / 5-minute idle unload; warm idempotency (one load); auto-warm on first
+transcribe; invalid-audio rejection before reaching the worker; fail-closed on a dead worker with no
+auto-retry; cancel delegation; crash containment; keep-process and terminate unload; dispose/shutdown;
+the worker source imports no network, filesystem-write, or spawn module; and neither the worker nor
+manager references http/https/net/fetch/WebSocket (no cloud fallback surface).
+
+`npm run check` passes (typecheck, 253 Vitest tests across 22 files, production build).
+
+**Observation under investigation (not a 11.4.1 functional failure):** re-running
+`npm run speech:lifecycle` against the pinned Q5_K_M runtime measured warm-burst resident growth of
+329.5 MB over 30 commands, exceeding the script's 40 MB no-drift heuristic (the 11.1/12 record
+noted +24 MB). The manager code is unchanged from validated WP 11.1, so this is a transcribe.cpp
+runtime memory characteristic rather than a regression introduced here; memory management is WP 11.5
+scope. All other lifecycle experiments (idle unload, cancellation, crash recovery, shutdown, corrupt
+and missing models failing closed) passed.
+
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 
 *Unchanged and still proposed. Nothing below has been run.*

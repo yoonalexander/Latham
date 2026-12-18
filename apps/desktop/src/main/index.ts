@@ -9,6 +9,7 @@ import { LocalFixtureExecutor } from "./fixture-executor";
 import { Storage } from "./storage";
 import { ProviderStore } from "./provider-store";
 import { Voice } from "./voice";
+import { LocalSpeechWorker } from "./local-speech-worker";
 import { ChromeBridge, extensionId } from "./native-bridge";
 import { installHost, launchBrowser, browserPath } from "./host-install";
 import { browsers, parseBrowser, type BrowserId } from "../../../../packages/contracts/src/compatibility";
@@ -72,6 +73,7 @@ async function boot(): Promise<void> {
     } catch { return new Response("Unavailable", { status: 404 }); }
   });
   let voice: Voice;
+  let localSpeechWorker: LocalSpeechWorker;
   let speechPreview: SpeechPreview;
   let handsfree: Handsfree;
   let visual: VisualController;
@@ -118,6 +120,7 @@ async function boot(): Promise<void> {
   };
   const providerStore = new ProviderStore(app.getPath("userData"), safeStorage);
   const shortcuts = new WorkflowShortcuts(app.getPath("userData"), safeStorage);
+  localSpeechWorker = new LocalSpeechWorker();
   const evaluation = new EvaluationStore(app.getPath("userData"));
   const managed = new ManagedClient(app.getPath("userData"), safeStorage, !app.isPackaged, () => setupSend());
   let workflow: WorkflowController;
@@ -403,7 +406,7 @@ async function boot(): Promise<void> {
   win.webContents.on("render-process-gone", stopAll);
   win.on("closed", () => { if (!fixture.webContents.isDestroyed()) fixture.webContents.close(); });
   fixture.webContents.on("render-process-gone", () => { controller.resetExecutor(); });
-  app.on("before-quit", () => { quitting = true; stopAll(); chrome.close(); desktop.close(); });
+  app.on("before-quit", () => { quitting = true; stopAll(); void localSpeechWorker?.dispose(); chrome.close(); desktop.close(); });
   await fixture.webContents.loadURL("latham://fixture/index.html");
   await win.loadURL("latham://app/index.html");
   companion.position(true);
