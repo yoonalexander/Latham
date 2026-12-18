@@ -12,6 +12,7 @@ type FakeManagerOpts = {
   state?: "stopped" | "loading" | "warm" | "inferring" | "dead";
   pid?: number | null;
   failWarm?: boolean;
+  warmDelayMs?: number;
   failTranscribe?: boolean;
   deadOnTranscribe?: boolean;
   transcribeDelayMs?: number;
@@ -44,18 +45,23 @@ class FakeManager {
     this.pid = opts.pid ?? 1234;
     this.failCancel = opts.failCancel ?? false;
     this.cancelAckDelayMs = opts.cancelAckDelayMs ?? 0;
+    this.warmDelayMs = opts.warmDelayMs ?? 0;
     this.failKill = opts.failKill ?? false;
     this.failDispose = opts.failDispose ?? false;
   }
 
   private readonly failCancel: boolean;
   private readonly cancelAckDelayMs: number;
+  private readonly warmDelayMs: number;
   private readonly failKill: boolean;
   private readonly failDispose: boolean;
 
   async warm() {
     this.warmCalls += 1;
     if (this.opts.failWarm) throw new Error("load_failed");
+    if (this.warmDelayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, this.warmDelayMs));
+    }
     this.state = "warm";
     this.loads += 1;
     this.lastError = null;
@@ -247,6 +253,40 @@ describe("LocalSpeechWorker turn-fenced cancellation (WP 11.4.2)", () => {
     expect(first).toEqual({ rejected: 1, killed: false });
     expect(second).toEqual({ rejected: 1, killed: false });
     expect(manager().cancelCalls).toBe(2);
+    await worker.dispose();
+  });
+
+  test("cancel during pending initialization prevents inference from starting", async () => {
+    const { worker, releaseInit, hold, manager } = createWorker();
+    hold(); // keep initialization pending
+    // Start warm() and transcribe() concurrently: transcribe() blocks on init.
+    const warming = worker.warm();
+    const transcribing = worker.transcribe(pcm());
+    await new Promise(done => setTimeout(done, 50)); // let both block on init
+    // Cancel while initialization is pending: the turn must not start inference.
+    await worker.cancel();
+    releaseInit(); // let initialization complete
+    // Warm itself is not failed by cancel (only dispose fails it); the
+    // in-flight transcribe is what gets fenced.
+    await expect(warming).resolves.toBeDefined();
+    await expect(transcribing).rejects.toThrow("cancelled");
+    // The cancelled turn never reached the manager's inference.
+    expect(manager().transcribeCalls).toBe(0);
+    await worker.dispose();
+  });
+
+  test("cancel during model loading prevents inference from starting", async () => {
+    const { worker, manager } = createWorker({}, { warmDelayMs: 300 });
+    // Start warm() and transcribe() concurrently: transcribe() blocks on warm.
+    const warming = worker.warm();
+    const transcribing = worker.transcribe(pcm());
+    await new Promise(done => setTimeout(done, 50)); // let both block on warm
+    // Cancel while the model is still loading: inference must not start.
+    await worker.cancel();
+    await expect(warming).resolves.toBeDefined();
+    await expect(transcribing).rejects.toThrow("cancelled");
+    // The cancelled turn never reached the manager's inference.
+    expect(manager().transcribeCalls).toBe(0);
     await worker.dispose();
   });
 

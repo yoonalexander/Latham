@@ -218,9 +218,14 @@ export class LocalSpeechWorker {
     if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
     if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "dead") throw new Error("worker_crashed");
+    // Capture generation before any await so a cancel() during pending
+    // initialization or model loading is detected before inference starts.
+    const generationBefore = this.#generation;
     if (this.state === "stopped") await this.warm();
+    if (generationBefore !== this.#generation) throw new Error("cancelled");
     if (this.state !== "warm") throw new Error("worker_not_ready");
     const manager = await this.#ensureManager();
+    if (generationBefore !== this.#generation) throw new Error("cancelled");
     const turnId = `turn-${++this.#turnCounter}-${randomUUID().slice(0, 8)}`;
     this.#generation += 1;
     const generation = this.#generation;
@@ -243,11 +248,12 @@ export class LocalSpeechWorker {
   // stand down within cancelFenceMs, terminates it. Increments the wrapper
   // generation so any in-flight transcribe() promise rejects with `cancelled`,
   // and clears the active turnId so late results are discarded by isCurrent().
+  // Cancel only affects an existing manager: it never spawns a worker.
   async cancel(reason = "cancelled"): Promise<{ rejected: number; killed: boolean }> {
     if (this.#disposed) return { rejected: 0, killed: false };
     this.#generation += 1;
     this.#activeTurnId = null;
-    const manager = await this.#ensureManager();
+    const manager = this.#manager;
     if (!manager) return { rejected: 0, killed: false };
     return manager.cancel(reason);
   }
