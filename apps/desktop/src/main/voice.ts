@@ -5,6 +5,7 @@ import { ProviderStore } from "./provider-store";
 import type { ManagedClient } from "./managed-client";
 import type { SpeechPreview } from "./speech-preview";
 import type { LocalSpeechWorker } from "./local-speech-worker";
+import type { SpeechProviderId } from "../../../../packages/contracts/src/setup";
 
 const managedErrors = ["managed_sign_in_required", "service_cancelled", "service_busy"];
 
@@ -17,6 +18,10 @@ export class Voice {
   private controller = new AbortController();
   private recordingTimer: ReturnType<typeof setTimeout> | undefined;
   private previewOwned = false; private sequence = 0; private previewSamples = 0;
+  // Speech configuration captured at begin() time; used to reject stale
+  // audio if settings changed during capture or inference (provider switching
+  // must never reroute an in-progress utterance to a different provider).
+  private activeTurnConfig: { speechProvider: SpeechProviderId; speechLanguage: string; speechVocabulary: string; speechStyle: string } | null = null;
   constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview, private speechWorker?: LocalSpeechWorker) {}
   async prepareSession(): Promise<void> {
     const settings = this.store.settings;
@@ -41,13 +46,48 @@ export class Voice {
   }
   cancel(notify = true, clearPreview = true): void {
     clearTimeout(this.recordingTimer); this.turn++; this.controller.abort(); this.controller = new AbortController(); this.status = "idle"; this.transcript = ""; this.previewOwned = false; if (clearPreview) this.preview?.clear(); if (notify) this.changed();
+    this.activeTurnConfig = null;
+    // Cancel the worker so an in-flight inference is terminated immediately.
+    this.speechWorker?.cancel();
   }
-  save(value: unknown): void { const settings = parseProviderSettings(value); if (settings.speechProvider === "managed" || settings.reasoningProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); } this.cancel(); this.store.save(settings); this.error = ""; this.localModel = "Settings changed · check the saved local model."; this.notice = "Settings saved. Run the decision test and record a short speech test."; this.changed(); }
+  save(value: unknown): void {
+    const settings = parseProviderSettings(value);
+    if (settings.speechProvider === "managed" || settings.reasoningProvider === "managed") {
+      if (!this.managed) throw new Error("managed_sign_in_required");
+      this.managed.ready();
+    }
+    // If speech configuration changed, invalidate any active recording/turn so
+    // an in-progress utterance under the old provider is never rerouted to the
+    // newly selected provider.
+    if (this.activeTurnConfig && (
+      this.activeTurnConfig.speechProvider !== settings.speechProvider ||
+      this.activeTurnConfig.speechLanguage !== settings.speechLanguage ||
+      this.activeTurnConfig.speechVocabulary !== settings.speechVocabulary ||
+      this.activeTurnConfig.speechStyle !== settings.speechStyle
+    )) {
+      this.activeTurnConfig = null;
+    }
+    this.cancel();
+    this.store.save(settings);
+    this.error = "";
+    this.localModel = "Settings changed · check the saved local model.";
+    this.notice = "Settings saved. Run the decision test and record a short speech test.";
+    this.changed();
+  }
   begin(withPreview = true): number {
     if (this.store.settings.speechProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); }
     this.cancel(false, withPreview); this.status = "recording"; this.error = ""; this.notice = "Release to transcribe. Nothing runs automatically."; this.previewOwned = withPreview; this.sequence = this.previewSamples = 0; if (withPreview) this.preview?.start();
     this.recordingTimer = setTimeout(() => { this.cancel(); this.error = "recording_timeout"; this.changed(); }, 31000);
-    this.changed(); return this.turn;
+    this.changed();
+    // Capture the speech configuration at the start of this turn so that a
+    // provider or language change during capture cannot reroute the audio.
+    this.activeTurnConfig = {
+      speechProvider: this.store.settings.speechProvider,
+      speechLanguage: this.store.settings.speechLanguage,
+      speechVocabulary: this.store.settings.speechVocabulary,
+      speechStyle: this.store.settings.speechStyle,
+    };
+    return this.turn;
   }
   frame(id: unknown, sequence: unknown, pcm: unknown): void {
     if (id !== this.turn || this.status !== "recording" || !this.previewOwned) return;
@@ -64,6 +104,16 @@ export class Voice {
       if (!(pcm instanceof ArrayBuffer)) throw new Error("invalid_audio");
       const bytes = new Uint8Array(pcm), audio = wav(bytes);
       const settings = this.store.settings;
+      // Defense in depth: if the speech config changed since this turn began,
+      // reject the audio - it must not be processed by a different provider.
+      if (this.activeTurnConfig && (
+        this.activeTurnConfig.speechProvider !== settings.speechProvider ||
+        this.activeTurnConfig.speechLanguage !== settings.speechLanguage ||
+        this.activeTurnConfig.speechVocabulary !== settings.speechVocabulary ||
+        this.activeTurnConfig.speechStyle !== settings.speechStyle
+      )) {
+        return;
+      }
       // Provider-aware pre-model energy/silence gate. Existing providers
       // (whisper_cpp, gemini_live, managed) retain the 0.003 RMS floor;
       // Cohere Nano uses the tighter 0.002 floor enforced inside

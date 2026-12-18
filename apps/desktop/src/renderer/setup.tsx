@@ -239,6 +239,12 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
         <details><summary>Speech recognition options</summary>
           <label>Speech language<select value={draft.speechLanguage} onChange={event => patch({ speechLanguage: event.target.value })}>{languagesForProvider(draft.speechProvider).map(language => <option key={language} value={language}>{language === "auto" ? "Detect language" : language}</option>)}</select></label>
           <label>Vocabulary hints<input value={draft.speechVocabulary} disabled={draft.speechProvider === "cohere_nano"} maxLength={400} onChange={event => patch({ speechVocabulary: event.target.value })} /></label>
+          {draft.speechProvider === "cohere_nano" && draft.speechVocabulary.trim() !== "" && (
+            <div role="status">
+              Cohere does not support vocabulary hints.
+              <button type="button" onClick={() => patch({ speechVocabulary: "" })}>Clear incompatible vocabulary</button>
+            </div>
+          )}
           {draft.speechProvider === "whisper_cpp" && <label>Speech CPU threads<select value={draft.speechThreads} onChange={event => patch({ speechThreads: Number(event.target.value) })}>{[1, 2, 3, 4].map(threads => <option key={threads} value={threads}>{threads}</option>)}</select></label>}
           <p className="mini">{draft.speechProvider === "cohere_nano" ? "Vocabulary hints are not supported by Cohere Transcribe 2 Nano. Automatic language detection is unavailable for Cohere (language resolved to English). Local Cohere speech recognition is integrated and ready for use. Hints can bias recognition; they never authorize an action. Two threads leave CPU room for the local stop detector. Models load per turn and release on cancellation." : "English .en models require en. Other languages need separately installed multilingual weights. Hints can bias recognition; they never authorize an action. Two threads leave CPU room for the local stop detector. Models load per turn and release on cancellation."}</p>
           {draft.speechProvider === "whisper_cpp" && <><button disabled={dirty || state.voice !== "idle"} onClick={() => void act(() => window.setup.checkLocalModel())}>Check saved local model</button><p role="status">{state.localModel}</p></>}

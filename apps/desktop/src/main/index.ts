@@ -246,7 +246,7 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:visual-find", (event, query: unknown) => { guard(event); manual(); browser.stop(); voice.cancel(); return visual.find(query); });
   ipcMain.handle("setup:visual-highlight", (event, id: unknown) => { guard(event); manual(); return visual.highlight(id); });
   ipcMain.handle("setup:visual-open", event => { guard(event); manual(); return visual.open(); });
-  ipcMain.handle("setup:handsfree-start", async (event, config: unknown) => { guard(event); if (workflow.active || visual.state.busy || voice.status !== "idle" || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy"); if (config && typeof config === "object" && "target" in config && config.target === "computer") await useComputer(); const generation = ++activation; await voice.prepareSession(); if (generation !== activation) return; visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(config); });
+  ipcMain.handle("setup:handsfree-start", async (event, config: unknown) => { guard(event); if (workflow.active || visual.state.busy || voice.status !== "idle" || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy"); const generation = ++activation; const target = config && typeof config === "object" && "target" in config ? config.target : companionTarget; const speechProvider = providerStore.settings.speechProvider; const isCurrent = () => generation === activation && target === companionTarget && speechProvider === providerStore.settings.speechProvider; if (target === "computer") { if (!computer.ready) throw new Error("computer_setup_required"); if (!isCurrent()) return; } await voice.prepareSession(); if (!isCurrent()) return; visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(config); });
   ipcMain.on("setup:handsfree-frame", (event, id: unknown, sequence: unknown, pcm: unknown) => { try { guard(event); } catch { return; } if (microphoneOwner === "settings") handsfree.frame(id, sequence, pcm); });
   ipcMain.handle("setup:handsfree-failure", (event, id: unknown) => { guard(event); if (microphoneOwner === "settings") handsfree.fail(id); });
   ipcMain.handle("setup:finish", (event, id: unknown, pcm: unknown) => { guard(event); manual(); return voice.finish(id, pcm); });
@@ -321,15 +321,25 @@ async function boot(): Promise<void> {
     try {
       if (computer.active || workflow.active || visual.state.busy || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy");
       const generation = ++activation;
+      const target = companionTarget;
+      const speechProvider = providerStore.settings.speechProvider;
+      const isCurrent = () => generation === activation && target === companionTarget && speechProvider === providerStore.settings.speechProvider;
+
       await voice.prepareSession();
-      if (generation !== activation) return null;
-      if (companionTarget === "computer") {
-        await useComputer();
-      } else if (companionTarget === "chrome") {
-        await useChrome(); const turn = activation;
-        if (!chrome.active) { await waitFence(() => !chrome.connected || chrome.fenceConfirmed); if (turn !== activation || !stillHeld()) throw new Error("cancelled"); chrome.resume(); }
+
+      if (!isCurrent()) return null;
+
+      if (target === "computer") {
+        if (!computer.ready) throw new Error("computer_setup_required");
+        if (!isCurrent()) return null;
+      } else if (target === "chrome") {
+        await useChrome();
+        if (!isCurrent()) return null;
+        if (!chrome.active) { await waitFence(() => !chrome.connected || chrome.fenceConfirmed); if (generation !== activation || !stillHeld()) throw new Error("cancelled"); chrome.resume(); }
+        if (!isCurrent()) return null;
       } else {
         await useDesktop();
+        if (!isCurrent()) return null;
         if (!desktop.state.active || !desktop.state.bound) throw new Error("prepare_editor");
       }
       if (!stillHeld()) throw new Error("cancelled");

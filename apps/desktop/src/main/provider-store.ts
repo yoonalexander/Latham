@@ -35,7 +35,7 @@ export class ProviderStore {
       if (version !== 1 && version !== 2 && version !== 3) throw new Error("unsupported_settings_version");
       if (value.chromeUncertain !== undefined && typeof value.chromeUncertain !== "boolean") throw new Error("invalid_uncertainty");
       const legacy = version < 3;
-      const settings = parseProviderSettings(value.settings, { version, ...(legacy ? { computerRoute: this.storedComputerRoute() } : {}) });
+      const settings = parseProviderSettings(value.settings, { version, ...(legacy ? { computerRoute: this.storedComputerRoute() } : {}), isMigration: true });
       const browser: BrowserId = version === 1 ? "chrome" : parseBrowser(value.browser);
       const browserConsent: Record<BrowserId, string[]> = version === 1 ? { chrome: consent(value.consent), edge: [] } : version === 2 ? legacyBrowserConsent(value.browserConsent) : strictConsent(value.browserConsent);
       this.settings = settings; this.browser = browser; this.browserConsent = browserConsent; this.chromeUncertain = value.chromeUncertain === true;

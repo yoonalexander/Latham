@@ -126,7 +126,7 @@ export interface SetupBridge {
   launchBrowser(): Promise<void>;
   subscribe(listener: (state: SetupState) => void): () => void;
 }
-export type ProviderSettingsContext = { version?: 1 | 2 | 3; computerRoute?: "cloud" | "local" };
+export type ProviderSettingsContext = { version?: 1 | 2 | 3; computerRoute?: "cloud" | "local"; isMigration?: boolean };
 export function parseProviderSettings(input: unknown, context: ProviderSettingsContext = {}): ProviderSettings {
   const version = context.version ?? providerSettingsVersion;
   if (version !== 1 && version !== 2 && version !== 3) throw new Error("unsupported_settings_version");
@@ -151,8 +151,12 @@ export function parseProviderSettings(input: unknown, context: ProviderSettingsC
   let speechLanguage = value.speechLanguage as string;
   const languageList = languagesForProvider(effectiveSpeechProvider);
   if (effectiveSpeechProvider === "cohere_nano" && speechLanguage === "auto") {
-    // Migration path only: existing persisted "auto" maps to "en".
-    speechLanguage = "en";
+    if (context.isMigration) {
+      // Migration path only: existing persisted "auto" maps to "en".
+      speechLanguage = "en";
+    } else {
+      throw new Error("invalid_speech_options");
+    }
   }
   if (!languageList.includes(speechLanguage) || typeof value.speechVocabulary !== "string" || value.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(value.speechVocabulary) || !Number.isInteger(value.speechThreads) || Number(value.speechThreads) < 1 || Number(value.speechThreads) > 4 || (value.speechStyle !== "verbatim" && value.speechStyle !== "clean")) throw new Error("invalid_speech_options");
   let reasoningProvider: unknown = value.reasoningProvider;

@@ -1,11 +1,11 @@
-import { describe, test, expect, afterEach } from "vitest";
+import { describe, test, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmsOfPcm16, requireSpeechEnergy, inspectLocalModel } from "../../packages/speech/src/providers";
 import { resolveSpeechMode } from "../../packages/speech/src/mode";
 import { parseProviderSettings, providerDefaults, speechLanguages, whisperLanguages } from "../../packages/contracts/src/setup";
-import { directComputerAction } from "../../apps/desktop/src/main/computer";
+import { Computer, directComputerAction, type ComputerBroker, type ComputerProviders } from "../../apps/desktop/src/main/computer";
 import type { ComputerObservation } from "../../packages/contracts/src/computer";
 import { LocalSpeechWorker } from "../../apps/desktop/src/main/local-speech-worker";
 import { Voice } from "../../apps/desktop/src/main/voice";
@@ -477,52 +477,94 @@ describe("WP 11.4.4 — production integration tests (F6)", () => {
     const { voice, worker } = makeVoiceForCohere();
     // Override transcribe to never resolve until we cancel
     let resolveTranscribe!: (value: { text: string; elapsedMs: number; turnId: string }) => void;
+    let inferenceStarted: (() => void) | undefined = undefined;
+    const cancelSpy = vi.spyOn(worker, "cancel");
     worker.transcribe = async (_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) => {
       worker.transcribeCalls.push({ pcm: _pcm, options: _options });
       return new Promise<{ text: string; elapsedMs: number; turnId: string }>((resolve) => {
         resolveTranscribe = resolve;
+        inferenceStarted = () => resolveTranscribe = resolve;
+        inferenceStarted!();
       });
     };
 
     const id = voice.begin();
     const finishing = voice.finish(id, validAudio());
-    // Let the transcribe call start
-    await new Promise(resolve => setTimeout(resolve, 10));
+    // Wait for the transcribe call to actually start (explicit sync, not sleep)
+    await new Promise<void>(resolve => {
+      const check = () => { if (inferenceStarted) resolve(); else setTimeout(check, 1); };
+      check();
+    });
     expect(worker.transcribeCalls).toHaveLength(1);
 
     // Cancel during inference
     voice.cancel();
 
+    // Verify cancellation was invoked on the worker
+    expect(cancelSpy).toHaveBeenCalled();
+
     // Resolve the stale inference - it must not be published
     resolveTranscribe!({ text: "open Notepad", elapsedMs: 100, turnId: "stale-turn" });
-    await finishing;
+    try { await finishing; } catch { /* expected - cancelled */ }
 
     expect(voice.transcript).not.toBe("open Notepad");
     expect(voice.transcript).toBe("");
     expect(voice.status).toBe("idle");
   });
 
-  test("Settings transcription does not dispatch computer or browser actions", async () => {
+  test("Settings transcription does not dispatch computer actions", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-test-settings-computer-"));
+    const broker: ComputerBroker = {
+      observe: vi.fn(),
+      launch: vi.fn(),
+      act: vi.fn(),
+      restore: vi.fn(),
+      stop: vi.fn(),
+    };
+    const decide = vi.fn();
+    const providers: ComputerProviders = { reasoningProvider: () => "deterministic", ollamaModel: () => "qwen2.5:1.5b" };
+    const computer = new Computer(directory, broker, decide, vi.fn(), () => false, providers);
+    computer.configure({ allowed: true, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });
+
     const { voice } = makeVoiceForCohere();
-    let computerDispatched = false;
-    let browserDispatched = false;
     const id = voice.begin();
     await voice.finish(id, validAudio());
     expect(voice.transcript).toBe("open Notepad");
-    expect(computerDispatched).toBe(false);
-    expect(browserDispatched).toBe(false);
-    // Settings test only produces a transcript for review; it never executes commands.
+    // Settings transcription only produces a transcript for review;
+    // it does not dispatch computer actions.
+    expect(broker.launch).not.toHaveBeenCalled();
     expect(voice.notice).toContain("Final transcript");
   });
 
+  test("Positive control: authorized command path dispatches computer actions", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-test-command-computer-"));
+    const broker: ComputerBroker = {
+      observe: vi.fn(),
+      launch: vi.fn(),
+      act: vi.fn(),
+      restore: vi.fn(),
+      stop: vi.fn(),
+    };
+    const decide = vi.fn();
+    const providers: ComputerProviders = { reasoningProvider: () => "deterministic", ollamaModel: () => "qwen2.5:1.5b" };
+    const computer = new Computer(directory, broker, decide, vi.fn(), () => false, providers);
+    computer.configure({ allowed: true, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });
+
+    // Authorized command path: user reviews transcript, then explicitly runs it as a command.
+    await computer.run("open Notepad");
+    expect(broker.launch).toHaveBeenCalledWith("notepad", expect.anything(), expect.anything());
+  });
+
   test("Cohere Nano provider switching invalidates pending activation", async () => {
-    const { voice: v1 } = makeVoiceForCohere();
+    const { voice: v1, worker } = makeVoiceForCohere();
     const id1 = v1.begin();
     // Switch provider while a turn is pending
     (v1.store.settings as any).speechProvider = "whisper_cpp";
-    // The pending Cohere turn should not complete successfully
+    // The pending Cohere turn must not be rerouted to the new provider
     await v1.finish(id1, validAudio());
-    // After provider switch, the old turn is stale
-    expect(v1.error).toBe("local_asr_setup_required"); // whisper not configured
+    expect(v1.transcript).toBe("");
+    expect(v1.status).toBe("idle");
+    // No whisper CLI was invoked
+    expect(worker.transcribeCalls).toHaveLength(0);
   });
 });

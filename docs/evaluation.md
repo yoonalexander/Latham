@@ -319,13 +319,17 @@ WP 11.4.4 integrates LocalSpeechWorker into the production voice pipeline for th
 
 **Entry points wired.** Companion PTT (`talk()`), Ctrl+Alt+Space (tray menu), hands-free activation, and Settings microphone/transcription testing all route through `Voice.finish()` with cohere_nano support. The hands-free transcribe callback (`handsfree.transcribe`) calls `voice.begin()`/`voice.finish()` and will use Cohere Nano when `speechProvider === "cohere_nano"`. Settings tests (`setup:begin`/`setup:finish`) use Voice but cannot execute commands — they only produce a transcript for review.
 
-**Cancellation and shutdown.** Stop (`Ctrl+Alt+.`), hide, timeout, provider changes, and application shutdown all invalidate active transcription turns via the turn-fenced cancellation architecture (`localSpeechWorker.cancel("stop")`). Late results from cancelled turns are never returned. No automatic retry occurs after cancellation.
+**Activation fencing.** `talk()` reserves activation identity (`++activation`) before async preflight (`prepareSession()`) and validates after every async step (`useComputer()`, `useChrome()`, `useDesktop()`). Provider changes during activation invalidate the activation (`speechProvider` equality check). Hands-free start similarly reserves activation identity before `useComputer()` and `prepareSession()`. Companion and Settings activation cannot concurrently claim microphone ownership.
+
+**Provider-switching turn invalidation.** `Voice.save()` invalidates any active turn when speech provider, language, vocabulary, or style changes. `Voice.finish()` rejects audio if the active turn config differs from current settings — an in-progress utterance under one provider is never rerouted to another provider.
+
+**Cancellation and shutdown.** `Voice.cancel()` terminates the worker via `speechWorker?.cancel()` and clears active turn config. Stop (`Ctrl+Alt+.`), hide, timeout, provider changes, and application shutdown all invalidate active transcription turns via the turn-fenced cancellation architecture. Late results from cancelled turns are never returned. No automatic retry occurs after cancellation.
 
 **Error handling.** Model unavailability, worker crashes, unsupported vocabulary, and transcription failures surface accurately through the existing error mapping. No silent cloud fallback occurs under any failure condition.
 
 **Transport.** Audio crosses process boundaries as bounded in-memory PCM16 only; no temporary audio or transcript files are created in production.
 
-**Tests.** 341 Vitest tests pass across 26 files (typecheck, production build). Integration tests in `tests/security/speech-gate-grammar-metadata.test.ts` cover provider routing, mode selection, energy threshold boundaries (0.002 vs 0.003), cancellation during transcription, and worker recovery after cancellation.
+**Tests.** 348 Vitest tests pass across 26 files (typecheck, production build). Integration tests in `tests/security/speech-gate-grammar-metadata.test.ts` cover provider routing, mode selection, energy threshold boundaries (0.002 vs 0.003), cancellation during transcription, worker recovery after cancellation, provider-switching invalidation, and stale transcript rejection. Tests exercise `Voice.finish()` through production code paths (not isolated component calls).
 
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 
