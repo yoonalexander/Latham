@@ -318,7 +318,6 @@ export class LocalSpeechWorker {
     return this.#cancelPromise;
   }
 
-
   // Disposes the model. terminate: true ends the process; false keeps it.
   async unload(options: { terminate?: boolean } = {}): Promise<{ terminated: boolean }> {
     if (this.#disposed) return { terminated: false };
