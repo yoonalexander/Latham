@@ -15,6 +15,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { resolve } from "node:path";
 import { MAX_LINE_BYTES, MAX_PCM16_BYTES, MIN_PCM16_BYTES, parseResult, validateTranscript } from "./protocol.mjs";
 
@@ -60,6 +61,9 @@ export class LocalSpeechWorker {
   // Single-flight cancellation: concurrent cancel() calls share the same
   // operation so overlapping cancels cannot corrupt active-turn/request state.
   #cancelPromise = null;
+  // Monotonic hard-kill exit confirmation for the most recently terminated
+  // child process. Used by the cancellation benchmark; no OS authority surface.
+  #lastHardKill = null;
 
   constructor(options = {}) {
     this.#options = { ...defaultOptions, ...options };
@@ -182,26 +186,34 @@ export class LocalSpeechWorker {
     }
   }
 
+  // Monotonic timing marks for the most recent cancellation. All values are
+  // milliseconds relative to the start of the cancel() call:
+  //   turnInvalidatedMs        - in-flight turn rejection / generation fence
+  //   cooperativeCancellationMs - cooperative ack (or fence expiry if it times out)
+  //   hardKillInitiationMs     - SIGKILL issuance; absent when no kill occurred
   async #performCancellation(reason) {
+    const startedAt = performance.now();
     this.#generation += 1;
     const activeTurn = this.#activeTurn;
     const requestId = this.#activeRequestId;
     this.#activeTurn = null;
     this.#clearIdleTimer();
     const rejected = this.#rejectAll(reason);
+    const timings = { turnInvalidatedMs: performance.now() - startedAt };
     if (!this.#child || this.#state === States.stopped) {
-      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
+      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn, timings };
     }
     // A native model load cannot be interrupted cooperatively, so
     // cancelling during load ends the process rather than leaving a
     // half-loaded model resident behind a request nobody is waiting for.
     if (this.#state === States.loading) {
-      this.#hardKill(States.stopped);
-      return { rejected, killed: true, latencyMs: 0, turnId: activeTurn, duringLoad: true };
+      const killedAt = this.#hardKill(States.stopped);
+      timings.hardKillInitiationMs = killedAt - startedAt;
+      return { rejected, killed: true, latencyMs: 0, turnId: activeTurn, duringLoad: true, timings };
     }
     if (!requestId) {
       if (this.#state === States.inferring) this.#state = States.warm;
-      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
+      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn, timings };
     }
     const t0 = Date.now();
     const child = this.#child;
@@ -209,21 +221,24 @@ export class LocalSpeechWorker {
     try {
       child.stdin.write(`${JSON.stringify({ t: "cancel", id: requestId })}\n`);
     } catch {
-      this.#hardKill(States.dead);
-      return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn };
+      const killedAt = this.#hardKill(States.dead);
+      timings.hardKillInitiationMs = killedAt - startedAt;
+      return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, timings };
     }
     const cooperative = await Promise.race([
       ack,
       new Promise(done => { const timer = setTimeout(() => done(false), this.#options.cancelFenceMs); timer.unref?.(); })
     ]);
+    timings.cooperativeCancellationMs = performance.now() - startedAt;
     this.#cancelAck = null;
     if (cooperative) {
       if (this.#state === States.inferring) this.#state = States.warm;
       this.#armIdleTimer();
-      return { rejected, killed: false, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: true };
+      return { rejected, killed: false, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: true, timings };
     }
-    this.#hardKill(States.dead);
-    return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: false };
+    const killedAt = this.#hardKill(States.dead);
+    timings.hardKillInitiationMs = killedAt - startedAt;
+    return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: false, timings };
   }
 
   // Disposes the model. `terminate: true` ends the process, reclaiming the Koffi
@@ -265,6 +280,15 @@ export class LocalSpeechWorker {
     return { loaded: message.loaded, rss: message.rss, heapUsed: message.heapUsed, device: message.device, loadMs: message.loadMs, state: this.#state };
   }
 
+  // Monotonic confirmation that the most recently hard-killed child process
+  // actually exited. Resolves { exited: false, ms: null } when no hard kill
+  // has occurred; the wait itself is bounded (5 s) so callers cannot hang.
+  async waitForExit() {
+    const last = this.#lastHardKill;
+    if (!last) return { exited: false, ms: null };
+    return last.exitPromise;
+  }
+
   async dispose() {
     await this.unload({ terminate: true });
   }
@@ -282,7 +306,24 @@ export class LocalSpeechWorker {
     this.#rejectAll(nextState === States.dead ? "worker_killed" : "worker_stopped");
     this.#state = nextState;
     if (child) {
+      // Timestamp taken immediately at SIGKILL issuance: both the cancellation
+      // initiation mark and confirmed-exit latency are measured from here.
+      const killedAt = performance.now();
+      const exitPromise = new Promise(resolveExit => {
+        if (child.exitCode !== null || child.signalCode !== null) { resolveExit({ exited: true, ms: 0 }); return; }
+        const timer = setTimeout(() => resolveExit({ exited: false, ms: performance.now() - killedAt }), 5_000);
+        timer.unref?.();
+        child.once("exit", () => {
+          clearTimeout(timer);
+          resolveExit({ exited: true, ms: performance.now() - killedAt });
+        });
+      });
+      this.#lastHardKill = { pid: child.pid ?? null, exitPromise };
       try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      return killedAt;
+    } else {
+      this.#lastHardKill = { pid: null, exitPromise: Promise.resolve({ exited: true, ms: 0 }) };
+      return performance.now();
     }
   }
 

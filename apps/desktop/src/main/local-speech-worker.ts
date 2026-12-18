@@ -53,6 +53,19 @@ const defaultOptions = {
 
 export type LocalSpeechWorkerState = "stopped" | "loading" | "warm" | "inferring" | "dead";
 
+// Monotonic cancellation timing marks (milliseconds from cancel() start).
+export interface SpeechCancelTimings {
+  turnInvalidatedMs: number;
+  cooperativeCancellationMs?: number;
+  hardKillInitiationMs?: number;
+}
+
+export type SpeechCancelResult = {
+  rejected: number;
+  killed: boolean;
+  timings?: SpeechCancelTimings;
+};
+
 export interface SpeechWorkerManager {
   readonly state: string;
   readonly pid: number | null;
@@ -63,7 +76,7 @@ export interface SpeechWorkerManager {
     pcm: Uint8Array,
     options?: { language?: string; style?: string; timeoutMs?: number },
   ): Promise<{ text: string; elapsedMs: number }>;
-  cancel(reason?: string): Promise<{ rejected: number; killed: boolean }>;
+  cancel(reason?: string): Promise<SpeechCancelResult>;
   unload(options?: { terminate?: boolean }): Promise<{ terminated: boolean }>;
   stats(): Promise<{ loaded: boolean }>;
   dispose(): Promise<void>;
@@ -83,7 +96,7 @@ export class LocalSpeechWorker {
   #initPromise: Promise<SpeechWorkerManager> | null = null;
   #initReject: ((error: Error) => void) | null = null;
   #disposed = false;
-  #cancelPromise: Promise<{ rejected: number; killed: boolean }> | null = null;
+  #cancelPromise: Promise<SpeechCancelResult> | null = null;
   #turnCounter = 0;
   #generation = 0;
   #activeTurnId: string | null = null;
@@ -304,7 +317,7 @@ export class LocalSpeechWorker {
   // warm() is pending, its initPromise is rejected so transcribe()/warm()
   // settle within the cancellation boundary instead of waiting for a slow
   // model load to complete.
-  async cancel(reason = "cancelled"): Promise<{ rejected: number; killed: boolean }> {
+  async cancel(reason = "cancelled"): Promise<SpeechCancelResult> {
     if (this.#disposed) return { rejected: 0, killed: false };
     // Single-flight cancellation: concurrent cancel() calls share the same
     // cancellation operation so overlapping cancels cannot interleave or
@@ -325,7 +338,7 @@ export class LocalSpeechWorker {
     }
   }
 
-  async #performCancellation(reason: string): Promise<{ rejected: number; killed: boolean }> {
+  async #performCancellation(reason: string): Promise<SpeechCancelResult> {
     this.#generation += 1;
     this.#activeTurnId = null;
     // Reject any pending initialization so transcribe()/warm() settle

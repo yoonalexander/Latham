@@ -54,6 +54,9 @@ export function directComputerAction(goal: string, observation: ComputerObservat
   const replacement = /^(?:replace|fill|set)\s+(?:the\s+)?(.+?)\s+(?:with|to)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   if (replacement) {
     const label = normalized(replacement[1]!), payload = replacement[2]!.trim();
+    // Compound replacement/fill/set goals are multi-step tasks, not verbatim
+    // dictation. Refuse the direct path so planning/review authorizes them.
+    if (!payload || hasFollowOnInstruction(payload)) return null;
     const targets = observation.targets.filter(target => normalized(target.name) === label && target.actions.includes("type"));
     return targets.length === 1 ? verify(candidate("type", { target: targets[0]!.id, text: payload })) : null;
   }

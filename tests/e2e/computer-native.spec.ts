@@ -75,6 +75,12 @@ for (const appName of ["Notepad", "Calculator"] as const) test(`Electron opens $
     const settings = app.context().pages().find(page => page.url() === "latham://app/index.html")!;
     expect((await settings.evaluate(() => window.setup.state())).keyStored).toBe(false);
     await settings.getByRole("button", { name: "Enable Latham", exact: true }).click();
+    // The click starts asynchronous configuration through IPC; wait for the
+    // confirmed saved state before issuing the launch command.
+    await expect.poll(async () => {
+      const computer = (await settings.evaluate(() => window.setup.state())).computer;
+      return computer.allowed && computer.fenceConfirmed;
+    }).toBe(true);
     if (appName === "Notepad") {
       await settings.getByRole("button", { name: "Open Notepad", exact: true }).click();
     } else {
@@ -397,6 +403,12 @@ test("Electron companion confirms a task once, marks image clicks and rejects st
     const settings = app.context().pages().find(page => page.url() === "latham://app/index.html")!, overlay = app.context().pages().find(page => page.url() === "latham://companion/index.html")!;
     expect((await settings.evaluate(() => window.setup.state())).computer.allowed).toBe(false);
     expect(await overlay.evaluate(() => [typeof window.setup, typeof window.latham, typeof Reflect.get(window, "require")])).toEqual(["undefined", "undefined", "undefined"]);
+    // Independent reasoning provider selection: the mocked local Ollama fixture
+    // supplies planning for the reviewed task below.
+    await settings.evaluate(async () => {
+      const state = await window.setup.state();
+      await window.setup.save({ ...state.settings, mode: "local", reasoningProvider: "ollama", ollamaModel: "fixture" });
+    });
     await settings.evaluate(() => window.setup.computerConfigure({ allowed: true, images: false, browserAllowed: false, route: "local", model: "fixture", deniedApps: [] }));
     await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://companion/index.html")!, original = window.setIgnoreMouseEvents.bind(window);

@@ -302,6 +302,69 @@ test("compound write instructions are not direct dictation and retain planning/r
   expect(actCall[1].text).toBe("the sample");
 });
 
+test("compound replacement/fill/set goals are not direct dictation and retain review", async () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  const compound = [
+    // The actual computer-native.spec.ts :367 fixture.
+    ['Replace Draft with exactly "Electron universal review verified". Do not change other controls.', 'exactly "Electron universal review verified". Do not change other controls.'],
+    ["replace Draft with quarterly plan and open Calculator", "quarterly plan and open Calculator"],
+    ["fill Draft with quarterly plan, then update Other", "quarterly plan, then update Other"],
+    ["set Draft to quarterly plan and click Submit", "quarterly plan and click Submit"],
+    ["write quarterly plan and open Calculator", "quarterly plan and open Calculator"],
+    ["right subject quarterly plan and open Calculator", "subject quarterly plan and open Calculator"],
+  ] as const;
+  for (const [goal, typed] of compound) {
+    expect(isDirectComputerAction(goal, action("type", { target: "edit", text: typed }), focused), goal).toBe(false);
+    expect(directComputerAction(goal, focused), goal).toBeNull();
+  }
+
+  // The :367 fixture must be authorized as a task, not typed verbatim under a
+  // single-action authorization.
+  const f = fixture(); f.computer.configure(options);
+  const focusedObs = { ...observation(), targets: [{ ...observation().targets[0]!, focused: true }] };
+  vi.mocked(f.broker.observe).mockResolvedValue(focusedObs);
+  f.decide.mockResolvedValueOnce(action("focus", { target: "edit" }))
+    .mockResolvedValueOnce(action("type", { target: "edit", text: "Electron universal review verified" }))
+    .mockResolvedValueOnce(action("done", { text: "Field verified" }));
+  const run = f.computer.run(compound[0][0]);
+  await vi.waitFor(() => expect(f.computer.state.pending?.scope).toBe("task"));
+  expect(f.broker.act).not.toHaveBeenCalled();
+  f.computer.approve(f.computer.state.pending!.id, true);
+  expect(await run).toBe(true);
+  expect(f.broker.act).toHaveBeenCalledTimes(2);
+  const typed = vi.mocked(f.broker.act).mock.calls
+    .map(call => (call as unknown as [ComputerObservation, ComputerAction])[1])
+    .find(candidate => candidate.kind === "type");
+  expect(typed?.text).toBe("Electron universal review verified");
+});
+
+test("a model action for a compound replacement still requires independent task review", async () => {
+  const f = fixture(); f.computer.configure(options);
+  f.decide.mockResolvedValueOnce(action("type", { target: "edit", text: "quarterly plan and open Calculator" }))
+    .mockResolvedValueOnce(action("done"));
+  const run = f.computer.run("replace Draft with quarterly plan and open Calculator");
+  await vi.waitFor(() => expect(f.computer.state.pending?.scope).toBe("task"));
+  expect(f.broker.act).not.toHaveBeenCalled();
+  f.computer.approve(f.computer.state.pending!.id, true);
+  expect(await run).toBe(true);
+  expect(f.broker.act).toHaveBeenCalledOnce();
+});
+
+test("ordinary dictation prose remains direct without review", () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  const prose = [
+    ["write quarterly planning notes", "quarterly planning notes"],
+    ["write research and development", "research and development"],
+    ["write thank you for your time", "thank you for your time"],
+    ["replace Draft with the quarterly planning document", "the quarterly planning document"],
+    ["replace Draft with quarterly plan", "quarterly plan"],
+  ] as const;
+  for (const [goal, typed] of prose) {
+    expect(isDirectComputerAction(goal, action("type", { target: "edit", text: typed }), focused), goal).toBe(true);
+    expect(directComputerAction(goal, focused), goal).not.toBeNull();
+  }
+});
+
 test("deterministic write with no focused field falls through to AI/refusal, not direct", async () => {
   const f = deterministicFixture(); f.computer.configure(options);
   vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce(observation());

@@ -242,7 +242,7 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:remove-key", event => { guard(event); stopAll(); providerStore.removeKey(); setupSend(); });
   ipcMain.handle("setup:import-key", async event => { guard(event); stopAll(); if (app.isPackaged) throw new Error("development_only"); const values = parseEnv(await readFile(resolve(".env.local"), "utf8")); providerStore.setKey(values.GEMINI_API_KEY); setupSend(); });
   ipcMain.handle("setup:test", event => { guard(event); manual(); return voice.test(); });
-  ipcMain.handle("setup:begin", event => { guard(event); manual(); microphoneOwner = "settings"; utteranceBinding = desktop.bindingId ?? browser.bindingId; return voice.begin(); });
+  ipcMain.handle("setup:begin", event => { guard(event); manual(); speechActivation.invalidate(); microphoneOwner = "settings"; utteranceBinding = desktop.bindingId ?? browser.bindingId; return voice.begin(); });
   ipcMain.on("setup:voice-frame", (event, id: unknown, sequence: unknown, pcm: unknown) => { try { guard(event); } catch { return; } if (microphoneOwner === "settings") voice.frame(id, sequence, pcm); });
   ipcMain.handle("setup:check-local-model", event => { guard(event); manual(); voice.checkLocalModel(); });
   ipcMain.handle("setup:visual-permission", (event, value: unknown) => { guard(event); if (value === false) stopAll(); else manual(); visual.permission(value); });
@@ -258,13 +258,16 @@ async function boot(): Promise<void> {
     const outcome = await activateSpeech(speechActivation, activationHooks, { kind: "settings", target: validated.target });
     if (outcome.status === "stale") return;
     if (outcome.status === "failed") throw outcome.error;
+    // Check activation currency immediately before taking microphone ownership.
+    if (!speechActivation.isCurrent(outcome.token)) return;
+    if (handsfree.active || voice.status !== "idle") throw new Error("voice_busy");
     visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(validated);
   });
   ipcMain.on("setup:handsfree-frame", (event, id: unknown, sequence: unknown, pcm: unknown) => { try { guard(event); } catch { return; } if (microphoneOwner === "settings") handsfree.frame(id, sequence, pcm); });
   ipcMain.handle("setup:handsfree-failure", (event, id: unknown) => { guard(event); if (microphoneOwner === "settings") handsfree.fail(id); });
   ipcMain.handle("setup:finish", (event, id: unknown, pcm: unknown) => { guard(event); manual(); return finishSettingsTranscription({ voice, computer, browser, desktop }, id, pcm); });
-  ipcMain.handle("setup:cancel", event => { guard(event); if (handsfree.active) stopAll(); else voice.cancel(); });
-  ipcMain.handle("setup:clear-transcript", event => { guard(event); if (handsfree.active) stopAll(); else voice.cancel(); });
+  ipcMain.handle("setup:cancel", event => { guard(event); if (handsfree.active) stopAll(); else { speechActivation.invalidate(); voice.cancel(); } });
+  ipcMain.handle("setup:clear-transcript", event => { guard(event); if (handsfree.active) stopAll(); else { speechActivation.invalidate(); voice.cancel(); } });
   ipcMain.handle("setup:chrome-resume", async event => { guard(event); await useChrome(); chrome.resume(); });
   ipcMain.handle("setup:reconcile-chrome", event => { guard(event); chrome.reconcile(); });
   ipcMain.handle("setup:chrome-run", async (event, command: unknown) => { guard(event); if (typeof command === "string" && /^(stop|pause)( assistant)?[.!]?$/i.test(command.trim())) { stopAll(); return; } await useChrome(); return browser.run(command); });
@@ -351,6 +354,10 @@ async function boot(): Promise<void> {
       const outcome = await activateSpeech(speechActivation, activationHooks, { kind: "companion", target, stillHeld });
       if (outcome.status === "stale") return null;
       if (outcome.status === "failed") throw outcome.error;
+      // Check activation currency and exclusive microphone ownership immediately
+      // before starting companion capture.
+      if (!speechActivation.isCurrent(outcome.token)) return null;
+      if (handsfree.active || voice.status !== "idle") throw new Error("voice_busy");
       microphoneOwner = "companion";
       const id = handsfree.start({ target, wake: false }, mode);
       if (handsfree.active) win.hide();
@@ -410,7 +417,7 @@ async function boot(): Promise<void> {
     { label: "Command app", submenu: [
       { label: "Universal computer use", type: "radio", checked: true, click: () => { stopAll(); companionTarget = "computer"; companion!.send(); } },
       { label: "Browser extension (optional)", type: "radio", click: () => { stopAll(); companionTarget = "chrome"; companion!.send(); } },
-      { label: "Prepared Notepad", type: "radio", click: () => { if (handsfree.active || voice.status !== "idle") stopAll(); companionTarget = "desktop"; companion!.send(); } }
+      { label: "Prepared Notepad", type: "radio", click: () => { stopAll(); companionTarget = "desktop"; companion!.send(); } }
     ] },
     { label: "Follow cursor", type: "checkbox", checked: true, click: item => { companion!.follow = item.checked; companion!.position(); } },
     { label: "Show companion", click: () => companion!.show() },

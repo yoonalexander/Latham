@@ -41,7 +41,9 @@ export function parseComputerAction(value: unknown, observation: ComputerObserva
 // A follow-on imperative clause means the utterance is a compound task, not a
 // dictation payload to type verbatim. Such goals fall through to planning/review.
 export function hasFollowOnInstruction(payload: string): boolean {
-  return /(?:[.;,]\s*(?:(?:and|then|also|please)\s+)*|\s+(?:and|then)\s+(?:(?:also|please)\s+)*)(?:open|launch|start|focus|click|press|type|write|replace|fill|set|update|change|edit|close|scroll|verify|check|describe|read|inspect|find|select|choose|navigate|switch|turn|search|save|delete|remove|submit|run|enter)\b/i.test(payload);
+  // Negated imperatives ("do not change other controls") are instructions too:
+  // they must never be typed verbatim as dictation payload.
+  return /(?:[.;,]\s*(?:(?:and|then|also|please)\s+)*|\s+(?:and|then)\s+(?:(?:also|please)\s+)*)(?:(?:do\s+not|don't)\s+)?(?:open|launch|start|focus|click|press|type|write|replace|fill|set|update|change|edit|close|scroll|verify|check|describe|read|inspect|find|select|choose|navigate|switch|turn|search|save|delete|remove|submit|run|enter)\b/i.test(payload);
 }
 // One explicit, uniquely named control/action; model labels cannot broaden the user's words.
 export function isDirectComputerAction(goal: string, action: ComputerAction, observation: ComputerObservation): boolean {
@@ -75,6 +77,12 @@ export function isDirectComputerAction(goal: string, action: ComputerAction, obs
   if (action.kind === "type") {
     if (replacement && normalized(replacement[1]!) === normalized(target.name)) {
       const replacementPayload = replacement[2]!.trim();
+      // A compound replacement ("replace Draft with X and open Calculator",
+      // or a trailing "Do not change other controls" clause) is a multi-step
+      // goal, not dictation. It must go through planning/review so a model
+      // cannot type instruction text into the field under a single-action
+      // authorization.
+      if (!replacementPayload || hasFollowOnInstruction(replacementPayload)) return false;
       return replacementPayload === action.text || replacementPayload.replace(/\.$/, "") === action.text;
     }
     if (payload) return payload === action.text;
