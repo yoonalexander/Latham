@@ -80,6 +80,7 @@ export interface SpeechTranscribeResult {
 export class LocalSpeechWorker {
   #manager: SpeechWorkerManager | null = null;
   #initPromise: Promise<SpeechWorkerManager> | null = null;
+  #initReject: ((error: Error) => void) | null = null;
   #disposed = false;
   #turnCounter = 0;
   #generation = 0;
@@ -175,20 +176,40 @@ export class LocalSpeechWorker {
   async #ensureManager(): Promise<SpeechWorkerManager> {
     if (this.#manager) return this.#manager;
     if (this.#initPromise) return this.#initPromise;
-    const init = (async () => {
-      const manager = await this.#managerFactory(this.options);
-      if (this.#disposed) {
-        await manager.dispose().catch(() => {});
-        throw new Error("worker_disposed");
+    let initResolve!: (manager: SpeechWorkerManager) => void;
+    let initReject!: (error: Error) => void;
+    const initPromise = new Promise<SpeechWorkerManager>((resolve, reject) => {
+      initResolve = resolve;
+      initReject = reject;
+    });
+    this.#initPromise = initPromise;
+    this.#initReject = initReject;
+    void (async () => {
+      try {
+        const manager = await this.#managerFactory(this.options);
+        if (this.#disposed) {
+          await manager.dispose().catch(() => {});
+          throw new Error("worker_disposed");
+        }
+        // If cancelled externally, do not adopt the new manager: dispose it
+        // and let the already-rejected initPromise propagate cancellation.
+        if (this.#initReject !== initReject) {
+          await manager.dispose().catch(() => {});
+          return;
+        }
+        this.#manager = manager;
+        initResolve(manager);
+      } catch (error) {
+        initReject(error as Error);
       }
-      this.#manager = manager;
-      return manager;
     })();
-    this.#initPromise = init;
     try {
-      return await init;
+      return await initPromise;
     } finally {
-      if (this.#initPromise === init) this.#initPromise = null;
+      if (this.#initPromise === initPromise) {
+        this.#initPromise = null;
+        this.#initReject = null;
+      }
     }
   }
 
@@ -221,7 +242,14 @@ export class LocalSpeechWorker {
     // Capture generation before any await so a cancel() during pending
     // initialization or model loading is detected before inference starts.
     const generationBefore = this.#generation;
-    if (this.state === "stopped") await this.warm();
+    if (this.state === "stopped") {
+      try {
+        await this.warm();
+      } catch (error) {
+        if (generationBefore !== this.#generation) throw new Error("cancelled");
+        throw error;
+      }
+    }
     if (generationBefore !== this.#generation) throw new Error("cancelled");
     if (this.state !== "warm") throw new Error("worker_not_ready");
     const manager = await this.#ensureManager();
@@ -230,7 +258,14 @@ export class LocalSpeechWorker {
     this.#generation += 1;
     const generation = this.#generation;
     this.#activeTurnId = turnId;
-    const result = await manager.transcribe(pcm16, options);
+    const result = await manager.transcribe(pcm16, options).catch((error) => {
+      // A cancel/kill that fenced this turn: report `cancelled` regardless of
+      // the underlying manager error (worker_stopped, worker_killed, etc.).
+      if (generation !== this.#generation || this.#activeTurnId !== turnId) {
+        throw new Error("cancelled");
+      }
+      throw error;
+    });
     // A cancel or superseding turn fenced this result: never return it.
     if (generation !== this.#generation || this.#activeTurnId !== turnId) {
       throw new Error("cancelled");
@@ -248,11 +283,21 @@ export class LocalSpeechWorker {
   // stand down within cancelFenceMs, terminates it. Increments the wrapper
   // generation so any in-flight transcribe() promise rejects with `cancelled`,
   // and clears the active turnId so late results are discarded by isCurrent().
-  // Cancel only affects an existing manager: it never spawns a worker.
+  // Cancel only affects an existing manager: it never spawns a worker. If a
+  // warm() is pending, its initPromise is rejected so transcribe()/warm()
+  // settle within the cancellation boundary instead of waiting for a slow
+  // model load to complete.
   async cancel(reason = "cancelled"): Promise<{ rejected: number; killed: boolean }> {
     if (this.#disposed) return { rejected: 0, killed: false };
     this.#generation += 1;
     this.#activeTurnId = null;
+    // Reject any pending initialization so transcribe()/warm() settle
+    // promptly instead of waiting on an in-flight model load.
+    const initReject = this.#initReject;
+    if (initReject) {
+      this.#initReject = null;
+      initReject(new Error("cancelled"));
+    }
     const manager = this.#manager;
     if (!manager) return { rejected: 0, killed: false };
     return manager.cancel(reason);

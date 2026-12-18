@@ -365,8 +365,10 @@ describe("LocalSpeechWorker integration (WP 11.4.1)", () => {
     expect(worker.state).toBe("stopped");
     expect(worker.loaded).toBe(false);
     expect(worker.pid).toBeNull();
-    // The in-flight inference is rejected, not allowed to resolve.
-    await expect(inference).rejects.toThrow(/worker_killed|worker_disposed/);
+    // The in-flight inference is rejected, not allowed to resolve. Shutdown
+    // cancels via the turn fence, so the rejection may be "cancelled" or
+    // "worker_killed"/"worker_disposed" depending on timing.
+    await expect(inference).rejects.toThrow(/worker_killed|worker_disposed|cancelled/);
     expect(manager().killCalls).toBeGreaterThanOrEqual(0);
     // No orphaned pid after shutdown.
     expect(worker.pid).toBeNull();

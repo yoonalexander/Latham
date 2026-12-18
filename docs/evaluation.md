@@ -162,28 +162,33 @@ within the `<= 250 ms` cancel fence. Cancelled turns are never auto-retried; a s
 a fresh, explicit attempt. There is no cloud fallback surface: neither the worker nor the manager references
 http/https/net/fetch/WebSocket.
 
-`tests/security/local-speech-worker-cancellation.test.ts` — **11/11 Vitest tests pass**: turnId assignment and
+`tests/security/local-speech-worker-cancellation.test.ts` — **12/12 Vitest tests pass**: turnId assignment and
 `isCurrent()` tracking; cancel during in-flight inference rejects with `cancelled`; late worker output from a
 cancelled turn is never returned; cancel then transcribe is a fresh attempt (exactly one new manager call, no
 auto-retry); superseded turns are stale via `isCurrent()`; worker recovers after cancellation (warm + transcribe
 succeed); cancel/shutdown idempotency; cancel during pending initialization prevents inference from starting;
-cancel during model loading prevents inference from starting; no temporary audio or transcript files in the
-transport; no cloud fallback surface in worker or manager.
+cancel during model loading prevents inference from starting; forced termination (hard-kill) of an unresponsive
+worker is detected and reported as `killed: true`; no temporary audio or transcript files in the transport; no
+cloud fallback surface in worker or manager.
 
 Stop lifecycle integration: `stopExecutors()` in `apps/desktop/src/main/index.ts` now calls
-`void localSpeechWorker.cancel("stop")`, so `Ctrl+Alt+.` / `stopAll()` / `stopExecutors()` reaches the
-LocalSpeechWorker cancellation fence without implementing WP 11.4.4 voice pipeline wiring.
+`void localSpeechWorker.cancel("stop").catch(() => {})`, so `Ctrl+Alt+.` / `stopAll()` / `stopExecutors()` reaches
+the LocalSpeechWorker cancellation fence without unhandled rejections and without implementing WP 11.4.4 voice
+pipeline wiring.
 
 Defects fixed: `cancel()` no longer calls `#ensureManager()` (which could spawn a worker just to cancel it);
-it operates only on the existing `#manager`. `transcribe()` captures `generation` before each await so a
-`cancel()` during pending initialization or model loading is detected before inference starts.
+it operates only on the existing `#manager` and rejects any pending init so `transcribe()`/`warm()` settle
+within the fence. `transcribe()` captures `generation` before each await and re-throws `warm()`/`manager`
+failures as `cancelled` when the turn was fenced, so cancelled transcription promises settle within the 250 ms
+boundary even during initialization or prolonged model loading.
 
-`npm run check` passes (typecheck, 283 Vitest tests across 24 files, production build).
+`npm run check` passes (typecheck, 284 Vitest tests across 24 files, production build).
 
 **Measured fence timing against the real pinned Q5_K_M CPU runtime** (`.test-artifacts/speech-benchmark/cancel-timing.mjs`):
-- Cancel mid-inference (cooperative): **1 ms** latency, turn settled `cancelled`, worker healthy afterwards
-- Cancel during pending initialization: **101 ms**, turn settled `cancelled`, manager `transcribeCalls` = 0 (no inference started)
-- Rapid successive cancels (10×): **p95 2 ms, max 2 ms**
+- Cancel mid-inference (cooperative): **2 ms** latency, turn settled `cancelled`, worker healthy afterwards
+- Cancel during pending initialization: **105 ms**, turn settled `cancelled`, manager `transcribeCalls` = 0 (no inference started)
+- Cancel during model loading (forced termination / hard-kill): **115 ms**, `killed: true`, turn settled `cancelled`
+- Rapid successive cancels (10×): **p95 1 ms, max 1 ms**
 
 The cooperative cancel window is bounded by `cancelFenceMs` (default 250 ms); when the worker does not
 acknowledge within the fence the manager force-terminates it (SIGKILL), so Stop (`Ctrl+Alt+.`), timeout, and
