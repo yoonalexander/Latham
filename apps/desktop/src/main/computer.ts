@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { record } from "../../../../packages/contracts/src/index";
-import { emptyComputer, computerAgreementVersion, parseComputerAction, parseComputerOptions, isDirectComputerAction, type ComputerState, type ComputerAction, type ComputerObservation } from "../../../../packages/contracts/src/computer";
+import { emptyComputer, computerAgreementVersion, parseComputerAction, parseComputerOptions, isDirectComputerAction, hasFollowOnInstruction, type ComputerState, type ComputerAction, type ComputerObservation } from "../../../../packages/contracts/src/computer";
 import type { ReasoningProviderId } from "../../../../packages/contracts/src/setup";
 import { boundedJson, cloudModel } from "../../../../packages/speech/src/providers";
 
@@ -67,7 +67,7 @@ export function directComputerAction(goal: string, observation: ComputerObservat
   const write = /^(write)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   if (write) {
     const payload = write[2]!.trim();
-    if (!payload) return null;
+    if (!payload || hasFollowOnInstruction(payload)) return null;
     const focused = observation.targets.filter(target => target.focused && target.actions.includes("type"));
     return focused.length === 1 ? verify(candidate("type", { target: focused[0]!.id, text: payload })) : null;
   }
@@ -79,7 +79,7 @@ export function directComputerAction(goal: string, observation: ComputerObservat
   const rightHomophone = /^right\s+(.+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   if (rightHomophone) {
     const payload = rightHomophone[1]!.trim();
-    if (!payload || !payload.toLowerCase().startsWith("subject ")) return null;
+    if (!payload || !payload.toLowerCase().startsWith("subject ") || hasFollowOnInstruction(payload)) return null;
     const focused = observation.targets.filter(target => target.focused && target.actions.includes("type"));
     return focused.length === 1 ? verify(candidate("type", { target: focused[0]!.id, text: payload })) : null;
   }

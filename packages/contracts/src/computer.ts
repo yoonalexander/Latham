@@ -38,6 +38,11 @@ export function parseComputerAction(value: unknown, observation: ComputerObserva
   return action;
 }
 
+// A follow-on imperative clause means the utterance is a compound task, not a
+// dictation payload to type verbatim. Such goals fall through to planning/review.
+export function hasFollowOnInstruction(payload: string): boolean {
+  return /(?:[.;,]\s*(?:(?:and|then|also|please)\s+)*|\s+(?:and|then)\s+(?:(?:also|please)\s+)*)(?:open|launch|start|focus|click|press|type|write|replace|fill|set|update|change|edit|close|scroll|verify|check|describe|read|inspect|find|select|choose|navigate|switch|turn|search|save|delete|remove|submit|run|enter)\b/i.test(payload);
+}
 // One explicit, uniquely named control/action; model labels cannot broaden the user's words.
 export function isDirectComputerAction(goal: string, action: ComputerAction, observation: ComputerObservation): boolean {
   const normalized = (text: string): string => text.trim().replace(/[.!?]+$/, "").trim().toLowerCase();
@@ -66,6 +71,7 @@ export function isDirectComputerAction(goal: string, action: ComputerAction, obs
     payload = rightHomophone[1]!.trim();
     if (!payload.toLowerCase().startsWith("subject ")) return false;
   }
+  if (payload && hasFollowOnInstruction(payload)) payload = null;
   if (action.kind === "type") {
     if (replacement && normalized(replacement[1]!) === normalized(target.name)) {
       const replacementPayload = replacement[2]!.trim();

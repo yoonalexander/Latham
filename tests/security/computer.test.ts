@@ -276,6 +276,32 @@ test("deterministic right homophone does not dispatch for conversational phrases
   }
 });
 
+test("compound write instructions are not direct dictation and retain planning/review", async () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  const compoundGoals = [
+    ["Write the sample into Draft, update Other field, and open Calculator.", "the sample into Draft, update Other field, and open Calculator."],
+    ["right subject quarterly plan and open Calculator", "subject quarterly plan and open Calculator"],
+  ] as const;
+  for (const [goal, typed] of compoundGoals) {
+    expect(isDirectComputerAction(goal, action("type", { target: "edit", text: typed }), focused)).toBe(false);
+    expect(directComputerAction(goal, focused)).toBeNull();
+  }
+
+  const f = fixture(); f.computer.configure(options);
+  const focusedObs = { ...observation(), targets: [{ ...observation().targets[0]!, focused: true }] };
+  vi.mocked(f.broker.observe).mockResolvedValue(focusedObs);
+  f.decide.mockResolvedValueOnce(action("type", { target: "edit", text: "the sample" })).mockResolvedValueOnce(action("done", { text: "Draft updated." }));
+  const run = f.computer.run(compoundGoals[0][0]);
+  await vi.waitFor(() => expect(f.computer.state.pending?.scope).toBe("task"));
+  expect(f.broker.act).not.toHaveBeenCalled();
+  f.computer.approve(f.computer.state.pending!.id, true);
+  expect(await run).toBe(true);
+  expect(f.decide).toHaveBeenCalledTimes(2);
+  const actCall = vi.mocked(f.broker.act).mock.calls[0]! as unknown as [ComputerObservation, ComputerAction, ComputerState, AbortSignal];
+  expect(actCall[1].kind).toBe("type");
+  expect(actCall[1].text).toBe("the sample");
+});
+
 test("deterministic write with no focused field falls through to AI/refusal, not direct", async () => {
   const f = deterministicFixture(); f.computer.configure(options);
   vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce(observation());
