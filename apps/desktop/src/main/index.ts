@@ -43,6 +43,7 @@ let win: BrowserWindow;
 let fixture: WebContentsView;
 let tray: Tray;
 let quitting = false;
+let shuttingDown = false;
 let stopShortcutRegistered = false;
 const shortcut = "CommandOrControl+Alt+.";
 const locked = app.requestSingleInstanceLock();
@@ -406,7 +407,24 @@ async function boot(): Promise<void> {
   win.webContents.on("render-process-gone", stopAll);
   win.on("closed", () => { if (!fixture.webContents.isDestroyed()) fixture.webContents.close(); });
   fixture.webContents.on("render-process-gone", () => { controller.resetExecutor(); });
-  app.on("before-quit", async () => { quitting = true; stopAll(); await localSpeechWorker?.shutdown(); chrome.close(); desktop.close(); });
+  // Electron does not await async before-quit listeners, so an async handler
+  // alone cannot delay process exit. Block the quit with preventDefault(), run
+  // bounded worker shutdown, then call app.quit(). The shuttingDown guard
+  // prevents reentrancy: app.quit() re-emits before-quit, and on that second
+  // emission we allow the quit to proceed rather than looping forever.
+  app.on("before-quit", (event) => {
+    if (shuttingDown) return;
+    event.preventDefault();
+    shuttingDown = true;
+    void (async () => {
+      quitting = true;
+      stopAll();
+      await localSpeechWorker?.shutdown();
+      chrome.close();
+      desktop.close();
+      app.quit();
+    })();
+  });
   await fixture.webContents.loadURL("latham://fixture/index.html");
   await win.loadURL("latham://app/index.html");
   companion.position(true);

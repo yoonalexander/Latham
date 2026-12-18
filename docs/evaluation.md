@@ -103,11 +103,14 @@ Eight configurations, the same 117 clips, 4 threads, cold repeats = 5 (`npm run 
 (`services/local-speech-worker/src/manager.mjs`) into the Electron main-process lifecycle:
 ASAR-safe dev path resolution to the pinned Q5_K_M CPU-baseline runtime, bounded in-memory PCM16
 transport, warm residency with a 5-minute configurable idle unload, crash containment (fails closed,
-no auto-retry, no cloud fallback), and disposal on `app.before-quit`. Model downloads/ModelManager
+no auto-retry, no cloud fallback), and bounded disposal on `app.before-quit` (the handler calls
+`event.preventDefault()`, runs `localSpeechWorker.shutdown()` — cancel within the 250 ms fence then
+SIGKILL if still resident — then `app.quit()`, with a `shuttingDown` reentrancy guard so the
+`app.quit()` re-emission of `before-quit` is allowed to proceed). Model downloads/ModelManager
 (WP 11.5), turn-fenced cancellation (11.4.2), silence gate/grammar (11.4.3), and voice pipeline/UI
 wiring (11.4.4) remain deferred.
 
-`tests/security/local-speech-worker-lifecycle.test.ts` — **11/11 Vitest tests pass**: default config
+`tests/security/local-speech-worker-lifecycle.test.ts` — **19/19 Vitest tests pass**: default config
 targets `.test-artifacts/local-ai/.../cohere-transcribe-2.0-nano-Q5_K_M.gguf` on `cpu` with 4 threads
 and a 250 ms cancel fence / 5-minute idle unload; warm idempotency (one load); auto-warm on first
 transcribe; invalid-audio rejection before reaching the worker; fail-closed on a dead worker with no
