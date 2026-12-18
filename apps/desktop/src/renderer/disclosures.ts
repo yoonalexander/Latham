@@ -4,7 +4,7 @@ export function speechRoute(provider: SpeechProviderId): string {
   switch (provider) {
     case "gemini_live": return "Gemini cloud";
     case "whisper_cpp": return "local Whisper";
-    case "cohere_nano": return "local Cohere (not yet available)";
+    case "cohere_nano": return "local Cohere";
     case "managed": return "Latham-managed";
   }
 }
@@ -12,7 +12,7 @@ function speechPrivacy(provider: SpeechProviderId, managedOrigin: string): strin
   switch (provider) {
     case "gemini_live": return "Audio goes to Google Gemini.";
     case "whisper_cpp": return "Audio stays local with whisper.cpp.";
-    case "cohere_nano": return "Audio stays local with Cohere Transcribe (not yet available).";
+    case "cohere_nano": return "Audio stays local with Cohere Transcribe.";
     case "managed": return `Audio goes to ${managedOrigin}, then Google Gemini.`;
   }
 }
@@ -50,7 +50,7 @@ export function reasoningProviderLabel(provider: ReasoningProviderId): string {
 }
 export function speechProviderStatus(provider: SpeechProviderId, status: { keyStored: boolean; managedSignedIn: boolean; whisperExecutable?: string; whisperModel?: string; localModel?: string }): string {
   switch (provider) {
-    case "cohere_nano": return "Unavailable in this build · production Cohere integration is scheduled for WP 11.4. No cloud fallback.";
+    case "cohere_nano": return "Local Cohere speech uses the installed model · run a voice test to verify availability.";
     case "whisper_cpp":
       if (!status.whisperExecutable?.trim() || !status.whisperModel?.trim()) return "Setup required · choose whisper-cli.exe and a Whisper model.";
       return status.localModel?.startsWith("Model ready") ? "Verified when checked · local Whisper model and runtime are available." : "Paths saved · run Check saved local model to verify availability.";

@@ -22,14 +22,17 @@ export const whisperLanguages = ["en", "es", "fr", "de", "it", "pt", "ko", "ja",
 export type SpeechLanguage = (typeof speechLanguages)[number];
 export type WhisperLanguage = (typeof whisperLanguages)[number];
 
-// Returns the provider-specific supported language list for validation and UI
-// rendering. Cohere Nano does not advertise "auto"; Whisper does.
+// Cohere Nano advertises only explicit languages. Whisper advertises its own
+// subset plus automatic detection. Gemini Live and managed speech are not
+// limited to Whisper's subset: they accept every exposed language plus "auto".
+// The renderer uses this same per-provider list for its language dropdown.
+const autoSpeechLanguage = "auto" as const;
 export function languagesForProvider(provider: SpeechProviderId): readonly string[] {
   switch (provider) {
     case "cohere_nano": return speechLanguages;
     case "whisper_cpp": return whisperLanguages;
-    case "gemini_live": return whisperLanguages;
-    case "managed": return whisperLanguages;
+    case "gemini_live":
+    case "managed": return [...speechLanguages, autoSpeechLanguage];
   }
 }
 export const providerSettingsVersion = 3;
@@ -49,6 +52,7 @@ export type SetupState = {
   browserChoices: { id: BrowserId; label: string; installed: boolean }[];
   providerSettingsLocked: boolean;
   providerSettingsPersistenceError: string;
+  providerSettingsNotice: string;
   evaluation: { trials: Trial[]; locked: boolean };
   managed: ManagedState;
   canImportEnvironmentKey: boolean;
@@ -126,7 +130,8 @@ export interface SetupBridge {
   launchBrowser(): Promise<void>;
   subscribe(listener: (state: SetupState) => void): () => void;
 }
-export type ProviderSettingsContext = { version?: 1 | 2 | 3; computerRoute?: "cloud" | "local"; isMigration?: boolean };
+export type ProviderSettingsMigration = "cohere_auto_language";
+export type ProviderSettingsContext = { version?: 1 | 2 | 3; computerRoute?: "cloud" | "local"; isMigration?: boolean; migrations?: ProviderSettingsMigration[] };
 export function parseProviderSettings(input: unknown, context: ProviderSettingsContext = {}): ProviderSettings {
   const version = context.version ?? providerSettingsVersion;
   if (version !== 1 && version !== 2 && version !== 3) throw new Error("unsupported_settings_version");
@@ -154,6 +159,7 @@ export function parseProviderSettings(input: unknown, context: ProviderSettingsC
     if (context.isMigration) {
       // Migration path only: existing persisted "auto" maps to "en".
       speechLanguage = "en";
+      context.migrations?.push("cohere_auto_language");
     } else {
       throw new Error("invalid_speech_options");
     }

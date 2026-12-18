@@ -137,7 +137,8 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
     </div>
     <main id="assistant-setup" ref={pageContent} tabIndex={-1} className="settings-content" aria-label={`${page} settings`}>
     {state.providerSettingsLocked && <p className="error" role="alert">Saved AI settings could not be read. See the Windows recovery guide.</p>}
-    {state.providerSettingsPersistenceError && <p className="error" role="alert" data-testid="provider-persistence-error">{providerPersistenceMessage(state.providerSettingsPersistenceError)}</p>}
+      {state.providerSettingsNotice && <p className="mini" role="status" data-testid="provider-settings-notice">{state.providerSettingsNotice}</p>}
+  {state.providerSettingsPersistenceError && <p className="error" role="alert" data-testid="provider-persistence-error">{providerPersistenceMessage(state.providerSettingsPersistenceError)}</p>}
     {(error || state.error) && <p className="error" role="alert">{error || state.error.replaceAll("_", " ")}</p>}
     {page !== "General" && state.computer.needsReview && <div className="settings-recovery" role="status">
       Check the previous app result before starting another command. <button onClick={() => showPage("General", true)}>Review in General</button>
@@ -246,7 +247,7 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
             </div>
           )}
           {draft.speechProvider === "whisper_cpp" && <label>Speech CPU threads<select value={draft.speechThreads} onChange={event => patch({ speechThreads: Number(event.target.value) })}>{[1, 2, 3, 4].map(threads => <option key={threads} value={threads}>{threads}</option>)}</select></label>}
-          <p className="mini">{draft.speechProvider === "cohere_nano" ? "Vocabulary hints are not supported by Cohere Transcribe 2 Nano. Automatic language detection is unavailable for Cohere (language resolved to English). Local Cohere speech recognition is integrated and ready for use. Hints can bias recognition; they never authorize an action. Two threads leave CPU room for the local stop detector. Models load per turn and release on cancellation." : "English .en models require en. Other languages need separately installed multilingual weights. Hints can bias recognition; they never authorize an action. Two threads leave CPU room for the local stop detector. Models load per turn and release on cancellation."}</p>
+          <p className="mini">{draft.speechProvider === "cohere_nano" ? "Cohere Transcribe 2 Nano performs speech recognition locally using an installed model. Select an explicit supported language. Automatic language detection and vocabulary hints are unavailable. The model can remain warm between transcription requests and unload when idle. Speech recognition never silently falls back to a cloud provider." : "English .en models require en. Other languages need separately installed multilingual weights. Hints can bias recognition; they never authorize an action. Two threads leave CPU room for the local stop detector. Whisper reloads its CLI per turn and releases it on cancellation."}</p>
           {draft.speechProvider === "whisper_cpp" && <><button disabled={dirty || state.voice !== "idle"} onClick={() => void act(() => window.setup.checkLocalModel())}>Check saved local model</button><p role="status">{state.localModel}</p></>}
         </details>
         <div className="setup-buttons"><button onClick={() => void act(() => window.setup.save(draft))}>Save AI setup</button><button disabled={state.voice !== "idle" || dirty} onClick={() => void act(() => window.setup.testDecision())}>Test saved decision setup</button></div>

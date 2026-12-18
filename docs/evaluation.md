@@ -107,7 +107,7 @@ no auto-retry, no cloud fallback), and bounded disposal on `app.before-quit` (th
 `event.preventDefault()`, runs `localSpeechWorker.shutdown()` — cancel within the 250 ms fence then
 SIGKILL if still resident — then `app.quit()`, with a `shuttingDown` reentrancy guard so the
 `app.quit()` re-emission of `before-quit` is allowed to proceed). Model downloads/ModelManager
-(WP 11.5), silence gate/grammar (11.4.3), and voice pipeline/UI wiring (11.4.4) remain deferred.
+(WP 11.5), silence gate/grammar (11.4.3), and voice pipeline/UI wiring (11.4.4) were deferred.
 
 `tests/security/local-speech-worker-lifecycle.test.ts` — **19/19 Vitest tests pass**: default config
 targets `.test-artifacts/local-ai/.../cohere-transcribe-2.0-nano-Q5_K_M.gguf` on `cpu` with 4 threads
@@ -226,15 +226,15 @@ full VAD:** it does not reject every non-speech signal; non-silence noise above 
 model (which may return empty text).
 
 **Provider-specific thresholds (F6).** Existing speech providers (whisper_cpp, gemini_live, managed) retain the
-previous **0.003** RMS threshold in `voice.ts` `finish()`. Cohere Nano uses the tighter **0.002** floor in
-`LocalSpeechWorker.transcribe()` before Cohere inference. This ensures the shared voice gate does not
+previous **0.003** RMS threshold in `voice.ts` `finish()`. Cohere Nano uses the lower, more permissive **0.002** floor
+in `LocalSpeechWorker.transcribe()` before Cohere inference. This ensures the shared voice gate does not
 inadvertently reject Cohere audio before its provider-specific gate: audio between 0.002 and 0.003 passes
 Cohere but would be rejected by existing providers, which is intentional — Cohere is more sensitive to quiet
 speech. Boundary tests verify audio at RMS 0.0025 passes `requireSpeechEnergy(pcm, 0.002)` but fails
 `requireSpeechEnergy(pcm, 0.003)`.
 
 **0.003 → 0.002 threshold justification (Cohere Nano only).** WP 11.2 benchmark evidence (finding #1) measured
-that a 0.002 floor suppresses all 3 silence and 2 noise probes without dropping any quiet-speech clip. The
+that a 0.002 floor (lower / more permissive than existing providers' 0.003) suppresses all 3 silence and 2 noise probes without dropping any quiet-speech clip. The
 0.002 floor is the measured minimum that achieves 0/5 hallucinations for Cohere Nano. Verified against the full
 117-clip corpus: all 20 quiet command clips (RMS 0.0047–0.010) pass the gate and transcribe correctly; 3
 silence probes (RMS 0.00000) are suppressed; 2 noise probes pass the gate but return empty text from the model.
@@ -280,14 +280,16 @@ homophone pairs for corpus scoring.
 `packages/speech/src/mode.ts` is a pure, testable resolver:
 - Commands always resolve to `"verbatim"` regardless of user preference.
 - Dictation defaults to `"verbatim"` and resolves to `"clean"` only with explicit opt-in.
-Tested directly with both purposes and both preferences. Production voice pipeline wiring deferred to WP 11.4.4.
+Tested directly with both purposes and both preferences. Production voice pipeline wiring is added in WP 11.4.4 (implemented — awaiting review).
 
 **Provider-specific language metadata (F5).** `speechLanguages` (Cohere Nano) covers all **14 Cohere languages**
-(`en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar`) plus `auto`. `whisperLanguages` covers Whisper's
-9 languages (`en, es, fr, de, it, pt, ko, ja, zh`) plus `auto` — described as Latham's supported subset, not
-Whisper's complete capabilities. Automatic language detection (`auto`) is advertised for both providers but is
-**disclosed as unsupported by the pinned Cohere runtime**: `"auto"` is accepted as a user-facing setting but
-resolved to `"en"` by the worker protocol (`parseTranscribe` in `protocol.mjs`) before reaching the model.
+(`en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar`) and does **not** advertise `auto`. `whisperLanguages`
+covers Whisper's 9 languages (`en, es, fr, de, it, pt, ko, ja, zh`) plus `auto` — described as Latham's supported
+subset, not Whisper's complete capabilities. `languagesForProvider(provider)` exposes these lists for validation and
+the Settings dropdown: Cohere gets its 14 explicit languages, Whisper gets its subset plus `auto`, and
+`gemini_live`/`managed` accept the 14 languages plus `auto`. New Cohere settings submitting `"auto"` are rejected with
+`invalid_speech_options`; only persisted-settings migration maps `"auto"` to `"en"` and records a user-visible notice.
+The worker protocol also resolves `"auto"` to `"en"` before Cohere inference as a defensive compatibility path.
 Unsupported provider-language combinations are rejected: Whisper + a Cohere-only language (e.g. "el") fails
 `inspectLocalModel()` with `invalid_speech_options`.
 
@@ -298,7 +300,7 @@ Cohere Transcribe 2 Nano exposes no vocabulary/prompt API (WP 11.2 finding #2):
 accurately disclosing that custom vocabulary cannot be applied instead of silently ignoring it. Both providers
 are tested independently.
 
-**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **43 Vitest tests
+**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **51 Vitest tests
 pass**: energy gate suppresses digital silence and rejects all-zero audio; rejected audio never invokes inference
 or the worker manager; quiet speech (RMS >= 0.002) passes; documented `write`/`right` homophone maps to the
 `type` command with variable payload while conversational phrases ("right now", "right click", "right arrow")
@@ -307,7 +309,7 @@ all 14 Cohere languages present in `speechLanguages`; Whisper's 9-language subse
 auto language detection resolved to "en"; non-empty Cohere vocabulary throws `unsupported_vocabulary`; energy
 gate boundary tests (0.002 vs 0.003 thresholds); transcription mode resolver tested directly.
 
-`npm run check` passes (typecheck, **341 Vitest tests across 26 files**, production build). Cancellation,
+`npm run check` passes (typecheck, **364 Vitest tests across 27 files**, production build). Cancellation,
 provider isolation, and zero cloud fallback are preserved: the gate fails closed (throws `no_usable_transcript`)
 on silence, no cloud fallback surface exists, and no temporary audio or transcript files are created.
 
@@ -315,21 +317,21 @@ on silence, no cloud fallback surface exists, and no temporary audio or transcri
 
 WP 11.4.4 integrates LocalSpeechWorker into the production voice pipeline for the cohere_nano provider.
 
-**Provider integration.** `Voice.prepareSession()` now warms LocalSpeechWorker for cohere_nano instead of throwing `cohere_nano_unavailable`. `Voice.finish()` transcribes through LocalSpeechWorker with the provider-specific energy gate (0.002 for Cohere Nano, 0.003 for existing providers) and `resolveSpeechMode()` (commands always Verbatim). Existing whisper_cpp, gemini_live, and managed provider behavior is preserved unchanged.
+**Provider integration.** `Voice.prepareSession()` warms LocalSpeechWorker for `cohere_nano` (rejecting non-empty vocabulary before warm-up with `unsupported_vocabulary`) instead of throwing `cohere_nano_unavailable`. `Voice.finish()` routes strictly by the speech configuration captured at `begin()`: Cohere uses LocalSpeechWorker with its lower/more permissive 0.002 RMS gate and `resolveSpeechMode()` (commands always Verbatim), while `whisper_cpp`, `gemini_live`, and `managed` retain their previous paths and 0.003 gate. Existing whisper.cpp selection and regression behavior are preserved.
 
-**Entry points wired.** Companion PTT (`talk()`), Ctrl+Alt+Space (tray menu), hands-free activation, and Settings microphone/transcription testing all route through `Voice.finish()` with cohere_nano support. The hands-free transcribe callback (`handsfree.transcribe`) calls `voice.begin()`/`voice.finish()` and will use Cohere Nano when `speechProvider === "cohere_nano"`. Settings tests (`setup:begin`/`setup:finish`) use Voice but cannot execute commands — they only produce a transcript for review.
+**Entry points wired.** Companion PTT (`talk()`), `Ctrl+Alt+Space` (tray menu), hands-free activation, and Settings microphone/transcription testing all route through `Voice.finish()` with `cohere_nano` support. `handsfree.transcribe` calls `voice.begin()`/`voice.finish()`. The production `finishSettingsTranscription()` boundary called by the `setup:finish` IPC handler only finalizes Voice's reviewable transcript; it never invokes the real `Computer`, `BrowserController`, or `DesktopController` executors. Explicit transcript insertion/command-use paths remain separate reviewed handlers.
 
-**Activation fencing.** `talk()` reserves activation identity (`++activation`) before async preflight (`prepareSession()`) and validates after every async step (`useComputer()`, `useChrome()`, `useDesktop()`). Provider changes during activation invalidate the activation (`speechProvider` equality check). Hands-free start similarly reserves activation identity before `useComputer()` and `prepareSession()`. Companion and Settings activation cannot concurrently claim microphone ownership.
+**Activation fencing.** `SpeechActivation`/`activateSpeech()` in `apps/desktop/src/main/speech-activation.ts` reserve a monotonic activation generation and the selected speech provider before the first `await`. Stop, hide, reset, executor takeover, and provider changes invalidate the token; `talk()` and `setup:handsfree-start` validate after every async boundary, return `stale` for superseded activations without surfacing errors, and only the current activation may start hands-free capture. `useComputer(token?)`, `useChrome(token?)`, and `useDesktop(token?)` accept a caller-owned generation so their focus fences share the activation identity instead of incrementing an unrelated generation. Settings `handsfree-start` validates input with `parseHandsfreeConfig()` and uses that validated target (never comparing against the companion target).
 
-**Provider-switching turn invalidation.** `Voice.save()` invalidates any active turn when speech provider, language, vocabulary, or style changes. `Voice.finish()` rejects audio if the active turn config differs from current settings — an in-progress utterance under one provider is never rerouted to another provider.
+**Provider-switching turn invalidation.** `Voice.save()` is the production transition path: it cancels the active turn, clears `activeTurnConfig`, increments Voice's turn generation, requests worker cancellation only for an owned active Cohere inference, and then commits settings. Covered transitions are Cohere → Whisper during recording, Cohere → Gemini Live and Cohere → Whisper during active inference, and Cohere → Whisper → Cohere (away-and-back, which still invalidates the superseded turn). `Voice.finish()` also defensively rejects stale audio if the captured provider, language, vocabulary, style, whisper paths, or threads differ from current settings.
 
-**Cancellation and shutdown.** `Voice.cancel()` terminates the worker via `speechWorker?.cancel()` and clears active turn config. Stop (`Ctrl+Alt+.`), hide, timeout, provider changes, and application shutdown all invalidate active transcription turns via the turn-fenced cancellation architecture. Late results from cancelled turns are never returned. No automatic retry occurs after cancellation.
+**Cancellation and worker ownership.** `Voice.begin()` and an idle/recording `Voice.cancel()` never cancel a warm worker. `Voice.cancel()` requests `speechWorker.cancel("stop")` exactly once only while this Voice owns an active Cohere inference (single-flight fence, rejection caught); completion releases ownership in `finally`. Stop (`Ctrl+Alt+.`), hide, timeout, and shutdown invalidate active turns through the turn fence; `stopExecutors()` retains the explicit Stop/shutdown `localSpeechWorker.cancel("stop")` request. Late results from cancelled or superseded turns are never returned, and cancelled turns are never auto-retried.
 
 **Error handling.** Model unavailability, worker crashes, unsupported vocabulary, and transcription failures surface accurately through the existing error mapping. No silent cloud fallback occurs under any failure condition.
 
 **Transport.** Audio crosses process boundaries as bounded in-memory PCM16 only; no temporary audio or transcript files are created in production.
 
-**Tests.** 348 Vitest tests pass across 26 files (typecheck, production build). Integration tests in `tests/security/speech-gate-grammar-metadata.test.ts` cover provider routing, mode selection, energy threshold boundaries (0.002 vs 0.003), cancellation during transcription, worker recovery after cancellation, provider-switching invalidation, and stale transcript rejection. Tests exercise `Voice.finish()` through production code paths (not isolated component calls).
+**Tests.** The focused integration suite in `tests/security/speech-gate-grammar-metadata.test.ts` covers provider routing, mode selection, energy threshold boundaries (0.002 vs 0.003), deterministic cancellation ownership and late-transcript rejection, the production Settings transcription safety boundary with real Computer/Browser/Desktop spies plus an authorized-command positive control, and production `Voice.save()` provider transitions. `tests/security/speech-activation.test.ts` covers activation token reservation, provider-change invalidation, Stop invalidation between awaits, Settings ordering, Chrome fence token sharing, and superseded-error suppression. Final verification: `npm run check` passes (typecheck, **364 Vitest tests across 27 files**, production build); Q5_K_M CPU gate benchmark PASSED (117 clips, 3 gate_rejected, 2 inference_empty, 112 inference_nonempty, 0 inference_error, 0/5 probe hallucinations, 98.75% speech intent, 100% quiet intent); cancellation benchmark 5/5 passed. Negative controls: removing activation generation validation failed 5 activation tests; removing owned-inference worker cancellation failed 3 voice tests; removing `Voice.save()` transition invalidation failed 2 transition tests; injecting a mocked `computer.run()` dispatch into `finishSettingsTranscription()` failed the Settings safety test. All mutations were restored and the focused suites re-passed. Native Playwright attempt: 11 passed, 2 skipped (live Gemini), 9 failed (Windows foreground/focus plus existing setup/approval tests; not claimed as passing Electron synthetic-audio acceptance). Physical-microphone acceptance remains unclaimed.
 
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 

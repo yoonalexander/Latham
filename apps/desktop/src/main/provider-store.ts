@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, unlinkSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { record } from "../../../../packages/contracts/src/index";
-import { parseProviderSettings, providerDefaults, providerSettingsVersion, type ProviderSettings } from "../../../../packages/contracts/src/setup";
+import { parseProviderSettings, providerDefaults, providerSettingsVersion, type ProviderSettings, type ProviderSettingsMigration } from "../../../../packages/contracts/src/setup";
 import { parseBrowser, type BrowserId } from "../../../../packages/contracts/src/compatibility";
 import { parseStoredComputerRoute } from "../../../../packages/contracts/src/computer";
 import { sites } from "../../../../packages/contracts/src/sites";
@@ -25,6 +25,7 @@ export class ProviderStore {
   chromeUncertain = false;
   locked = false;
   persistenceError = "";
+  migrationNotice = "";
   constructor(readonly directory: string, private encryption: Encryption) {
     mkdirSync(directory, { recursive: true });
     const path = join(directory, "providers.json");
@@ -35,10 +36,13 @@ export class ProviderStore {
       if (version !== 1 && version !== 2 && version !== 3) throw new Error("unsupported_settings_version");
       if (value.chromeUncertain !== undefined && typeof value.chromeUncertain !== "boolean") throw new Error("invalid_uncertainty");
       const legacy = version < 3;
-      const settings = parseProviderSettings(value.settings, { version, ...(legacy ? { computerRoute: this.storedComputerRoute() } : {}), isMigration: true });
+      const migrations: ProviderSettingsMigration[] = [];
+      const settings = parseProviderSettings(value.settings, { version, ...(legacy ? { computerRoute: this.storedComputerRoute() } : {}), isMigration: true, migrations });
       const browser: BrowserId = version === 1 ? "chrome" : parseBrowser(value.browser);
       const browserConsent: Record<BrowserId, string[]> = version === 1 ? { chrome: consent(value.consent), edge: [] } : version === 2 ? legacyBrowserConsent(value.browserConsent) : strictConsent(value.browserConsent);
       this.settings = settings; this.browser = browser; this.browserConsent = browserConsent; this.chromeUncertain = value.chromeUncertain === true;
+      // Disclose a migration that changes a persisted user-visible value.
+      if (migrations.includes("cohere_auto_language")) this.migrationNotice = "Saved language was set to English. Cohere Transcribe 2 Nano does not support automatic language detection.";
       // Upgrade valid v1/v2 stores in place after every field is validated; failure keeps original files and marks a recoverable error.
       if (legacy) try { this.write(settings); } catch { this.persistenceError = "provider_settings_migration_failed"; }
     } catch { this.locked = this.chromeUncertain = existsSync(path); /* Malformed or unknown recovery state cannot erase uncertainty or overwrite settings. */ }
@@ -57,7 +61,7 @@ export class ProviderStore {
   save(settings: ProviderSettings = this.settings): void {
     if (this.locked) throw new Error("provider_settings_locked");
     const next = parseProviderSettings(settings);
-    try { this.write(next); this.persistenceError = ""; } catch (error) { this.persistenceError = "provider_settings_persist_failed"; throw error; }
+    try { this.write(next); this.persistenceError = ""; this.migrationNotice = ""; } catch (error) { this.persistenceError = "provider_settings_persist_failed"; throw error; }
   }
   key(): string {
     if (!this.available || !this.keyStored) throw new Error("key_setup_required");

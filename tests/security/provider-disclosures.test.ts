@@ -75,7 +75,7 @@ describe("provider privacy disclosures", () => {
 
   test("speech readiness distinguishes unavailable, unverified and credential-required providers", () => {
     expect(speechProviderLabel("cohere_nano")).toBe("Cohere Transcribe 2 Nano");
-    expect(speechProviderStatus("cohere_nano", { keyStored: true, managedSignedIn: true })).toContain("Unavailable in this build");
+    expect(speechProviderStatus("cohere_nano", { keyStored: true, managedSignedIn: true })).toContain("run a voice test");
     expect(speechProviderStatus("whisper_cpp", { keyStored: false, managedSignedIn: false })).toContain("Setup required");
     expect(speechProviderStatus("whisper_cpp", { keyStored: false, managedSignedIn: false, whisperExecutable: "C:\\whisper-cli.exe", whisperModel: "C:\\model.bin" })).toContain("verify availability");
     expect(speechProviderStatus("whisper_cpp", { keyStored: false, managedSignedIn: false, whisperExecutable: "C:\\whisper-cli.exe", whisperModel: "C:\\model.bin", localModel: "Model ready · synthetic" })).toContain("Verified when checked");

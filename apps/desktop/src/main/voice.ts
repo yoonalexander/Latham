@@ -7,6 +7,42 @@ import type { SpeechPreview } from "./speech-preview";
 import type { LocalSpeechWorker } from "./local-speech-worker";
 import type { SpeechProviderId } from "../../../../packages/contracts/src/setup";
 
+type TurnSpeechConfig = {
+  speechProvider: SpeechProviderId;
+  speechLanguage: string;
+  speechVocabulary: string;
+  speechStyle: "verbatim" | "clean";
+  whisperExecutable: string;
+  whisperModel: string;
+  whisperThreads: number;
+};
+
+function speechConfigOf(settings: {
+  speechProvider: SpeechProviderId;
+  speechLanguage: string;
+  speechVocabulary: string;
+  speechStyle: "verbatim" | "clean";
+  whisperExecutable: string;
+  whisperModel: string;
+  speechThreads: number;
+}): TurnSpeechConfig {
+  return {
+    speechProvider: settings.speechProvider,
+    speechLanguage: settings.speechLanguage,
+    speechVocabulary: settings.speechVocabulary,
+    speechStyle: settings.speechStyle,
+    whisperExecutable: settings.whisperExecutable,
+    whisperModel: settings.whisperModel,
+    whisperThreads: settings.speechThreads,
+  };
+}
+
+function sameSpeechConfig(a: TurnSpeechConfig | null, b: TurnSpeechConfig): boolean {
+  return !!a && a.speechProvider === b.speechProvider && a.speechLanguage === b.speechLanguage &&
+    a.speechVocabulary === b.speechVocabulary && a.speechStyle === b.speechStyle &&
+    a.whisperExecutable === b.whisperExecutable && a.whisperModel === b.whisperModel && a.whisperThreads === b.whisperThreads;
+}
+
 const managedErrors = ["managed_sign_in_required", "service_cancelled", "service_busy"];
 
 const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "cohere_nano_unavailable", "reasoning_provider_required", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response"]);
@@ -21,7 +57,11 @@ export class Voice {
   // Speech configuration captured at begin() time; used to reject stale
   // audio if settings changed during capture or inference (provider switching
   // must never reroute an in-progress utterance to a different provider).
-  private activeTurnConfig: { speechProvider: SpeechProviderId; speechLanguage: string; speechVocabulary: string; speechStyle: string } | null = null;
+  private activeTurnConfig: TurnSpeechConfig | null = null;
+  // The single worker inference this Voice currently owns (if any). Worker
+  // cancellation is only requested when an active inference is being
+  // invalidated; resetting Voice for a new recording must not cancel a warm worker.
+  private activeInference: { turn: number; provider: SpeechProviderId } | undefined;
   constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview, private speechWorker?: LocalSpeechWorker) {}
   async prepareSession(): Promise<void> {
     const settings = this.store.settings;
@@ -45,10 +85,31 @@ export class Voice {
     this.changed();
   }
   cancel(notify = true, clearPreview = true): void {
-    clearTimeout(this.recordingTimer); this.turn++; this.controller.abort(); this.controller = new AbortController(); this.status = "idle"; this.transcript = ""; this.previewOwned = false; if (clearPreview) this.preview?.clear(); if (notify) this.changed();
+    clearTimeout(this.recordingTimer);
+    const inference = this.activeInference;
+    this.activeInference = undefined;
+    // Invalidate Voice state synchronously before any asynchronous cancellation.
+    this.turn++;
+    this.controller.abort();
+    this.controller = new AbortController();
+    this.status = "idle";
+    this.transcript = "";
+    this.previewOwned = false;
+    if (clearPreview) this.preview?.clear();
+    if (notify) this.changed();
     this.activeTurnConfig = null;
-    // Cancel the worker so an in-flight inference is terminated immediately.
-    this.speechWorker?.cancel();
+    // Only an in-flight Cohere inference owns a worker cancellation request.
+    // A plain idle recording reset (begin() calls cancel() to reinitialize
+    // state) must not cancel a warm worker.
+    if (inference?.provider === "cohere_nano") this.cancelWorker();
+  }
+  private cancelWorker(): void {
+    const worker = this.speechWorker;
+    if (!worker) return;
+    // Fire-and-forget within the worker's single-flight 250 ms fence; a
+    // cancellation failure must never become an unhandled rejection or
+    // overwrite newer Voice turn state.
+    void worker.cancel("stop").catch(() => {});
   }
   save(value: unknown): void {
     const settings = parseProviderSettings(value);
@@ -56,17 +117,8 @@ export class Voice {
       if (!this.managed) throw new Error("managed_sign_in_required");
       this.managed.ready();
     }
-    // If speech configuration changed, invalidate any active recording/turn so
-    // an in-progress utterance under the old provider is never rerouted to the
-    // newly selected provider.
-    if (this.activeTurnConfig && (
-      this.activeTurnConfig.speechProvider !== settings.speechProvider ||
-      this.activeTurnConfig.speechLanguage !== settings.speechLanguage ||
-      this.activeTurnConfig.speechVocabulary !== settings.speechVocabulary ||
-      this.activeTurnConfig.speechStyle !== settings.speechStyle
-    )) {
-      this.activeTurnConfig = null;
-    }
+    // cancel() invalidates the active turn, clears the captured config, and
+    // cancels an in-flight Cohere inference before the new settings commit.
     this.cancel();
     this.store.save(settings);
     this.error = "";
@@ -81,12 +133,7 @@ export class Voice {
     this.changed();
     // Capture the speech configuration at the start of this turn so that a
     // provider or language change during capture cannot reroute the audio.
-    this.activeTurnConfig = {
-      speechProvider: this.store.settings.speechProvider,
-      speechLanguage: this.store.settings.speechLanguage,
-      speechVocabulary: this.store.settings.speechVocabulary,
-      speechStyle: this.store.settings.speechStyle,
-    };
+    this.activeTurnConfig = speechConfigOf(this.store.settings);
     return this.turn;
   }
   frame(id: unknown, sequence: unknown, pcm: unknown): void {
@@ -104,19 +151,16 @@ export class Voice {
       if (!(pcm instanceof ArrayBuffer)) throw new Error("invalid_audio");
       const bytes = new Uint8Array(pcm), audio = wav(bytes);
       const settings = this.store.settings;
-      // Defense in depth: if the speech config changed since this turn began,
-      // reject the audio - it must not be processed by a different provider.
-      if (this.activeTurnConfig && (
-        this.activeTurnConfig.speechProvider !== settings.speechProvider ||
-        this.activeTurnConfig.speechLanguage !== settings.speechLanguage ||
-        this.activeTurnConfig.speechVocabulary !== settings.speechVocabulary ||
-        this.activeTurnConfig.speechStyle !== settings.speechStyle
-      )) {
+      // Defense in depth: if the speech config changed since this turn began
+      // (or was never captured), reject the audio - it must never be processed
+      // by a different provider than the one that recorded it.
+      if (!sameSpeechConfig(this.activeTurnConfig, speechConfigOf(settings))) {
+        this.error = "invalid_speech_options";
         return;
       }
       // Provider-aware pre-model energy/silence gate. Existing providers
       // (whisper_cpp, gemini_live, managed) retain the 0.003 RMS floor;
-      // Cohere Nano uses the tighter 0.002 floor enforced inside
+      // Cohere Nano uses the more permissive 0.002 floor enforced inside
       // LocalSpeechWorker.transcribe() before inference, so Voice must not
       // apply a stricter 0.003 gate that would reject Cohere audio first.
       // This is an energy floor, not a full VAD: it does not reject every
@@ -131,8 +175,16 @@ export class Voice {
           // The settings test and hands-free paths are command transcription,
           // so resolveSpeechMode("command", ...) always returns "verbatim".
           const style = resolveSpeechMode("command", settings.speechStyle);
-          const result = await this.speechWorker.transcribe(bytes, { language: settings.speechLanguage, style, vocabulary: settings.speechVocabulary });
-          text = result.text;
+          const inference = { turn: generation, provider: "cohere_nano" as const };
+          this.activeInference = inference;
+          try {
+            const result = await this.speechWorker.transcribe(bytes, { language: settings.speechLanguage, style, vocabulary: settings.speechVocabulary });
+            // A cancelled or superseded turn never publishes a late inference result.
+            if (signal.aborted || inference.turn !== this.turn) return;
+            text = result.text;
+          } finally {
+            if (this.activeInference === inference) this.activeInference = undefined;
+          }
           break;
         }
         case "whisper_cpp": text = await localTranscribe(audio, settings.whisperExecutable, settings.whisperModel, signal, settings); break;

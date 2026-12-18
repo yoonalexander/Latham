@@ -28,7 +28,9 @@ import { WorkflowShortcuts } from "./workflow-shortcuts";
 import { ManagedClient } from "./managed-client";
 import { Companion } from "./companion";
 import type { CompanionState } from "../../../../packages/contracts/src/companion";
-import type { HandsfreeTarget } from "../../../../packages/contracts/src/handsfree";
+import { parseHandsfreeConfig, type HandsfreeTarget } from "../../../../packages/contracts/src/handsfree";
+import { SpeechActivation, activateSpeech, type ActivationHooks } from "./speech-activation";
+import { finishSettingsTranscription } from "./settings-transcription";
 import { ControlHold, watchControl } from "./control-hold";
 import { Computer, WindowsComputer, computerDecision } from "./computer";
 import { SpeechPreview, createLiveSpeech } from "./speech-preview";
@@ -112,8 +114,8 @@ async function boot(): Promise<void> {
   });
   controller.setPermission(storage.settings.fixtureAllowed);
   let resetting = false;
-  // A completed fence cannot revive an activation invalidated by Stop or reset.
-  let activation = 0;
+  // A completed fence cannot revive an activated turn invalidated by Stop, hide,
+  // reset, executor takeover or a provider change.
   const state = (): DesktopState => ({ ...controller.getState(), settings: { ...storage.settings }, stopShortcutRegistered });
   const send = (): void => { if (!quitting && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("latham:state", state()); };
   controller.subscribe(send);
@@ -121,6 +123,7 @@ async function boot(): Promise<void> {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== "latham://app/index.html") throw new Error("forbidden_sender");
   };
   const providerStore = new ProviderStore(app.getPath("userData"), safeStorage);
+  const speechActivation = new SpeechActivation(() => providerStore.settings.speechProvider);
   const shortcuts = new WorkflowShortcuts(app.getPath("userData"), safeStorage);
   localSpeechWorker = new LocalSpeechWorker();
   const evaluation = new EvaluationStore(app.getPath("userData"));
@@ -129,7 +132,7 @@ async function boot(): Promise<void> {
   let browser: BrowserController;
   let desktop: DesktopController;
   let utteranceBinding: string | null = null;
-  const setupState = (): SetupState => ({ speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state });
+  const setupState = (): SetupState => ({ speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state });
   const setupSend = (): void => {
     if (quitting) return;
     if (voice && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("setup:state", setupState());
@@ -152,7 +155,7 @@ async function boot(): Promise<void> {
   const hostDirectory = join(app.getPath("userData"), "native");
   const selectedHostDirectory = () => join(hostDirectory, providerStore.browser);
   chrome.writeConfig(selectedHostDirectory());
-  const stopExecutors = (preserveSpeech = false): void => { const finalSpeech = preserveSpeech && speechPreview.state.status === "final" ? speechPreview.state.text : ""; activation++; controlHold?.event("cancel"); microphoneOwner = null; void computer.stop(true); managed.stop(); workflow.cancel(); visual?.stop(); controller.stop(); voice.cancel(); void localSpeechWorker.cancel("stop").catch(() => {}); chrome.pause(); desktop.pause(); if (finalSpeech) speechPreview.final(finalSpeech); };
+  const stopExecutors = (preserveSpeech = false): void => { const finalSpeech = preserveSpeech && speechPreview.state.status === "final" ? speechPreview.state.text : ""; speechActivation.invalidate(); controlHold?.event("cancel"); microphoneOwner = null; void computer.stop(true); managed.stop(); workflow.cancel(); visual?.stop(); controller.stop(); voice.cancel(); void localSpeechWorker.cancel("stop").catch(() => {}); chrome.pause(); desktop.pause(); if (finalSpeech) speechPreview.final(finalSpeech); };
   handsfree = new Handsfree(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe")), {
     available: target => target === "computer" ? computer.ready || (computer.active && computer.state.allowed && computer.state.fenceConfirmed) : target === "chrome" ? chrome.connected && chrome.active && !chrome.needsReview : desktop.state.active && desktop.state.bound && !desktop.state.needsReview,
     transcribe: async pcm => { utteranceBinding = desktop.bindingId ?? browser.bindingId; const id = voice.begin(false); await voice.finish(id, pcm); if (voice.error || !voice.transcript) throw new Error("handsfree_transcription_failed"); return voice.transcript; },
@@ -180,27 +183,27 @@ async function boot(): Promise<void> {
     while (!confirmed() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
     if (!confirmed()) throw new Error("executor_fence_unconfirmed");
   };
-  const useChrome = async (): Promise<void> => {
+  const useChrome = async (activationToken?: number): Promise<void> => {
     manual();
-    const turn = ++activation, epoch = chrome.sessionEpoch;
+    const turn = activationToken ?? speechActivation.next(), epoch = chrome.sessionEpoch;
     visual.stop(false);
     controller.stop(); desktop.pause(); await waitFence(() => desktop.state.fenceConfirmed && computer.state.fenceConfirmed);
-    if (turn !== activation || epoch !== chrome.sessionEpoch) throw new Error("cancelled");
+    if (turn !== speechActivation.current() || epoch !== chrome.sessionEpoch) throw new Error("cancelled");
     if (desktop.state.needsReview || controller.needsReview || computer.state.needsReview) throw new Error("executor_reconciliation_required");
   };
-  const useDesktop = async (): Promise<void> => {
+  const useDesktop = async (activationToken?: number): Promise<void> => {
     manual();
-    const turn = ++activation;
+    const turn = activationToken ?? speechActivation.next();
     visual.stop();
     controller.stop(); chrome.pause(); const epoch = chrome.sessionEpoch; await waitFence(() => (!chrome.connected || chrome.fenceConfirmed) && computer.state.fenceConfirmed);
-    if (turn !== activation || epoch !== chrome.sessionEpoch) throw new Error("cancelled");
+    if (turn !== speechActivation.current() || epoch !== chrome.sessionEpoch) throw new Error("cancelled");
     if (chrome.needsReview || controller.needsReview || computer.state.needsReview) throw new Error("executor_reconciliation_required");
   };
-  const useComputer = async (): Promise<void> => {
+  const useComputer = async (activationToken?: number): Promise<void> => {
     manual(); if (!computer.ready) throw new Error("computer_setup_required");
-    const turn = ++activation; visual.stop(); controller.stop(); desktop.pause(); chrome.pause();
+    const turn = activationToken ?? speechActivation.next(); visual.stop(); controller.stop(); desktop.pause(); chrome.pause();
     await waitFence(() => desktop.state.fenceConfirmed && (!chrome.connected || chrome.fenceConfirmed) && computer.state.fenceConfirmed);
-    if (turn !== activation) throw new Error("cancelled");
+    if (turn !== speechActivation.current()) throw new Error("cancelled");
     if (desktop.state.needsReview || chrome.needsReview || controller.needsReview) throw new Error("executor_reconciliation_required");
   };
   ipcMain.handle("setup:state", event => { guard(event); return setupState(); });
@@ -246,10 +249,20 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:visual-find", (event, query: unknown) => { guard(event); manual(); browser.stop(); voice.cancel(); return visual.find(query); });
   ipcMain.handle("setup:visual-highlight", (event, id: unknown) => { guard(event); manual(); return visual.highlight(id); });
   ipcMain.handle("setup:visual-open", event => { guard(event); manual(); return visual.open(); });
-  ipcMain.handle("setup:handsfree-start", async (event, config: unknown) => { guard(event); if (workflow.active || visual.state.busy || voice.status !== "idle" || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy"); const generation = ++activation; const target = config && typeof config === "object" && "target" in config ? config.target : companionTarget; const speechProvider = providerStore.settings.speechProvider; const isCurrent = () => generation === activation && target === companionTarget && speechProvider === providerStore.settings.speechProvider; if (target === "computer") { if (!computer.ready) throw new Error("computer_setup_required"); if (!isCurrent()) return; } await voice.prepareSession(); if (!isCurrent()) return; visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(config); });
+  ipcMain.handle("setup:handsfree-start", async (event, config: unknown) => {
+    guard(event);
+    if (workflow.active || visual.state.busy || voice.status !== "idle" || browser.state.busy || desktop.state.busy || controller.needsReview || handsfree.active) throw new Error("voice_busy");
+    // Validate the submitted config before any side effect, then fence the
+    // Settings activation against companion activation and provider changes.
+    const validated = parseHandsfreeConfig(config);
+    const outcome = await activateSpeech(speechActivation, activationHooks, { kind: "settings", target: validated.target });
+    if (outcome.status === "stale") return;
+    if (outcome.status === "failed") throw outcome.error;
+    visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(validated);
+  });
   ipcMain.on("setup:handsfree-frame", (event, id: unknown, sequence: unknown, pcm: unknown) => { try { guard(event); } catch { return; } if (microphoneOwner === "settings") handsfree.frame(id, sequence, pcm); });
   ipcMain.handle("setup:handsfree-failure", (event, id: unknown) => { guard(event); if (microphoneOwner === "settings") handsfree.fail(id); });
-  ipcMain.handle("setup:finish", (event, id: unknown, pcm: unknown) => { guard(event); manual(); return voice.finish(id, pcm); });
+  ipcMain.handle("setup:finish", (event, id: unknown, pcm: unknown) => { guard(event); manual(); return finishSettingsTranscription({ voice, computer, browser, desktop }, id, pcm); });
   ipcMain.handle("setup:cancel", event => { guard(event); if (handsfree.active) stopAll(); else voice.cancel(); });
   ipcMain.handle("setup:clear-transcript", event => { guard(event); if (handsfree.active) stopAll(); else voice.cancel(); });
   ipcMain.handle("setup:chrome-resume", async event => { guard(event); await useChrome(); chrome.resume(); });
@@ -269,7 +282,7 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:desktop-reconcile", event => { guard(event); desktop.reconcile(); });
   ipcMain.handle("latham:state", event => { guard(event); return state(); });
   ipcMain.handle("latham:run", (event, command: unknown) => { guard(event); if (resetting || computer.active || !computer.state.fenceConfirmed || computer.state.needsReview || desktop.state.active || desktop.state.busy || chrome.active) throw new Error("executor_unavailable"); return controller.run(command); });
-  ipcMain.handle("latham:resume", async event => { guard(event); manual(); if (resetting) throw new Error("executor_unavailable"); if (controller.needsReview) { controller.resume(); return; } const turn = ++activation; desktop.pause(); chrome.pause(); const epoch = chrome.sessionEpoch; await waitFence(() => computer.state.fenceConfirmed && desktop.state.fenceConfirmed && (!chrome.connected || chrome.fenceConfirmed)); if (turn !== activation || epoch !== chrome.sessionEpoch || resetting) throw new Error("cancelled"); if (computer.state.needsReview || desktop.state.needsReview || chrome.needsReview) throw new Error("executor_reconciliation_required"); controller.resume(); });
+  ipcMain.handle("latham:resume", async event => { guard(event); manual(); if (resetting) throw new Error("executor_unavailable"); if (controller.needsReview) { controller.resume(); return; } const turn = speechActivation.next(); desktop.pause(); chrome.pause(); const epoch = chrome.sessionEpoch; await waitFence(() => computer.state.fenceConfirmed && desktop.state.fenceConfirmed && (!chrome.connected || chrome.fenceConfirmed)); if (turn !== speechActivation.current() || epoch !== chrome.sessionEpoch || resetting) throw new Error("cancelled"); if (computer.state.needsReview || desktop.state.needsReview || chrome.needsReview) throw new Error("executor_reconciliation_required"); controller.resume(); });
   ipcMain.handle("latham:stop", event => { guard(event); stopAll(); });
   ipcMain.handle("latham:settings", (event, input: unknown) => {
     guard(event);
@@ -280,7 +293,7 @@ async function boot(): Promise<void> {
   });
   ipcMain.handle("latham:clear", event => { guard(event); storage.clearDiagnostics(); controller.clearDiagnostics(); });
   ipcMain.handle("latham:reset", async event => {
-    guard(event); manual(); if (resetting) return; activation++; resetting = true; controller.stop();
+    guard(event); manual(); if (resetting) return; speechActivation.invalidate(); resetting = true; controller.stop();
     try { await fixture.webContents.loadURL("latham://fixture/index.html"); controller.resetExecutor(); }
     finally { resetting = false; send(); }
   });
@@ -313,6 +326,20 @@ async function boot(): Promise<void> {
     (id, sequence, pcm) => { if (microphoneOwner === "companion") handsfree.frame(id, sequence, pcm); },
     id => { if (microphoneOwner === "companion") handsfree.fail(id); }, stopAll, (id, approved) => computer.approve(id, approved), () => computer.pendingImage);
   showLatham = () => companion!.show();
+  const activationHooks: ActivationHooks = {
+    prepareSession: () => voice.prepareSession(),
+    useComputer: token => useComputer(token),
+    useChrome: token => useChrome(token),
+    useDesktop: token => useDesktop(token),
+    prepareChrome: async (token, isCurrent, stillHeld) => {
+      if (!chrome.active) {
+        await waitFence(() => !chrome.connected || chrome.fenceConfirmed);
+        if (token !== speechActivation.current() || !isCurrent() || !stillHeld()) throw new Error("cancelled");
+        chrome.resume();
+      }
+    },
+    assertDesktopReady: () => { if (!desktop.state.active || !desktop.state.bound) throw new Error("prepare_editor"); },
+  };
   let talkStarting = false;
   const talk = async (mode: "single" | "hold" = "single", stillHeld = (): boolean => true): Promise<string | null> => {
     companion!.show();
@@ -320,31 +347,12 @@ async function boot(): Promise<void> {
     talkStarting = true;
     try {
       if (computer.active || workflow.active || visual.state.busy || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy");
-      const generation = ++activation;
       const target = companionTarget;
-      const speechProvider = providerStore.settings.speechProvider;
-      const isCurrent = () => generation === activation && target === companionTarget && speechProvider === providerStore.settings.speechProvider;
-
-      await voice.prepareSession();
-
-      if (!isCurrent()) return null;
-
-      if (target === "computer") {
-        if (!computer.ready) throw new Error("computer_setup_required");
-        if (!isCurrent()) return null;
-      } else if (target === "chrome") {
-        await useChrome();
-        if (!isCurrent()) return null;
-        if (!chrome.active) { await waitFence(() => !chrome.connected || chrome.fenceConfirmed); if (generation !== activation || !stillHeld()) throw new Error("cancelled"); chrome.resume(); }
-        if (!isCurrent()) return null;
-      } else {
-        await useDesktop();
-        if (!isCurrent()) return null;
-        if (!desktop.state.active || !desktop.state.bound) throw new Error("prepare_editor");
-      }
-      if (!stillHeld()) throw new Error("cancelled");
+      const outcome = await activateSpeech(speechActivation, activationHooks, { kind: "companion", target, stillHeld });
+      if (outcome.status === "stale") return null;
+      if (outcome.status === "failed") throw outcome.error;
       microphoneOwner = "companion";
-      const id = handsfree.start({ target: companionTarget, wake: false }, mode);
+      const id = handsfree.start({ target, wake: false }, mode);
       if (handsfree.active) win.hide();
       return handsfree.active ? id : null;
     } catch (error) {
@@ -354,7 +362,7 @@ async function boot(): Promise<void> {
         : code === "voice_busy" ? "Finish or stop the current task first."
         : code === "prepare_editor" ? "Prepare Notepad in Settings first."
         : code === "computer_setup_required" ? idleNotice()
-        : code === "cohere_nano_unavailable" ? "Local Cohere speech is not yet available. Configure local speech or connect Gemini in Settings."
+        : code === "cohere_nano_unavailable" ? "Local Cohere speech is unavailable. Check the installed local speech runtime in Settings."
         : /local_asr|local_model|english_model/.test(code) ? "Connect Gemini in Settings, or configure local speech under Advanced settings."
         : /key/.test(code) ? "Connect Gemini in Settings to use your voice."
         : /managed/.test(code) ? "Sign in to managed AI or choose another speech provider in Settings."

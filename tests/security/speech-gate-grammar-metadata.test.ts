@@ -4,12 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmsOfPcm16, requireSpeechEnergy, inspectLocalModel } from "../../packages/speech/src/providers";
 import { resolveSpeechMode } from "../../packages/speech/src/mode";
-import { parseProviderSettings, providerDefaults, speechLanguages, whisperLanguages } from "../../packages/contracts/src/setup";
+import { parseProviderSettings, providerDefaults, speechLanguages, whisperLanguages, languagesForProvider, type ProviderSettingsMigration } from "../../packages/contracts/src/setup";
 import { Computer, directComputerAction, type ComputerBroker, type ComputerProviders } from "../../apps/desktop/src/main/computer";
 import type { ComputerObservation } from "../../packages/contracts/src/computer";
 import { LocalSpeechWorker } from "../../apps/desktop/src/main/local-speech-worker";
 import { Voice } from "../../apps/desktop/src/main/voice";
 import { ProviderStore } from "../../apps/desktop/src/main/provider-store";
+import { BrowserController } from "../../apps/desktop/src/main/browser-controller";
+import { DesktopController } from "../../apps/desktop/src/main/desktop-controller";
+import { finishSettingsTranscription } from "../../apps/desktop/src/main/settings-transcription";
 
 // The deterministic command grammar used to score corpus regression results.
 // Imported via a URL so the untyped `.mjs` module is resolved at runtime
@@ -290,6 +293,39 @@ describe("WP 11.4.3 — provider-specific language metadata", () => {
       speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim",
     })).not.toThrow();
   });
+
+  test("languagesForProvider exposes provider-specific lists and rejects Cohere auto for new settings", () => {
+    expect(languagesForProvider("cohere_nano")).toEqual([...speechLanguages]);
+    expect(languagesForProvider("cohere_nano")).not.toContain("auto");
+    expect(languagesForProvider("whisper_cpp")).toContain("auto");
+    expect(languagesForProvider("gemini_live")).toContain("auto");
+    expect(languagesForProvider("managed")).toContain("auto");
+    expect(() => parseProviderSettings({ ...providerDefaults, speechProvider: "cohere_nano", speechLanguage: "auto" })).toThrow("invalid_speech_options");
+    expect(parseProviderSettings({ ...providerDefaults, speechProvider: "whisper_cpp", speechLanguage: "auto" }).speechLanguage).toBe("auto");
+    expect(parseProviderSettings({ ...providerDefaults, speechProvider: "gemini_live", speechLanguage: "auto" }).speechLanguage).toBe("auto");
+    const migrations: ProviderSettingsMigration[] = [];
+    const migrated = parseProviderSettings({ ...providerDefaults, speechProvider: "cohere_nano", speechLanguage: "auto" }, { isMigration: true, migrations });
+    expect(migrated.speechLanguage).toBe("en");
+    expect(migrations).toEqual(["cohere_auto_language"]);
+  });
+
+  test("ProviderStore discloses the Cohere auto-to-English migration and clears the notice on save", () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-migration-notice-"));
+    writeFileSync(join(directory, "providers.json"), JSON.stringify({
+      version: 3,
+      settings: { ...providerDefaults, speechProvider: "cohere_nano", speechLanguage: "auto" },
+      browser: "chrome",
+      browserConsent: { chrome: [], edge: [] },
+      chromeUncertain: false,
+    }));
+    const encryption = { isEncryptionAvailable: () => true, encryptString: (_value: string) => Buffer.from([]), decryptString: (_value: Buffer) => "" };
+    const store = new ProviderStore(directory, encryption);
+    expect(store.locked).toBe(false);
+    expect(store.settings.speechLanguage).toBe("en");
+    expect(store.migrationNotice).toContain("Cohere Transcribe 2 Nano does not support automatic language detection");
+    store.save();
+    expect(store.migrationNotice).toBe("");
+  });
 });
 
 describe("WP 11.4.3 — provider-specific vocabulary support", () => {
@@ -435,6 +471,16 @@ function validAudio(): ArrayBuffer {
   return new Int16Array(1600).fill(1000).buffer;
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void } {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("WP 11.4.4 — production integration tests (F6)", () => {
   test("Cohere Nano passes audio between 0.002 and 0.003 through Voice, Whisper rejects it", async () => {
     const between = pcmAtRms(0.0025);
@@ -473,47 +519,66 @@ describe("WP 11.4.4 — production integration tests (F6)", () => {
     expect(worker.transcribeCalls[0]!.options?.style).toBe("verbatim");
   });
 
-  test("Voice.finish cancels stale transcript after cancel during inference", async () => {
+  test("Voice cancel during Cohere inference cancels the worker once and rejects the late transcript", async () => {
     const { voice, worker } = makeVoiceForCohere();
-    // Override transcribe to never resolve until we cancel
-    let resolveTranscribe!: (value: { text: string; elapsedMs: number; turnId: string }) => void;
-    let inferenceStarted: (() => void) | undefined = undefined;
-    const cancelSpy = vi.spyOn(worker, "cancel");
+    const inferenceStarted = deferred<void>();
+    const pendingInference = deferred<{ text: string; elapsedMs: number; turnId: string }>();
     worker.transcribe = async (_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) => {
       worker.transcribeCalls.push({ pcm: _pcm, options: _options });
-      return new Promise<{ text: string; elapsedMs: number; turnId: string }>((resolve) => {
-        resolveTranscribe = resolve;
-        inferenceStarted = () => resolveTranscribe = resolve;
-        inferenceStarted!();
-      });
+      inferenceStarted.resolve();
+      return pendingInference.promise;
     };
+    const cancelSpy = vi.spyOn(worker, "cancel");
 
     const id = voice.begin();
+    // Starting a recording turn must not cancel a warm worker.
+    expect(cancelSpy).not.toHaveBeenCalled();
+    cancelSpy.mockClear();
+
     const finishing = voice.finish(id, validAudio());
-    // Wait for the transcribe call to actually start (explicit sync, not sleep)
-    await new Promise<void>(resolve => {
-      const check = () => { if (inferenceStarted) resolve(); else setTimeout(check, 1); };
-      check();
-    });
+    await inferenceStarted.promise;
     expect(worker.transcribeCalls).toHaveLength(1);
+    expect(cancelSpy).not.toHaveBeenCalled();
 
-    // Cancel during inference
+    // Cancel while the Cohere inference is active: this Voice owns the worker
+    // cancellation request exactly once.
     voice.cancel();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(cancelSpy).toHaveBeenCalledWith("stop");
 
-    // Verify cancellation was invoked on the worker
-    expect(cancelSpy).toHaveBeenCalled();
-
-    // Resolve the stale inference - it must not be published
-    resolveTranscribe!({ text: "open Notepad", elapsedMs: 100, turnId: "stale-turn" });
-    try { await finishing; } catch { /* expected - cancelled */ }
+    // Late completion of the cancelled inference must be ignored.
+    pendingInference.resolve({ text: "open Notepad", elapsedMs: 100, turnId: "stale-turn" });
+    await finishing;
 
     expect(voice.transcript).not.toBe("open Notepad");
     expect(voice.transcript).toBe("");
     expect(voice.status).toBe("idle");
+    expect(worker.transcribeCalls).toHaveLength(1);
   });
 
-  test("Settings transcription does not dispatch computer actions", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "latham-test-settings-computer-"));
+  test("Voice.cancel does not cancel the worker when no Cohere inference is active", async () => {
+    const { voice, worker } = makeVoiceForCohere();
+    const cancelSpy = vi.spyOn(worker, "cancel");
+    await voice.prepareSession();
+
+    // Idle cancel and recording-turn reset must not terminate a warm worker.
+    voice.cancel();
+    expect(cancelSpy).not.toHaveBeenCalled();
+    voice.begin();
+    expect(cancelSpy).not.toHaveBeenCalled();
+    voice.cancel();
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    // Once the inference completes, Voice releases worker ownership.
+    const id = voice.begin();
+    await voice.finish(id, validAudio());
+    expect(worker.transcribeCalls).toHaveLength(1);
+    voice.cancel();
+    expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  test("Settings transcription does not dispatch computer, browser, or desktop actions", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-test-settings-route-"));
     const broker: ComputerBroker = {
       observe: vi.fn(),
       launch: vi.fn(),
@@ -525,15 +590,29 @@ describe("WP 11.4.4 — production integration tests (F6)", () => {
     const providers: ComputerProviders = { reasoningProvider: () => "deterministic", ollamaModel: () => "qwen2.5:1.5b" };
     const computer = new Computer(directory, broker, decide, vi.fn(), () => false, providers);
     computer.configure({ allowed: true, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });
+    const { voice, storage } = makeVoiceForCohere();
+    const browser = new BrowserController({ onInvalidate: () => {} } as unknown as ConstructorParameters<typeof BrowserController>[0], storage, vi.fn());
+    const desktop = new DesktopController(join(directory, "desktop"), "unused", () => 0, vi.fn());
+    const computerRun = vi.spyOn(computer, "run");
+    const browserRun = vi.spyOn(browser, "run");
+    const desktopRun = vi.spyOn(desktop, "run");
 
-    const { voice } = makeVoiceForCohere();
     const id = voice.begin();
-    await voice.finish(id, validAudio());
+    await finishSettingsTranscription({ voice, computer, browser, desktop }, id, validAudio());
+
     expect(voice.transcript).toBe("open Notepad");
-    // Settings transcription only produces a transcript for review;
-    // it does not dispatch computer actions.
-    expect(broker.launch).not.toHaveBeenCalled();
+    expect(voice.error).toBe("");
     expect(voice.notice).toContain("Final transcript");
+    // Settings transcription only produces a transcript for review; none of
+    // the executors or the computer broker may be invoked.
+    expect(computerRun).not.toHaveBeenCalled();
+    expect(browserRun).not.toHaveBeenCalled();
+    expect(desktopRun).not.toHaveBeenCalled();
+    expect(broker.launch).not.toHaveBeenCalled();
+    expect(broker.observe).not.toHaveBeenCalled();
+    expect(broker.act).not.toHaveBeenCalled();
+    expect(broker.restore).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
   });
 
   test("Positive control: authorized command path dispatches computer actions", async () => {
@@ -555,16 +634,79 @@ describe("WP 11.4.4 — production integration tests (F6)", () => {
     expect(broker.launch).toHaveBeenCalledWith("notepad", expect.anything(), expect.anything());
   });
 
-  test("Cohere Nano provider switching invalidates pending activation", async () => {
-    const { voice: v1, worker } = makeVoiceForCohere();
-    const id1 = v1.begin();
-    // Switch provider while a turn is pending
-    (v1.store.settings as any).speechProvider = "whisper_cpp";
-    // The pending Cohere turn must not be rerouted to the new provider
-    await v1.finish(id1, validAudio());
-    expect(v1.transcript).toBe("");
-    expect(v1.status).toBe("idle");
-    // No whisper CLI was invoked
+  test("Voice.save provider switch from Cohere to Whisper invalidates a pending recording", async () => {
+    const { voice, worker, storage } = makeVoiceForCohere();
+    const cancelSpy = vi.spyOn(worker, "cancel");
+    const id = voice.begin();
+    voice.save({ ...storage.settings, speechProvider: "whisper_cpp", whisperExecutable: "C:\\tools\\whisper-cli.exe", whisperModel: "C:\\models\\ggml-base.en.bin" });
+    expect(storage.settings.speechProvider).toBe("whisper_cpp");
+    expect(cancelSpy).not.toHaveBeenCalled();
+    await voice.finish(id, validAudio());
+    expect(voice.transcript).toBe("");
+    expect(voice.status).toBe("idle");
     expect(worker.transcribeCalls).toHaveLength(0);
+  });
+
+  test("Voice.save provider switch from Cohere to Gemini Live during inference cancels the worker and rejects the stale result", async () => {
+    const { voice, worker, storage } = makeVoiceForCohere();
+    const inferenceStarted = deferred<void>();
+    const pendingInference = deferred<{ text: string; elapsedMs: number; turnId: string }>();
+    worker.transcribe = async (_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) => {
+      worker.transcribeCalls.push({ pcm: _pcm, options: _options });
+      inferenceStarted.resolve();
+      return pendingInference.promise;
+    };
+    const cancelSpy = vi.spyOn(worker, "cancel");
+    const id = voice.begin();
+    const finishing = voice.finish(id, validAudio());
+    await inferenceStarted.promise;
+    voice.save({ ...storage.settings, speechProvider: "gemini_live", speechLanguage: "en" });
+    expect(storage.settings.speechProvider).toBe("gemini_live");
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(cancelSpy).toHaveBeenCalledWith("stop");
+    pendingInference.resolve({ text: "open Notepad", elapsedMs: 100, turnId: "stale-turn" });
+    await finishing;
+    expect(voice.transcript).toBe("");
+    expect(voice.status).toBe("idle");
+  });
+
+  test("Voice.save provider switch during Cohere inference to Whisper rejects the stale result without invoking Whisper", async () => {
+    const { voice, worker, storage } = makeVoiceForCohere();
+    const inferenceStarted = deferred<void>();
+    const pendingInference = deferred<{ text: string; elapsedMs: number; turnId: string }>();
+    worker.transcribe = async (_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) => {
+      worker.transcribeCalls.push({ pcm: _pcm, options: _options });
+      inferenceStarted.resolve();
+      return pendingInference.promise;
+    };
+    const cancelSpy = vi.spyOn(worker, "cancel");
+    const id = voice.begin();
+    const finishing = voice.finish(id, validAudio());
+    await inferenceStarted.promise;
+    voice.save({ ...storage.settings, speechProvider: "whisper_cpp", whisperExecutable: "C:\\tools\\whisper-cli.exe", whisperModel: "C:\\models\\ggml-base.en.bin" });
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    pendingInference.resolve({ text: "open Notepad", elapsedMs: 100, turnId: "stale-turn" });
+    await finishing;
+    expect(voice.transcript).toBe("");
+    expect(voice.status).toBe("idle");
+    expect(voice.error).toBe("");
+  });
+
+  test("Voice.save away-and-back (Cohere to Whisper to Cohere) still invalidates the superseded turn", async () => {
+    const { voice, worker, storage } = makeVoiceForCohere();
+    const id = voice.begin();
+    voice.save({ ...storage.settings, speechProvider: "whisper_cpp", whisperExecutable: "C:\\tools\\whisper-cli.exe", whisperModel: "C:\\models\\ggml-base.en.bin" });
+    voice.save({ ...storage.settings, speechProvider: "cohere_nano" });
+    expect(storage.settings.speechProvider).toBe("cohere_nano");
+    await voice.finish(id, validAudio());
+    expect(voice.transcript).toBe("");
+    expect(voice.status).toBe("idle");
+    expect(worker.transcribeCalls).toHaveLength(0);
+
+    // A fresh turn after returning to Cohere still works.
+    const nextId = voice.begin();
+    await voice.finish(nextId, validAudio());
+    expect(voice.transcript).toBe("open Notepad");
+    expect(worker.transcribeCalls).toHaveLength(1);
   });
 });
