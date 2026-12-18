@@ -1,7 +1,7 @@
 import { test, expect, vi, afterEach } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { Computer, computerDecision, type ComputerBroker } from "../../apps/desktop/src/main/computer";
+import { Computer, computerDecision, directComputerAction, type ComputerBroker } from "../../apps/desktop/src/main/computer";
 import { emptyComputer, parseComputerAction, parseComputerOptions, isDirectComputerAction, type ComputerAction, type ComputerObservation, type ComputerState } from "../../packages/contracts/src/computer";
 const observation = (): ComputerObservation => ({ hwnd: "123", pid: 10, started: "100", app: "fixture", title: "Synthetic window", revision: "first", imageHash: "", inputTick: 1, capturedAt: Date.now(), width: 600, height: 400, targets: [{ id: "edit", name: "Draft", role: "Edit", actions: ["type", "focus"] }, { id: "search", name: "Search", role: "Button", actions: ["click"] }], image: "" });
 const action = (kind: ComputerAction["kind"] = "done", fields: Partial<ComputerAction> = {}): ComputerAction => ({ kind, target: "", text: "", x: 0, y: 0, verifiedPrevious: true, reason: "Synthetic evidence", ...fields });
@@ -183,6 +183,84 @@ test("direct action authority must match an unambiguous user-named target and ex
   expect(isDirectComputerAction("replace Draft with hello", action("type", { target: "edit", text: "different" }), observation())).toBe(false);
   const duplicate = observation(); duplicate.targets.push({ ...duplicate.targets[1]!, id: "other" }); expect(isDirectComputerAction("click Search", action("click", { target: "search" }), duplicate)).toBe(false);
   expect(isDirectComputerAction("press Enter", action("key", { text: "Enter" }), observation())).toBe(false);
+});
+
+// Deterministic write/right homophone tolerance (F1)
+test("deterministic write command types variable payload into the focused field", () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  expect(isDirectComputerAction("write subject quarterly plan", action("type", { target: "edit", text: "subject quarterly plan" }), focused)).toBe(true);
+  expect(isDirectComputerAction("write hello world", action("type", { target: "edit", text: "hello world" }), focused)).toBe(true);
+  // Original dictation text (case) is preserved verbatim in the payload.
+  expect(isDirectComputerAction("write Subject: Quarterly Plan", action("type", { target: "edit", text: "Subject: Quarterly Plan" }), focused)).toBe(true);
+});
+
+test("deterministic right homophone maps to the same write command", () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  expect(isDirectComputerAction("right subject quarterly plan", action("type", { target: "edit", text: "subject quarterly plan" }), focused)).toBe(true);
+  expect(isDirectComputerAction("right hello world", action("type", { target: "edit", text: "hello world" }), focused)).toBe(true);
+});
+
+test("deterministic write/right with no payload is not a direct command", () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  expect(isDirectComputerAction("write", action("type", { target: "edit", text: "" }), focused)).toBe(false);
+  expect(isDirectComputerAction("right", action("type", { target: "edit", text: "" }), focused)).toBe(false);
+});
+
+test("deterministic write/right is not matched when it does not begin the command", () => {
+  const focused = observation(); focused.targets[0]!.focused = true;
+  expect(isDirectComputerAction("turn right", action("type", { target: "edit", text: "" }), focused)).toBe(false);
+  expect(isDirectComputerAction("all right", action("type", { target: "edit", text: "" }), focused)).toBe(false);
+});
+
+test("deterministic write/right is not direct with no focused type-capable field", () => {
+  // No target is focused: directComputerAction returns null (falls through to AI/refusal).
+  expect(directComputerAction("write hello", observation())).toBeNull();
+  // Multiple focused type-capable fields: ambiguous, not direct.
+  const multi = observation(); multi.targets[0]!.focused = true;
+  multi.targets.push({ ...multi.targets[0]!, id: "other", focused: true });
+  expect(directComputerAction("write hello", multi)).toBeNull();
+});
+
+test("deterministic write command preserves safety boundaries via parseComputerAction", () => {
+  const focused = observation(); focused.targets[0]!.name = "Password"; focused.targets[0]!.focused = true;
+  const direct = directComputerAction("write hello", focused);
+  expect(direct).not.toBeNull();
+  expect(() => parseComputerAction(direct!, focused)).toThrow("computer_consequential_blocked");
+});
+
+test("deterministic write executes directly end-to-end without AI or review", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const focusedObs = { ...observation(), targets: [{ ...observation().targets[0]!, focused: true }] };
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(focusedObs).mockResolvedValueOnce(focusedObs);
+  const run = f.computer.run("write hello world");
+  expect(await run, f.computer.state.message).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  const actCall = vi.mocked(f.broker.act).mock.calls[0]! as unknown as [ComputerObservation, ComputerAction, ComputerState, AbortSignal];
+  expect(actCall[1].kind).toBe("type");
+  expect(actCall[1].text).toBe("hello world");
+  expect(actCall[1].target).toBe("edit");
+  expect(f.computer.state.phase).toBe("complete");
+});
+
+test("deterministic right homophone executes directly end-to-end", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  const focusedObs = { ...observation(), targets: [{ ...observation().targets[0]!, focused: true }] };
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(focusedObs).mockResolvedValueOnce(focusedObs);
+  const run = f.computer.run("right hello world");
+  expect(await run).toBe(true);
+  expect(f.decide).not.toHaveBeenCalled();
+  expect(f.broker.act).toHaveBeenCalledOnce();
+  expect(f.computer.state.phase).toBe("complete");
+});
+
+test("deterministic write with no focused field falls through to AI/refusal, not direct", async () => {
+  const f = deterministicFixture(); f.computer.configure(options);
+  vi.mocked(f.broker.observe).mockResolvedValueOnce(observation()).mockResolvedValueOnce(observation());
+  const run = f.computer.run("write hello world");
+  expect(await run).toBe(false);
+  expect(f.decide).not.toHaveBeenCalled(); // deterministic refuses AI
+  expect(f.computer.state.message).toBe("This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.");
 });
 test("changed targets after review are blocked before dispatch, and unverified previous effects stop the loop", async () => {
   const f = fixture(); f.computer.configure(options); f.decide.mockResolvedValue(action("click", { target: "search" }));

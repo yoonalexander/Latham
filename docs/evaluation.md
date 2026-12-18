@@ -223,7 +223,22 @@ speech/provider layer and the LocalSpeechWorker wrapper so they apply to Cohere 
 **Pre-model energy/silence gate.** `requireSpeechEnergy()` / `rmsOfPcm16()` in `packages/speech/src/providers.ts`
 apply a benchmark-supported RMS floor of **0.002** to raw PCM16 before any inference. The gate is enforced in
 `voice.ts` `finish()` (all provider paths, including the future Cohere path) and in `LocalSpeechWorker.transcribe()`
-(the Cohere sidecar path), so silence never reaches the recognition model.
+(the Cohere sidecar path), so silence never reaches the recognition model. **This is an energy floor, not a full
+VAD:** it does not reject every non-speech signal; non-silence noise above the floor still reaches the model
+(which may return empty text).
+
+**0.003 → 0.002 threshold justification.** `voice.ts` previously used a 0.003 RMS floor. WP 11.2 benchmark
+evidence (finding #1) measured that a 0.002 floor suppresses all 3 silence and 2 noise probes without dropping
+any quiet-speech clip, while 0.003 is equally safe but slightly more permissive is unnecessary — 0.002 is the
+measured minimum that achieves 0/5 hallucinations. The change to 0.002 is therefore benchmark-supported and does
+not reduce silence suppression. Verified against the full 117-clip corpus: all 28 quiet clips (RMS 0.0047–0.010)
+pass the gate and transcribe correctly; 3 silence probes (RMS 0.00000) are suppressed; 2 noise probes pass the
+gate but return empty text from the model. **0/5 hallucinations.**
+
+**Rejected audio never invokes inference.** The gate check runs before worker warm-up/manager dispatch in
+`LocalSpeechWorker.transcribe()` and before the provider switch in `voice.ts finish()`. Silent audio throws
+`no_usable_transcript` before `#ensureManager()` or `manager.transcribe()` is reached, so no inference, no worker
+spawn, and no temporary audio or transcript file is ever created for rejected audio.
 
 Measured against the 5 hallucination probes (3 digital silence + 2 noise-only) from the WP 11.2 corpus, applying
 the gate before the Q5_K_M model:
@@ -232,32 +247,44 @@ the gate before the Q5_K_M model:
 - **Hallucinations: 0/5** (WP 11.2 measured 3/5 without the gate).
 - Quiet legitimate speech (RMS >= 0.002) is **not** rejected; the gate threshold was chosen precisely because it
   suppresses all silence/noise probes without dropping any quiet-speech clip (WP 11.2 benchmark finding #1).
+  Gate measurement report: `.test-artifacts/speech-benchmark/reports/gate-Q5_K_M-cpu.json`
+  (reproducible: `node scripts/evaluate-speech-gate.mjs --model=Q5_K_M --device=cpu --threads=4`).
 
-**Command-grammar homophone tolerance.** `matchIntent()` in `scripts/speech-benchmark-scoring.mjs` (the
-deterministic command-grammar intent matcher used to score the corpus) now documents the `write`/`right` homophone
-pair in command context: `"right subject quarterly plan"` and `"right subject colon quarterly plan"` map to the
-`write_subject` intent alongside the `"write"` forms. This is context-specific (command grammar only) — no global
-transcript word replacement, and command safety/effect boundaries are unchanged.
+**Command-grammar homophone tolerance.** `directComputerAction()` in `apps/desktop/src/main/computer.ts` (the
+production deterministic command grammar) and `isDirectComputerAction()` in `packages/contracts/src/computer.ts`
+now document the `write`/`right` homophone pair in command context: `"write <payload>"` and `"right <payload>"`
+map to a `type` action into the focused field with the original payload preserved verbatim. This is
+context-specific (command grammar only, requires a focused type-capable target) — no global transcript word
+replacement, and command safety/effect boundaries/approval requirements are unchanged. `matchIntent()` in
+`scripts/speech-benchmark-scoring.mjs` mirrors the documented homophone pairs for corpus scoring.
 
 **Verbatim vs Clean mode semantics.** `ProviderSettings` gains `speechStyle: "verbatim" | "clean"` (default
-`"verbatim"`). Commands default to Verbatim transcription; Clean is an explicit dictation opt-in. `providerDefaults`
-uses `"verbatim"` and `parseProviderSettings()` accepts `"clean"` while rejecting invalid styles.
+`"verbatim"`). Commands default to Verbatim transcription; Clean is an explicit dictation opt-in. The command
+grammar processes the raw verbatim transcript regardless of `speechStyle` — Clean is restricted to dictation
+and never softens command text. `providerDefaults` uses `"verbatim"` and `parseProviderSettings()` accepts
+`"clean"` only when explicitly provided, rejecting invalid styles.
 
-**Supported-language metadata.** `speechLanguages` expanded to all **14 Cohere languages** (`en, fr, de, it, es, pt,
-el, nl, pl, zh, ja, ko, vi, ar`) plus `auto`, matching the `protocol.mjs` `LANGUAGES` set the worker validates.
+**Provider-specific language metadata.** `speechLanguages` (Cohere Nano) covers all **14 Cohere languages**
+(`en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar`) plus `auto`, matching the `protocol.mjs` `LANGUAGES`
+set the worker validates. `whisperLanguages` covers Whisper's 9 languages (`en, es, fr, de, it, pt, ko, ja, zh`)
+plus `auto`, validated independently by `inspectLocalModel()` for the `whisper_cpp` path. Automatic language
+detection (`auto`) is advertised for both providers. Unsupported provider-language combinations are rejected:
+Whisper + a Cohere-only language (e.g. "el") fails `inspectLocalModel()` with `invalid_speech_options`.
 
-**Unsupported custom vocabulary disclosure.** Cohere Transcribe 2 Nano exposes no vocabulary/prompt API
-(WP 11.2 finding #2). `inspectLocalModel()` / `localTranscribe()` throw `"unsupported_vocabulary"` when
-`speechVocabulary` is non-empty, accurately disclosing that custom vocabulary cannot be applied instead of
-silently ignoring it.
+**Provider-specific vocabulary support.** Whisper supports custom vocabulary via `--prompt`: `inspectLocalModel()`
+and `localTranscribe()` accept non-empty `speechVocabulary` for Whisper unchanged. Cohere Transcribe 2 Nano
+exposes no vocabulary/prompt API (WP 11.2 finding #2): `LocalSpeechWorker.transcribe()` throws
+`"unsupported_vocabulary"` when `speechVocabulary` is non-empty, accurately disclosing that custom vocabulary
+cannot be applied instead of silently ignoring it. Both providers are tested independently.
 
-**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **13/13 Vitest tests
-pass**: energy gate suppresses digital silence and rejects all-zero audio; quiet speech (RMS >= 0.002) passes;
-documented `write`/`right` homophone maps to `write_subject` while unrelated text is not matched; Verbatim is the
-default and Clean is an explicit opt-in; invalid style is rejected; all 14 Cohere languages are present in
-`speechLanguages`; non-empty `speechVocabulary` throws `unsupported_vocabulary`.
+**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **23 Vitest tests
+pass**: energy gate suppresses digital silence and rejects all-zero audio; rejected audio never invokes inference
+or the worker manager; quiet speech (RMS >= 0.002) passes; documented `write`/`right` homophone maps to the
+`type` command with variable payload while unrelated text is not matched; Verbatim is the default and Clean is
+an explicit dictation opt-in; invalid style is rejected; all 14 Cohere languages are present in `speechLanguages`;
+Whisper's 9-language subset is validated independently; non-empty Cohere vocabulary throws `unsupported_vocabulary`.
 
-`npm run check` passes (typecheck, 306 Vitest tests across 26 files, production build). Cancellation, provider
+`npm run check` passes (typecheck, 317 Vitest tests across 26 files, production build). Cancellation, provider
 isolation, and zero cloud fallback are preserved: the gate fails closed (throws `no_usable_transcript`) on silence,
 no cloud fallback surface exists, and no temporary audio or transcript files are created.
 

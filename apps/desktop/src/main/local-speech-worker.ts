@@ -233,17 +233,22 @@ export class LocalSpeechWorker {
   // for a superseded turn is discarded by the manager's turnId check.
   async transcribe(
     pcm16: Uint8Array,
-    options: { language?: string; style?: string; timeoutMs?: number } = {},
+    options: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number } = {},
   ): Promise<SpeechTranscribeResult> {
     if (!(pcm16 instanceof Uint8Array) || pcm16.byteLength === 0) throw new Error("invalid_audio");
     if (pcm16.byteLength % 2 !== 0) throw new Error("invalid_audio");
     if (pcm16.byteLength < MIN_PCM16_BYTES) throw new Error("audio_too_short");
     if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
-    // Pre-model energy gate: silence and non-speech audio must never reach the
-    // Cohere recognition model, which hallucinates plausible text on digital
-    // silence. Benchmark-supported RMS floor of 0.002 suppresses all
+    // Cohere Transcribe 2 Nano exposes no vocabulary/prompt API: custom
+    // vocabulary cannot be applied to inference. Disclose this explicitly
+    // rather than silently ignoring it (WP 11.2 finding #2).
+    if (options.vocabulary !== undefined && options.vocabulary.trim().length > 0) throw new Error("unsupported_vocabulary");
+    // Pre-model energy/silence gate: silence and non-speech audio must never
+    // reach the Cohere recognition model, which hallucinates plausible text on
+    // digital silence. Benchmark-supported RMS floor of 0.002 suppresses all
     // silence/noise probes without dropping quiet legitimate speech
-    // (docs/evaluation.md #Phase-112).
+    // (docs/evaluation.md #Phase-112). This is an energy floor, not a full VAD:
+    // it does not reject every non-speech signal.
     requireSpeechEnergy(pcm16);
     if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "dead") throw new Error("worker_crashed");

@@ -49,7 +49,17 @@ export function isDirectComputerAction(goal: string, action: ComputerAction, obs
   const command = /^(focus|click|select|press)\s+(?:the\s+)?(.+)$/.exec(text);
   if (command && normalized(target.name) === command[2]) return action.kind === "focus" ? command[1] === "focus" : action.kind === "click" && command[1] !== "focus";
   const replacement = /^(?:replace|fill|set)\s+(?:the\s+)?(.+?)\s+(?:with|to)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
-  if (action.kind !== "type" || !replacement || normalized(replacement[1]!) !== normalized(target.name)) return false;
-  const payload = replacement[2]!.trim();
-  return payload === action.text || payload.replace(/\.$/, "") === action.text;
+  // Dictation: write/free-form text into the focused field. Tolerates the
+  // documented write/right homophone in command context. The payload is
+  // compared verbatim; no global transcript replacement occurs.
+  const write = /^(write|right)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  if (action.kind === "type") {
+    if (replacement && normalized(replacement[1]!) === normalized(target.name)) {
+      const payload = replacement[2]!.trim();
+      return payload === action.text || payload.replace(/\.$/, "") === action.text;
+    }
+    if (write) return write[2]!.trim() === action.text;
+    return false;
+  }
+  return false;
 }

@@ -30,6 +30,14 @@ function transcript(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 2000) throw new Error("no_usable_transcript");
   return value.trim();
 }
+
+// Pre-model energy/silence gate: silence and non-speech audio must never
+// reach the recognition model, which hallucinates plausible text on digital
+// silence. Benchmark-supported RMS floor of 0.002 suppresses all
+// silence/noise probes without dropping quiet legitimate speech
+// (docs/evaluation.md #Phase-112). This is an energy floor, not a full VAD:
+// it does not reject every non-speech signal, and non-silence noise above
+// the floor still reaches the model (which may return empty text).
 export function rmsOfPcm16(pcm: Uint8Array): number {
   if (pcm.byteLength === 0 || pcm.byteLength % 2 !== 0) return 0;
   const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -91,10 +99,6 @@ const localDefaults: LocalSpeechOptions = { speechLanguage: "en", speechVocabula
 export function inspectLocalModel(executable: string, model: string, options: LocalSpeechOptions = localDefaults): { bytes: number; englishOnly: boolean; threads: number; language: string } {
   if (!isAbsolute(executable) || !isAbsolute(model) || !executable.toLowerCase().endsWith("whisper-cli.exe") || !model.toLowerCase().endsWith(".bin")) throw new Error("local_asr_setup_required");
   if (!/^(en|es|fr|de|it|pt|ko|ja|zh|auto)$/.test(options.speechLanguage) || !Number.isInteger(options.speechThreads) || options.speechThreads < 1 || options.speechThreads > 4 || typeof options.speechVocabulary !== "string" || options.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(options.speechVocabulary)) throw new Error("invalid_speech_options");
-  // Cohere Transcribe 2 Nano exposes no vocabulary/prompt API: custom vocabulary
-  // is accepted as a setting but cannot be applied to inference. Disclose this
-  // explicitly rather than silently ignoring it.
-  if (typeof options.speechVocabulary === "string" && options.speechVocabulary.trim().length > 0) throw new Error("unsupported_vocabulary");
   try {
     const runtime = statSync(executable), weights = statSync(model);
     if (!runtime.isFile() || !weights.isFile() || weights.size < 1000000 || weights.size > 4000000000) throw new Error("invalid_model");

@@ -57,6 +57,18 @@ export function directComputerAction(goal: string, observation: ComputerObservat
     const targets = observation.targets.filter(target => normalized(target.name) === label && target.actions.includes("type"));
     return targets.length === 1 ? verify(candidate("type", { target: targets[0]!.id, text: payload })) : null;
   }
+  // Dictation: write free-form text into the focused field. Tolerates the
+  // documented write/right homophone in command context. The original payload
+  // is preserved verbatim; safety validation is applied by parseComputerAction
+  // via verify(); ambiguity (no focused field or multiple focused fields)
+  // returns null so the request falls through to the AI/ambiguity path.
+  const write = /^(write|right)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
+  if (write) {
+    const payload = write[2]!.trim();
+    if (!payload) return null;
+    const focused = observation.targets.filter(target => target.focused && target.actions.includes("type"));
+    return focused.length === 1 ? verify(candidate("type", { target: focused[0]!.id, text: payload })) : null;
+  }
   return null;
 }
 

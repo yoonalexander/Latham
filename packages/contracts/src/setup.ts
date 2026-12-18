@@ -12,6 +12,14 @@ import type { BrowserId, Trial } from "./compatibility";
 import { siteForPage } from "./sites";
 export { sites } from "./sites";
 export const speechLanguages = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar", "auto"] as const;
+// Cohere Transcribe 2 Nano supports all 14 languages above; automatic
+// language detection ("auto") is accepted by the worker and passed to the
+// model, which selects the language itself.
+// Whisper supports a smaller subset; inspectLocalModel() validates against it
+// independently for the whisper_cpp path.
+export const whisperLanguages = ["en", "es", "fr", "de", "it", "pt", "ko", "ja", "zh", "auto"] as const;
+export type SpeechLanguage = (typeof speechLanguages)[number];
+export type WhisperLanguage = (typeof whisperLanguages)[number];
 export const providerSettingsVersion = 3;
 export const speechProviders = ["cohere_nano", "whisper_cpp", "gemini_live", "managed"] as const;
 export type SpeechProviderId = (typeof speechProviders)[number];

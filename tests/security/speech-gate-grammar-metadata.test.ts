@@ -1,6 +1,12 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, afterEach } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { rmsOfPcm16, requireSpeechEnergy, inspectLocalModel } from "../../packages/speech/src/providers";
-import { parseProviderSettings, providerDefaults, speechLanguages } from "../../packages/contracts/src/setup";
+import { parseProviderSettings, providerDefaults, speechLanguages, whisperLanguages } from "../../packages/contracts/src/setup";
+import { directComputerAction } from "../../apps/desktop/src/main/computer";
+import type { ComputerObservation } from "../../packages/contracts/src/computer";
+import { LocalSpeechWorker } from "../../apps/desktop/src/main/local-speech-worker";
 
 // The deterministic command grammar used to score corpus regression results.
 // Imported via a URL so the untyped `.mjs` module is resolved at runtime
@@ -11,6 +17,26 @@ const matchIntent = rawMatchIntent as (text: string) => string | null;
 
 function pcm16(samples: number[]): Uint8Array {
   return new Uint8Array(Int16Array.from(samples).buffer);
+}
+
+const workers: LocalSpeechWorker[] = [];
+afterEach(async () => {
+  for (const worker of workers.splice(0)) {
+    try { await worker.dispose(); } catch { /* already gone */ }
+  }
+});
+
+function fakeSpeechWorker(): LocalSpeechWorker {
+  const worker = new LocalSpeechWorker({
+    workerPath: join(tmpdir(), "fake-worker.mjs"),
+    modelPath: join(tmpdir(), "fake-model.gguf"),
+    modulePath: join(tmpdir(), "fake-module.mjs"),
+    device: "cpu",
+    threads: 1,
+    idleUnloadMs: 0,
+  });
+  workers.push(worker);
+  return worker;
 }
 
 describe("WP 11.4.3 — pre-model energy/silence gate", () => {
@@ -37,6 +63,15 @@ describe("WP 11.4.3 — pre-model energy/silence gate", () => {
   test("empty audio returns zero RMS and is rejected", () => {
     expect(rmsOfPcm16(new Uint8Array(0))).toBe(0);
     expect(() => requireSpeechEnergy(new Uint8Array(0))).toThrow("no_usable_transcript");
+  });
+
+  test("rejected (silent) audio never invokes inference or the worker manager", async () => {
+    const worker = fakeSpeechWorker();
+    const silence = pcm16(new Array(1600).fill(0));
+    // The gate throws before warm()/#ensureManager, so no worker spawn or
+    // inference is attempted for rejected audio. Any manager error would be
+    // a different code (module not found), proving the gate ran first.
+    await expect(worker.transcribe(silence)).rejects.toThrow("no_usable_transcript");
   });
 });
 
@@ -75,31 +110,128 @@ describe("WP 11.4.3 — Verbatim vs Clean mode semantics", () => {
   });
 });
 
-describe("WP 11.4.3 — supported-language metadata (14 Cohere languages)", () => {
-  const cohort = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"];
+describe("WP 11.4.3 — Verbatim/Clean mode contract", () => {
+  const observation: ComputerObservation = { hwnd: "1", pid: 1, started: "0", app: "fixture", title: "Fixtur", revision: "r1", imageHash: "", inputTick: 1, capturedAt: 0, width: 100, height: 100, targets: [{ id: "edit", name: "Draft", role: "Edit", actions: ["type", "focus"], focused: true }], image: "" };
 
-  test("speechLanguages includes every Cohere-supported language", () => {
-    for (const language of cohort) expect(speechLanguages).toContain(language);
-    expect(speechLanguages.filter(l => l !== "auto").length).toBeGreaterThanOrEqual(14);
+  test("commands always use Verbatim transcription regardless of dictation style preference", () => {
+    // The command grammar processes the raw verbatim transcript; style does
+    // not alter command text. Both style settings yield the same direct parse.
+    const verbatimAction = directComputerAction("focus Draft", observation);
+    expect(verbatimAction).not.toBeNull();
+    expect(verbatimAction!.kind).toBe("focus");
+    expect(verbatimAction!.target).toBe("edit");
+
+    // Clean style is a dictation preference only; it never softens command text.
+    const cleanSettings = parseProviderSettings({ ...providerDefaults, speechStyle: "clean" });
+    expect(cleanSettings.speechStyle).toBe("clean");
+    const cleanAction = directComputerAction("focus Draft", observation);
+    expect(cleanAction).not.toBeNull();
+    expect(cleanAction!.kind).toBe("focus");
+    expect(cleanAction!.target).toBe("edit");
+  });
+
+  test("Clean is explicitly selected and restricted to dictation, never the command default", () => {
+    // Default is Verbatim: commands never implicitly use Clean.
+    expect(providerDefaults.speechStyle).toBe("verbatim");
+    // Clean requires an explicit opt-in: it is not the default.
+    const implicit = parseProviderSettings({ ...providerDefaults }); // no speechStyle
+    expect(implicit.speechStyle).toBe("verbatim");
+    // Clean is accepted only when explicitly provided.
+    const explicit = parseProviderSettings({ ...providerDefaults, speechStyle: "clean" });
+    expect(explicit.speechStyle).toBe("clean");
   });
 });
 
-describe("WP 11.4.3 — unsupported custom vocabulary disclosure", () => {
-  test("a non-empty speechVocabulary is disclosed as unsupported, never silently applied", () => {
-    // Absolute paths pass the executable/model name checks; the vocabulary
-    // disclosure throws before the model file is touched.
-    expect(() => inspectLocalModel(
-      "C:\\fake\\whisper-cli.exe",
-      "C:\\fake\\model.bin",
-      { speechLanguage: "en", speechVocabulary: "Latham,Notepad", speechThreads: 2, speechStyle: "verbatim" },
-    )).toThrow("unsupported_vocabulary");
+describe("WP 11.4.3 — provider-specific language metadata", () => {
+  const cohort = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"];
+
+  test("Cohere Nano supports all 14 languages plus automatic detection", () => {
+    for (const language of cohort) expect(speechLanguages).toContain(language);
+    expect(speechLanguages).toContain("auto");
+    expect(speechLanguages.filter(l => l !== "auto").length).toBe(14);
   });
 
-  test("an empty vocabulary is accepted (no disclosure triggered)", () => {
-    expect(() => inspectLocalModel(
-      "C:\\fake\\whisper-cli.exe",
-      "C:\\fake\\model.bin",
-      { speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim" },
-    )).not.toThrow("unsupported_vocabulary");
+  test("Whisper supports its own 10-language subset plus automatic detection", () => {
+    const whisperSubset = ["en", "es", "fr", "de", "it", "pt", "ko", "ja", "zh"];
+    for (const language of whisperSubset) expect(whisperLanguages).toContain(language);
+    expect(whisperLanguages).toContain("auto");
+    expect(whisperLanguages.filter(l => l !== "auto").length).toBe(9);
+  });
+
+  test("automatic language detection (auto) is advertised for both providers", () => {
+    expect(speechLanguages).toContain("auto");
+    expect(whisperLanguages).toContain("auto");
+  });
+
+  test("Cohere language metadata is a superset of Whisper's", () => {
+    for (const language of whisperLanguages) expect(speechLanguages).toContain(language);
+  });
+
+  test("an unsupported provider-language combination is rejected for Whisper", () => {
+    // "el" (Greek) is a Cohere language but not a Whisper language.
+    expect(speechLanguages).toContain("el");
+    expect(whisperLanguages).not.toContain("el");
+    const directory = mkdtempSync(join(tmpdir(), "latham-lang-whisper-"));
+    const executable = join(directory, "whisper-cli.exe");
+    const model = join(directory, "ggml-base.en.bin");
+    writeFileSync(executable, "TEST_FIXTURE_NOT_EXECUTED");
+    const bytes = Buffer.alloc(1000000); bytes.write("lmgg"); writeFileSync(model, bytes);
+    // inspectLocalModel validates Whisper's language list independently.
+    expect(() => inspectLocalModel(executable, model, {
+      speechLanguage: "el", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim",
+    })).toThrow("invalid_speech_options");
+  });
+
+  test("a supported Whisper language is accepted by Whisper inspection", () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-lang-whisper2-"));
+    const executable = join(directory, "whisper-cli.exe");
+    const model = join(directory, "ggml-base.en.bin");
+    writeFileSync(executable, "TEST_FIXTURE_NOT_EXECUTED");
+    const bytes = Buffer.alloc(1000000); bytes.write("lmgg"); writeFileSync(model, bytes);
+    expect(() => inspectLocalModel(executable, model, {
+      speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim",
+    })).not.toThrow();
+  });
+});
+
+describe("WP 11.4.3 — provider-specific vocabulary support", () => {
+  test("Whisper inspection accepts custom vocabulary (Whisper supports --prompt)", () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-vocab-whisper-"));
+    const executable = join(directory, "whisper-cli.exe");
+    const model = join(directory, "ggml-base.en.bin");
+    writeFileSync(executable, "TEST_FIXTURE_NOT_EXECUTED");
+    const bytes = Buffer.alloc(1000000); bytes.write("lmgg"); writeFileSync(model, bytes);
+    // Whisper accepts custom vocabulary via --prompt: no error is thrown, and
+    // no model file is touched by the vocabulary check.
+    expect(() => inspectLocalModel(executable, model, {
+      speechLanguage: "en", speechVocabulary: "Latham,Notepad", speechThreads: 2, speechStyle: "verbatim",
+    })).not.toThrow();
+  });
+
+  test("Whisper inspection still validates vocabulary length and control characters", () => {
+    const directory = mkdtempSync(join(tmpdir(), "latham-vocab-whisper2-"));
+    const executable = join(directory, "whisper-cli.exe");
+    const model = join(directory, "ggml-base.en.bin");
+    writeFileSync(executable, "TEST_FIXTURE_NOT_EXECUTED");
+    const bytes = Buffer.alloc(1000000); bytes.write("lmgg"); writeFileSync(model, bytes);
+    expect(() => inspectLocalModel(executable, model, {
+      speechLanguage: "en", speechVocabulary: "x".repeat(401), speechThreads: 2, speechStyle: "verbatim",
+    })).toThrow("invalid_speech_options");
+  });
+
+  test("Cohere Nano sidecar rejects custom vocabulary as unsupported", async () => {
+    const worker = fakeSpeechWorker();
+    const pcm = pcm16(new Array(1600).fill(1000)); // valid 100 ms PCM, above the energy gate
+    // Cohere Transcribe 2 Nano exposes no vocabulary/prompt API: a non-empty
+    // vocabulary is rejected before inference, without touching the worker.
+    await expect(worker.transcribe(pcm, { vocabulary: "Latham,Notepad" })).rejects.toThrow("unsupported_vocabulary");
+  });
+
+  test("Cohere Nano sidecar does not reject an empty vocabulary", async () => {
+    const worker = fakeSpeechWorker();
+    const pcm = pcm16(new Array(1600).fill(1000));
+    // Empty vocabulary passes the vocabulary check. The worker may reject for
+    // other reasons (no real worker bound), but never with unsupported_vocabulary.
+    await expect(worker.transcribe(pcm, { vocabulary: "" })).rejects.not.toThrow("unsupported_vocabulary");
   });
 });

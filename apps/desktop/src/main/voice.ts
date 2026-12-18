@@ -54,10 +54,11 @@ export class Voice {
     try {
       if (!(pcm instanceof ArrayBuffer)) throw new Error("invalid_audio");
       const bytes = new Uint8Array(pcm), audio = wav(bytes);
-      // Pre-model energy gate: silence and non-speech audio must never reach
-      // the recognition model (Cohere or otherwise). Benchmark-supported RMS
+      // Pre-model energy/silence gate: silence and non-speech audio must never
+      // reach the recognition model (Cohere or otherwise). Benchmark-supported RMS
       // floor of 0.002 suppresses all silence/noise probes without dropping
-      // quiet legitimate speech (docs/evaluation.md #Phase-112).
+      // quiet legitimate speech (docs/evaluation.md #Phase-112). This is an
+      // energy floor, not a full VAD: it does not reject every non-speech signal.
       requireSpeechEnergy(bytes);
       const settings = this.store.settings;
       const liveResult = this.preview?.complete(bytes);
