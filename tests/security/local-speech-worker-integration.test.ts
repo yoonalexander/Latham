@@ -9,6 +9,7 @@
 //
 import { describe, test, expect, afterEach } from "vitest";
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -41,6 +42,19 @@ afterEach(async () => {
 
 const pcm100ms = new Uint8Array(3200); // 100 ms of 16 kHz mono PCM16
 const slowTest = { timeout: 120_000 };
+
+function processAlive(pid: number | null) {
+  return new Promise(resolvePromise => {
+    if (!pid) { resolvePromise(false); return; }
+    const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' }`;
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.once("close", () => resolvePromise(output.trim() === "alive"));
+    child.once("error", () => resolvePromise(false));
+  });
+}
 
 describe.skipIf(!runtimeAvailable)("LocalSpeechWorker desktop wrapper (pinned runtime)", () => {
   test(
@@ -150,6 +164,63 @@ describe.skipIf(!runtimeAvailable)("LocalSpeechWorker desktop wrapper (pinned ru
       // Terminal: warm/transcribe after disposal fail closed.
       await expect(worker.warm()).rejects.toThrow("worker_disposed");
       await expect(worker.transcribe(pcm100ms)).rejects.toThrow("worker_disposed");
+    },
+  );
+
+  test(
+    "shutdown leaves no orphaned worker process",
+    slowTest,
+    async () => {
+      const worker = new LocalSpeechWorker({
+        workerPath,
+        modelPath,
+        modulePath,
+        device: "cpu",
+        threads: 4,
+        idleUnloadMs: 0,
+      });
+      workers.push(worker);
+
+      await worker.warm();
+      expect(worker.state).toBe("warm");
+      const pidBefore = worker.pid;
+      expect(pidBefore).not.toBeNull();
+
+      await worker.shutdown();
+      expect(worker.state).toBe("stopped");
+      expect(worker.loaded).toBe(false);
+      expect(worker.pid).toBeNull();
+
+      // The pid observed before shutdown must no longer be a live process.
+      const alive = await processAlive(pidBefore!);
+      expect(alive).toBe(false);
+
+      // Idempotent: a second shutdown is a no-op.
+      await worker.shutdown();
+      expect(worker.state).toBe("stopped");
+    },
+  );
+
+  test(
+    "shutdown during warm residency rejects a subsequent warm and stays stopped",
+    slowTest,
+    async () => {
+      const worker = new LocalSpeechWorker({
+        workerPath,
+        modelPath,
+        modulePath,
+        device: "cpu",
+        threads: 4,
+        idleUnloadMs: 0,
+      });
+      workers.push(worker);
+
+      await worker.warm();
+      await worker.shutdown();
+      expect(worker.state).toBe("stopped");
+      expect(worker.pid).toBeNull();
+      await expect(worker.warm()).rejects.toThrow("worker_disposed");
+      expect(worker.state).toBe("stopped");
     },
   );
 });

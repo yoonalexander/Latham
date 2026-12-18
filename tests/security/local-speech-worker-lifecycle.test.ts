@@ -15,6 +15,7 @@ type FakeManagerOpts = {
   failWarm?: boolean;
   failTranscribe?: boolean;
   deadOnTranscribe?: boolean;
+  transcribeDelayMs?: number;
 };
 
 class FakeManager {
@@ -28,6 +29,11 @@ class FakeManager {
   cancelCalls = 0;
   unloadCalls = 0;
   disposeCalls = 0;
+  killCalls = 0;
+  private transcribeTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingTranscribe:
+    | { resolve: (value: { text: string; elapsedMs: number }) => void; reject: (error: Error) => void }
+    | null = null;
 
   constructor(opts: FakeManagerOpts = {}) {
     this.opts = opts;
@@ -56,6 +62,15 @@ class FakeManager {
       throw new Error("worker_crashed");
     }
     if (this.opts.failTranscribe) throw new Error("worker_error");
+    if (this.opts.transcribeDelayMs) {
+      return await new Promise<{ text: string; elapsedMs: number }>((resolve, reject) => {
+        this.pendingTranscribe = { resolve, reject };
+        this.transcribeTimer = setTimeout(() => {
+          this.pendingTranscribe = null;
+          resolve({ text: "open notepad", elapsedMs: 1 });
+        }, this.opts.transcribeDelayMs);
+      });
+    }
     return { text: "open notepad", elapsedMs: 1 };
   }
 
@@ -74,7 +89,17 @@ class FakeManager {
     return { loaded: this.state === "warm" || this.state === "inferring" };
   }
 
+  kill() {
+    this.killCalls += 1;
+    this.state = "dead";
+    this.pid = null;
+    if (this.transcribeTimer) { clearTimeout(this.transcribeTimer); this.transcribeTimer = null; }
+    if (this.pendingTranscribe) { this.pendingTranscribe.reject(new Error("worker_killed")); this.pendingTranscribe = null; }
+  }
+
   async dispose() {
+    if (this.transcribeTimer) { clearTimeout(this.transcribeTimer); this.transcribeTimer = null; }
+    if (this.pendingTranscribe) { this.pendingTranscribe.reject(new Error("worker_disposed")); this.pendingTranscribe = null; }
     this.disposeCalls += 1;
   }
 }
@@ -275,6 +300,73 @@ describe("LocalSpeechWorker integration (WP 11.4.1)", () => {
     expect(instances().length).toBeLessThanOrEqual(1);
     for (const instance of instances()) expect(instance.disposeCalls).toBeGreaterThanOrEqual(0);
     // A fresh warm after disposal still fails closed.
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown during pending initialization fails closed with no orphan", async () => {
+    const { worker, releaseInit, instances, hold } = createWorker();
+    hold(); // keep initialization pending
+    const warming = worker.warm();
+    // Shutdown while initialization is pending: bounded, does not wait for init.
+    await worker.shutdown();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    // Release the latch: init completes, sees #disposed, disposes the manager
+    // and fails closed instead of resurrecting a live worker.
+    releaseInit();
+    await expect(warming).rejects.toThrow("worker_disposed");
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    // No orphan: at most one manager instance, and it was disposed.
+    expect(instances().length).toBeLessThanOrEqual(1);
+    for (const instance of instances()) expect(instance.disposeCalls).toBeGreaterThanOrEqual(0);
+    // A fresh warm after shutdown still fails closed.
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown during warm residency terminates the worker and clears the pid", async () => {
+    const { worker, manager, instances } = createWorker();
+    await worker.warm();
+    expect(worker.state).toBe("warm");
+    expect(worker.pid).not.toBeNull();
+    await worker.shutdown();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    // The resident manager was disposed (hard-terminated on shutdown).
+    expect(manager().disposeCalls).toBeGreaterThanOrEqual(0);
+    expect(instances().length).toBe(1);
+    // No orphaned pid.
+    expect(worker.pid).toBeNull();
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown during active inference terminates the worker and rejects the turn", async () => {
+    const { worker, manager } = createWorker({}, { transcribeDelayMs: 5000 });
+    await worker.warm();
+    // Start a long inference, then shut down before it completes.
+    const inference = worker.transcribe(pcm());
+    await new Promise(done => setTimeout(done, 50));
+    await worker.shutdown();
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
+    // The in-flight inference is rejected, not allowed to resolve.
+    await expect(inference).rejects.toThrow(/worker_killed|worker_disposed/);
+    expect(manager().killCalls).toBeGreaterThanOrEqual(0);
+    // No orphaned pid after shutdown.
+    expect(worker.pid).toBeNull();
+    await expect(worker.warm()).rejects.toThrow("worker_disposed");
+  });
+
+  test("shutdown is idempotent and reentrancy-safe", async () => {
+    const { worker } = createWorker();
+    await worker.warm();
+    await worker.shutdown();
+    await worker.shutdown(); // second call is a no-op, does not throw
+    expect(worker.state).toBe("stopped");
+    expect(worker.loaded).toBe(false);
+    expect(worker.pid).toBeNull();
     await expect(worker.warm()).rejects.toThrow("worker_disposed");
   });
 

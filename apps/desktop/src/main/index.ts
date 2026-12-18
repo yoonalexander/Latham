@@ -406,7 +406,7 @@ async function boot(): Promise<void> {
   win.webContents.on("render-process-gone", stopAll);
   win.on("closed", () => { if (!fixture.webContents.isDestroyed()) fixture.webContents.close(); });
   fixture.webContents.on("render-process-gone", () => { controller.resetExecutor(); });
-  app.on("before-quit", () => { quitting = true; stopAll(); void localSpeechWorker?.dispose(); chrome.close(); desktop.close(); });
+  app.on("before-quit", async () => { quitting = true; stopAll(); await localSpeechWorker?.shutdown(); chrome.close(); desktop.close(); });
   await fixture.webContents.loadURL("latham://fixture/index.html");
   await win.loadURL("latham://app/index.html");
   companion.position(true);

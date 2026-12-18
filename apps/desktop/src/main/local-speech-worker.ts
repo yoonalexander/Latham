@@ -65,6 +65,7 @@ export interface SpeechWorkerManager {
   unload(options?: { terminate?: boolean }): Promise<{ terminated: boolean }>;
   stats(): Promise<{ loaded: boolean }>;
   dispose(): Promise<void>;
+  kill(): void;
 }
 
 type ManagerConstructor = new (options: Record<string, unknown>) => SpeechWorkerManager;
@@ -238,16 +239,45 @@ export class LocalSpeechWorker {
 
   // Terminal and idempotent disposal. After dispose() the worker cannot be
   // re-used: warm()/transcribe() reject with worker_disposed and further
-  // dispose() calls are no-ops. A pending initialization is allowed to
-  // complete (it self-disposes via the #disposed guard) but dispose() does
-  // not block on it, so application shutdown completes in bounded time. Any
-  // already-loaded manager is terminated immediately.
+  // dispose() calls are no-ops. Any already-loaded manager is terminated
+  // immediately. Bounded: the manager hard-kills the worker process rather
+  // than waiting on a cooperative fence that could hang.
   async dispose(): Promise<void> {
+    if (this.#disposed) return;
     this.#disposed = true;
     this.#initPromise = null;
     const manager = this.#manager;
     this.#manager = null;
     if (manager) await manager.dispose().catch(() => {});
+  }
+
+  // Bounded shutdown for application quit. Cancels any in-flight turn
+  // cooperatively within the cancel fence, then hard-terminates the worker
+  // if it is still resident, and disposes the manager. Idempotent and
+  // reentrancy-safe: repeated shutdown() calls are no-ops after the first,
+  // and a pending initialization is failed closed (worker_disposed) rather
+  // than allowed to spawn or resurrect a worker. Bounded by the cancel fence
+  // plus an immediate SIGKILL, so Electron's before-quit handler can await
+  // it without hanging the process exit.
+  async shutdown(options: { shutdownTimeoutMs?: number } = {}): Promise<void> {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#initPromise = null;
+    const manager = this.#manager;
+    this.#manager = null;
+    if (!manager) return;
+    // Cooperatively cancel the in-flight turn within the cancel fence.
+    try {
+      await manager.cancel("shutdown");
+    } catch {}
+    // If the worker is still resident after the fence, force-terminate it.
+    if (manager.pid) {
+      try { manager.kill(); } catch {}
+    }
+    await manager.dispose().catch(() => {});
+    // shutdownTimeoutMs is a documented upper bound the caller may enforce;
+    // the hard kill above makes cleanup deterministic and fast.
+    void options.shutdownTimeoutMs;
   }
 
   // ---- factory ----

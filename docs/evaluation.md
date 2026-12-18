@@ -115,11 +115,21 @@ auto-retry; cancel delegation; crash containment; keep-process and terminate unl
 the worker source imports no network, filesystem-write, or spawn module; and neither the worker nor
 manager references http/https/net/fetch/WebSocket (no cloud fallback surface).
 
-`npm run check` passes (typecheck, 261 Vitest tests across 23 files, production build). This includes
-`tests/security/local-speech-worker-integration.test.ts` — **4/4 real-runtime integration tests pass**
-against the pinned Q5_K_M runtime: pinned model artifact SHA-256 verification, warm + bounded in-memory
-PCM transcription through the desktop wrapper, idle unload (1.5 s window terminates the worker, state
-→ stopped), and shutdown dispose (terminal, idempotent, fail-closed warm/transcribe after disposal).
+`npm run check` passes (typecheck, 265 Vitest tests across 23 files, production build). This includes
+`tests/security/local-speech-worker-lifecycle.test.ts` (19/19) and
+`tests/security/local-speech-worker-integration.test.ts` (6/6 against the pinned Q5_K_M runtime):
+pinned model artifact SHA-256 verification, warm + bounded in-memory PCM transcription through the
+desktop wrapper, idle unload (1.5 s window terminates the worker, state → stopped), and shutdown
+dispose/shutdown (terminal, idempotent, fail-closed warm/transcribe after disposal).
+
+**Bounded application shutdown:** `before-quit` now `await`s `LocalSpeechWorker.shutdown()`, which
+cancels any in-flight turn cooperatively within the 250 ms cancel fence, force-terminates (SIGKILL)
+the worker if it is still resident, and disposes the manager. Shutdown is terminal and idempotent:
+repeated calls are no-ops, a pending initialization is failed closed (`worker_disposed`) instead of
+spawning a worker, and no orphaned worker PID remains after shutdown. Verified against the real
+pinned runtime for shutdown during warm residency and shutdown with no orphaned PID, and against a
+fake manager for shutdown during pending initialization and during active inference (in-flight turn
+rejected, worker terminated, pid cleared).
 
 **Memory trend (not a 11.4.1 functional failure):** `scripts/evaluate-local-speech-memory.mjs` ran
 repeated warm-burst measurements against the pinned Q5_K_M runtime: base RSS 82 MB immediately after
