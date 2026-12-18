@@ -162,14 +162,20 @@ within the `<= 250 ms` cancel fence. Cancelled turns are never auto-retried; a s
 a fresh, explicit attempt. There is no cloud fallback surface: neither the worker nor the manager references
 http/https/net/fetch/WebSocket.
 
-`tests/security/local-speech-worker-cancellation.test.ts` — **12/12 Vitest tests pass**: turnId assignment and
+`tests/security/local-speech-worker-cancellation.test.ts` — **11/11 Vitest tests pass**: turnId assignment and
 `isCurrent()` tracking; cancel during in-flight inference rejects with `cancelled`; late worker output from a
 cancelled turn is never returned; cancel then transcribe is a fresh attempt (exactly one new manager call, no
 auto-retry); superseded turns are stale via `isCurrent()`; worker recovers after cancellation (warm + transcribe
 succeed); cancel/shutdown idempotency; cancel during pending initialization prevents inference from starting;
-cancel during model loading prevents inference from starting; forced termination (hard-kill) of an unresponsive
-worker is detected and reported as `killed: true`; no temporary audio or transcript files in the transport; no
-cloud fallback surface in worker or manager.
+cancel during model loading prevents inference from starting; no temporary audio or transcript files in the
+transport; no cloud fallback surface in worker or manager.
+
+`tests/security/local-speech-worker-hard-kill.test.ts` — **3/3 Vitest tests pass**: exercises the actual sidecar
+manager against controlled unresponsive child processes (no pinned GGUF runtime required). Inference cancellation
+exhausts the cooperative fence (250 ms) and hard-kills (SIGKILL, `killed: true`, `cooperative: false`); cancel
+during model loading terminates immediately (`killed: true`, `duringLoad: true`, latency ~0 ms, no fence wait);
+stale output from a cancelled turn is never delivered; the unresponsive child process is terminated with no
+orphaned PID.
 
 Stop lifecycle integration: `stopExecutors()` in `apps/desktop/src/main/index.ts` now calls
 `void localSpeechWorker.cancel("stop").catch(() => {})`, so `Ctrl+Alt+.` / `stopAll()` / `stopExecutors()` reaches
@@ -182,13 +188,17 @@ within the fence. `transcribe()` captures `generation` before each await and re-
 failures as `cancelled` when the turn was fenced, so cancelled transcription promises settle within the 250 ms
 boundary even during initialization or prolonged model loading.
 
-`npm run check` passes (typecheck, 284 Vitest tests across 24 files, production build).
+`npm run check` passes (typecheck, 286 Vitest tests across 25 files, production build).
 
-**Measured fence timing against the real pinned Q5_K_M CPU runtime** (`.test-artifacts/speech-benchmark/cancel-timing.mjs`):
-- Cancel mid-inference (cooperative): **2 ms** latency, turn settled `cancelled`, worker healthy afterwards
-- Cancel during pending initialization: **105 ms**, turn settled `cancelled`, manager `transcribeCalls` = 0 (no inference started)
-- Cancel during model loading (forced termination / hard-kill): **115 ms**, `killed: true`, turn settled `cancelled`
-- Rapid successive cancels (10×): **p95 1 ms, max 1 ms**
+**Reproducible cancellation benchmark** (`npm run speech:cancel`, `scripts/evaluate-local-speech-cancel.mjs`,
+results in `.test-artifacts/speech-benchmark/cancel-benchmark.json`):
+- Cancel during model loading (immediate termination): **latencyMs 0**, `killed: true`, `duringLoad: true` — no
+  cooperative fence wait; the process is hard-terminated at once.
+- Cancel during inference that exhausts the cooperative fence: **latencyMs ~251**, `killed: true`, `cooperative:
+  false` — the full 250 ms fence elapses before SIGKILL; the turn settles `cancelled` and the child is dead.
+- Cooperative cancel with a responsive worker: **latencyMs 0**, `killed: false`, `cooperative: true` — fence never
+  expires; contrast to the hard-kill path above.
+- Cancelled turn never auto-retried: `killed: true`, `autoRetried: false`.
 
 The cooperative cancel window is bounded by `cancelFenceMs` (default 250 ms); when the worker does not
 acknowledge within the fence the manager force-terminates it (SIGKILL), so Stop (`Ctrl+Alt+.`), timeout, and

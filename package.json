@@ -33,6 +33,7 @@
     "speech:fixtures": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/generate-speech-benchmark-corpus.ps1 && node scripts/build-speech-benchmark-corpus.mjs",
     "speech:benchmark": "node scripts/run-speech-benchmark-matrix.mjs",
     "speech:lifecycle": "node scripts/evaluate-local-speech-lifecycle.mjs",
+    "speech:cancel": "node scripts/evaluate-local-speech-cancel.mjs",
     "speech:safety": "node scripts/evaluate-local-speech-safety.mjs",
     "package:preview": "npm run build && node scripts/package-preview.mjs",
     "test:visual": "npm run build && powershell.exe -NoProfile -File scripts/generate-visual-fixtures.ps1 && playwright test --project=chrome-and-fixture --no-deps --grep visual"

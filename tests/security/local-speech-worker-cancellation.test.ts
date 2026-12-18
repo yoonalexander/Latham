@@ -18,7 +18,6 @@ type FakeManagerOpts = {
   transcribeDelayMs?: number;
   failCancel?: boolean;
   cancelAckDelayMs?: number;
-  hardKillOnCancel?: boolean;
   failKill?: boolean;
   failDispose?: boolean;
 };
@@ -47,7 +46,6 @@ class FakeManager {
     this.failCancel = opts.failCancel ?? false;
     this.cancelAckDelayMs = opts.cancelAckDelayMs ?? 0;
     this.warmDelayMs = opts.warmDelayMs ?? 0;
-    this.hardKillOnCancel = opts.hardKillOnCancel ?? false;
     this.failKill = opts.failKill ?? false;
     this.failDispose = opts.failDispose ?? false;
   }
@@ -55,7 +53,6 @@ class FakeManager {
   private readonly failCancel: boolean;
   private readonly cancelAckDelayMs: number;
   private readonly warmDelayMs: number;
-  private readonly hardKillOnCancel: boolean;
   private readonly failKill: boolean;
   private readonly failDispose: boolean;
 
@@ -98,17 +95,6 @@ class FakeManager {
   async cancel(_reason = "cancelled") {
     this.cancelCalls += 1;
     if (this.failCancel) throw new Error("cancel_failed");
-    // Simulate an unresponsive worker: cooperative ack does not arrive within
-    // the fence, so the manager force-terminates (SIGKILL) and reports killed.
-    if (this.hardKillOnCancel) {
-      await new Promise(resolve => setTimeout(resolve, this.cancelAckDelayMs || 500));
-      if (this.pendingTranscribe) {
-        this.pendingTranscribe.reject(new Error("cancelled"));
-        this.pendingTranscribe = null;
-      }
-      if (this.transcribeTimer) { clearTimeout(this.transcribeTimer); this.transcribeTimer = null; }
-      return { rejected: 1, killed: true };
-    }
     if (this.cancelAckDelayMs > 0) {
       await new Promise(resolve => setTimeout(resolve, this.cancelAckDelayMs));
     }
@@ -300,23 +286,6 @@ describe("LocalSpeechWorker turn-fenced cancellation (WP 11.4.2)", () => {
     await expect(transcribing).rejects.toThrow("cancelled");
     // The cancelled turn never reached the manager's inference.
     expect(manager().transcribeCalls).toBe(0);
-    await worker.dispose();
-  });
-
-  test("forced termination: unresponsive worker is hard-killed beyond the fence", async () => {
-    const { worker, manager } = createWorker(
-      {},
-      { hardKillOnCancel: true, transcribeDelayMs: 5000 },
-    );
-    await worker.warm();
-    // Start a long inference, then cancel with a simulated unresponsive worker
-    // that does not ack within the fence -> manager hard-kills (killed: true).
-    const promise = worker.transcribe(pcm());
-    await new Promise(done => setTimeout(done, 50));
-    const cancel = await worker.cancel();
-    await expect(promise).rejects.toThrow("cancelled");
-    expect(cancel.killed).toBe(true);
-    expect(manager().cancelCalls).toBe(1);
     await worker.dispose();
   });
 
