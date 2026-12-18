@@ -170,14 +170,16 @@ succeed); cancel/shutdown idempotency; cancel during pending initialization prev
 cancel during model loading prevents inference from starting; no temporary audio or transcript files in the
 transport; no cloud fallback surface in worker or manager.
 
-`tests/security/local-speech-worker-hard-kill.test.ts` — **5/5 Vitest tests pass**: exercises the actual sidecar
+`tests/security/local-speech-worker-hard-kill.test.ts` — **10/10 Vitest tests pass**: exercises the actual sidecar
 manager against controlled unresponsive child processes (no pinned GGUF runtime required). Inference cancellation
 exhausts the cooperative fence (250 ms) and hard-kills (SIGKILL, `killed: true`, `cooperative: false`) within
 documented fence bounds [200, 300] ms; cancel during model loading terminates immediately (`killed: true`,
 `duringLoad: true`, latency ~0 ms, no fence wait); stale output from a cancelled turn is never delivered; the
 unresponsive child process is terminated with no orphaned PID (fail-closed process inspection with exit-code
 validation); concurrent cancellation shares one single-flight operation and does not interfere with newer turns;
-a fresh transcribe succeeds immediately after overlapping cancels complete.
+a fresh transcribe succeeds immediately after overlapping cancels complete. Additional coverage: cancel before
+initialization then warm+transcribe; cancel while idle then transcribe; cancel during load then explicit
+recovery; repeated cancel/recovery cycles; process-inspection failure cannot produce a passing assertion.
 
 Stop lifecycle integration: `stopExecutors()` in `apps/desktop/src/main/index.ts` now calls
 `void localSpeechWorker.cancel("stop").catch(() => {})`, so `Ctrl+Alt+.` / `stopAll()` / `stopExecutors()` reaches
@@ -188,12 +190,13 @@ Defects fixed: `cancel()` no longer calls `#ensureManager()` (which could spawn 
 it operates only on the existing `#manager` and rejects any pending init so `transcribe()`/`warm()` settle
 within the fence. `transcribe()` captures `generation` before each await and re-throws `warm()`/`manager`
 failures as `cancelled` when the turn was fenced, so cancelled transcription promises settle within the 250 ms
-boundary even during initialization or prolonged model loading. A `#cancelPromise` single-flight fence prevents
-fresh inference from starting while cancellation is pending, so overlapping cancels share one operation and
-cannot interfere with newer turns. Cancellation exclusion is enforced at both the wrapper and the actual
-manager boundary.
+boundary even during initialization or prolonged model loading. The single-flight `#cancelPromise` fence uses
+the assign-then-check pattern (extract `#performCancellation`, assign to `#cancelPromise`, clear only if still
+current in `finally`) so a resolved cancellation promise can never permanently block subsequent transcription.
+Cancellation exclusion is enforced at both the wrapper and the actual manager boundary, with cancellation and
+generation checks after every async warm-up boundary to prevent warm-up racing with pending cancellation.
 
-`npm run check` passes (typecheck, 288 Vitest tests across 25 files, production build).
+`npm run check` passes (typecheck, 293 Vitest tests across 25 files, production build).
 
 **Reproducible cancellation benchmark** (`npm run speech:cancel`, `scripts/evaluate-local-speech-cancel.mjs`,
 results in `.test-artifacts/speech-benchmark/cancel-benchmark.json`):

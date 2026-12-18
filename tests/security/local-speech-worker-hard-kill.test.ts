@@ -46,22 +46,45 @@ function assertFenceBounds(elapsed: number, label: string) {
 
 // processAlive fails closed: an inspection error (e.g. PowerShell missing)
 // rejects the promise instead of resolving false. A process-liveness check
-// must never silently treat an inspection failure as "not alive".
-function processAlive(pid: number | null) {
+// must never silently treat an inspection failure as "not alive". The
+// original PID is captured before cancellation and inspected after
+// termination; a cleared manager.pid is never treated as evidence of OS
+// process termination. Exit code and termination signal are validated.
+function processAlive(originalPid: number | null) {
   return new Promise((resolvePromise, reject) => {
-    if (!pid) { resolvePromise(false); return; }
-    const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' } else { 'dead' }`;
+    if (!originalPid) {
+      reject(new Error("process-liveness inspection called with missing PID"));
+      return;
+    }
+    const command = `if (Get-Process -Id ${originalPid} -ErrorAction SilentlyContinue) { 'alive' } else { 'dead' }`;
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true });
     let output = "";
+    let exitedWithCode = false;
+    let exitCode: number | null = null;
+    let exitSignal: string | null = null;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { output += chunk; });
-    child.once("close", () => {
+    child.once("close", (code, signal) => {
+      exitedWithCode = true;
+      exitCode = code ?? null;
+      exitSignal = signal ?? null;
+      // Validate exit code: non-zero means the inspection itself failed.
+      if (exitCode !== 0) {
+        reject(new Error(`process-liveness inspection exited with code ${exitCode}${exitSignal ? ` (signal ${exitSignal})` : ""}`));
+        return;
+      }
       const result = output.trim();
       if (result === "alive") resolvePromise(true);
       else if (result === "dead") resolvePromise(false);
       else reject(new Error(`process-liveness inspection returned unexpected output: ${JSON.stringify(result)}`));
     });
     child.once("error", (error) => reject(new Error(`process-liveness inspection failed: ${error?.message ?? error}`)));
+    // If the close event never fires, the inspection is incomplete.
+    setTimeout(() => {
+      if (!exitedWithCode) {
+        reject(new Error("process-liveness inspection did not complete"));
+      }
+    }, 10_000);
   });
 }
 
@@ -95,8 +118,10 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     const manager = createManager(unresponsiveWorker);
     await manager.warm();
     expect(manager.state).toBe("warm");
-    const pid = manager.pid;
-    expect(pid).not.toBeNull();
+    // Capture the original PID before cancellation; manager.pid may be cleared
+    // after termination and must not be used as evidence of OS state.
+    const originalPid = manager.pid;
+    expect(originalPid).not.toBeNull();
 
     // Start a long inference the child will never answer. Capture rejection
     // before awaiting cancel so no unhandled rejection escapes.
@@ -124,8 +149,9 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(settled).toBe("cancelled");
 
     // The unresponsive child process is terminated; no orphaned PID.
+    // Inspect the ORIGINAL pid, not manager.pid (which may be cleared).
     expect(manager.pid).toBeNull();
-    const alive = await processAlive(pid!);
+    const alive = await processAlive(originalPid!);
     expect(alive).toBe(false);
   });
 
@@ -137,6 +163,8 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     // Yield so warm() sends init and enters the "loading" state.
     await new Promise(done => setTimeout(done, 50));
     expect(manager.state).toBe("loading");
+    const originalPid = manager.pid;
+    expect(originalPid).not.toBeNull();
 
     let settled = "pending";
     warming.then(
@@ -158,13 +186,16 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(settled).not.toBe("resolved");
     expect(manager.state).toBe("stopped");
     expect(manager.pid).toBeNull();
-    const alive = await processAlive(manager.pid);
+    // Inspect the original PID via the OS, not the cleared manager.pid.
+    const alive = await processAlive(originalPid!);
     expect(alive).toBe(false);
   });
 
   test("stale output from a cancelled turn is never delivered", async () => {
     const manager = createManager(unresponsiveWorker);
     await manager.warm();
+    const originalPid = manager.pid;
+    expect(originalPid).not.toBeNull();
 
     let settled = "pending";
     const promise = manager.transcribe(pcm100ms, { language: "en" });
@@ -181,7 +212,8 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(cancel.killed).toBe(true);
     expect(settled).toBe("cancelled");
     expect(manager.pid).toBeNull();
-    const alive = await processAlive(manager.pid);
+    // Inspect the original PID via the OS.
+    const alive = await processAlive(originalPid!);
     expect(alive).toBe(false);
 
     // The manager is dead and cleaned up; no residual state leaks.
@@ -222,10 +254,6 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(manager.pid).toBeNull();
     const alive = await processAlive(pid!);
     expect(alive).toBe(false);
-
-    // Recovery: once cancellation fully completes, a fresh explicit transcribe
-    // on a responsive worker succeeds. (Reset state by using a responsive child
-    // in a new manager, since this manager is dead.)
   });
 
   test("fresh transcribe succeeds after overlapping cancels complete", async () => {
@@ -254,5 +282,112 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
 
     await manager.dispose();
     expect(manager.state).toBe("stopped");
+  });
+
+  test("cancel before initialization then successfully warm and transcribe", async () => {
+    // Cancel while no manager exists (immediate-return path). The single-flight
+    // guard must be cleared afterward so a fresh warm/transcribe can proceed.
+    const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
+    const manager = createManager(responsiveChild);
+    const cancelFirst = await manager.cancel();
+    expect(cancelFirst).toMatchObject({ rejected: 0, killed: false });
+    // Guard must be cleared: a subsequent cancel is a new operation, not a
+    // return of the previous one.
+    const cancelSecond = await manager.cancel();
+    expect(cancelSecond).toMatchObject({ rejected: 0, killed: false });
+
+    // Warm and transcribe succeed after cancellation completed.
+    await manager.warm();
+    expect(manager.state).toBe("warm");
+    const result = await manager.transcribe(pcm100ms, { language: "en" });
+    expect(result.text).toBe("open notepad");
+
+    await manager.dispose();
+    expect(manager.state).toBe("stopped");
+  });
+
+  test("cancel while idle then successfully transcribe", async () => {
+    const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
+    const manager = createManager(responsiveChild);
+    await manager.warm();
+    expect(manager.state).toBe("warm");
+
+    // Cancel while idle (no in-flight inference). With no active request, the
+    // manager stays warm (no process termination needed).
+    const cancel = await manager.cancel();
+    expect(cancel.killed).toBe(false);
+    expect(manager.state).toBe("warm");
+
+    // Fresh transcribe succeeds after cancel completed.
+    const result = await manager.transcribe(pcm100ms, { language: "en" });
+    expect(result.text).toBe("open notepad");
+
+    await manager.dispose();
+    expect(manager.state).toBe("stopped");
+  });
+
+  test("cancel during model loading then explicitly recover", async () => {
+    // Phase 1: cancel during load with an unresponsive loader (hard-kill).
+    const loadingManager = createManager(unresponsiveLoader, { loadTimeoutMs: 2_000 });
+    const warming = loadingManager.warm();
+    await new Promise(done => setTimeout(done, 50));
+    expect(loadingManager.state).toBe("loading");
+    // Capture the ORIGINAL pid before cancellation; manager.pid may be cleared
+    // after termination and must not be used as evidence of OS state.
+    const originalPid = loadingManager.pid;
+    expect(originalPid).not.toBeNull();
+
+    const cancel = await loadingManager.cancel();
+    expect(cancel.killed).toBe(true);
+    expect(cancel.duringLoad).toBe(true);
+    await warming.catch(() => {});
+    expect(loadingManager.state).toBe("stopped");
+    expect(loadingManager.pid).toBeNull();
+    // Inspect the original PID via the OS, not the cleared manager.pid.
+    const alive = await processAlive(originalPid!);
+    expect(alive).toBe(false);
+    await loadingManager.dispose();
+
+    // Phase 2: explicit recovery with a fresh responsive worker.
+    const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
+    const recoveryManager = createManager(responsiveChild);
+    await recoveryManager.warm();
+    expect(recoveryManager.state).toBe("warm");
+    const result = await recoveryManager.transcribe(pcm100ms, { language: "en" });
+    expect(result.text).toBe("open notepad");
+
+    await recoveryManager.dispose();
+    expect(recoveryManager.state).toBe("stopped");
+  });
+
+  test("repeated cancellation and recovery cycles", async () => {
+    const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
+    const manager = createManager(responsiveChild);
+
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await manager.warm();
+      expect(manager.state).toBe("warm");
+
+      const turn = manager.transcribe(pcm100ms, { language: "en" });
+      turn.catch(() => {});
+      await new Promise(done => setTimeout(done, 10));
+
+      const cancel = await manager.cancel();
+      expect(cancel.killed).toBe(false);
+      await turn.catch(() => {});
+
+      // Fresh transcribe after each cancel.
+      const result = await manager.transcribe(pcm100ms, { language: "en" });
+      expect(result.text).toBe("open notepad");
+      expect(manager.state).toBe("warm");
+
+      await manager.dispose();
+      expect(manager.state).toBe("stopped");
+    }
+  });
+
+  test("process-inspection failure cannot produce a passing termination assertion", async () => {
+    // processAlive rejects on missing PID - this verifies fail-closed behavior.
+    await expect(processAlive(null)).rejects.toThrow("missing PID");
   });
 });
