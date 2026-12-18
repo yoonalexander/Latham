@@ -212,7 +212,7 @@ async function feedSession(desk: Page, id: string, cursor: { sequence: number },
   }
 }
 async function configureHandsfree(f: Awaited<ReturnType<typeof setup>>): Promise<void> {
-  await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, mode: "cloud" }); await window.setup.key("FAKE_HANDSFREE_PROVIDER_KEY_123456"); });
+  await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }); await window.setup.key("FAKE_HANDSFREE_PROVIDER_KEY_123456"); });
   await expect.poll(() => f.desk.evaluate(async () => (await window.setup.state()).chromeFenceConfirmed)).toBe(true);
   await f.desk.evaluate(() => window.setup.chromeResume());
 }
@@ -347,7 +347,7 @@ test("100 bound DOM operations verify effects through both reviewed site profile
 test("Prepare Search dictation keeps the field bound while the user records in Latham", async () => {
   test.setTimeout(60000); const f = await setup();
   try {
-    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, mode: "cloud" }); await window.setup.key("FAKE_SYNTHETIC_PROVIDER_KEY_123456"); });
+    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }); await window.setup.key("FAKE_SYNTHETIC_PROVIDER_KEY_123456"); });
     await f.app.evaluate(() => { Reflect.set(globalThis, "fetch", async () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "piano music" }] } }] })); });
     await expect.poll(() => f.desk.evaluate(async () => (await window.setup.state()).chromeFenceConfirmed)).toBe(true);
     await f.desk.getByRole("button", { name: "Prepare Search dictation", exact: true }).click();
@@ -399,7 +399,7 @@ test("replaced nodes and late provider replies never reach a new document or ses
   test.setTimeout(60000); const f = await setup();
   try {
     await f.page.goto("https://www.youtube.com/results?search_query=piano"); await f.desk.evaluate(() => window.latham.stop());
-    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, mode: "cloud" }); await window.setup.key("FAKE_SYNTHETIC_PROVIDER_KEY_123456"); });
+    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }); await window.setup.key("FAKE_SYNTHETIC_PROVIDER_KEY_123456"); });
     await expect.poll(() => f.desk.evaluate(async () => (await window.setup.state()).chromeFenceConfirmed)).toBe(true); await f.desk.evaluate(() => window.setup.chromeResume());
     await f.app.evaluate(() => {
       Reflect.set(globalThis, "fetch", (_url: unknown, init: { body: string }) => new Promise(resolve => {

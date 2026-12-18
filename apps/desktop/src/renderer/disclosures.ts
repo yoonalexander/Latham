@@ -32,6 +32,45 @@ export function reasoningRoute(provider: ReasoningProviderId): string {
     case "managed": return "Latham-managed AI (speech and page-target selection only)";
   }
 }
+export function speechProviderLabel(provider: SpeechProviderId): string {
+  switch (provider) {
+    case "cohere_nano": return "Cohere Transcribe 2 Nano";
+    case "whisper_cpp": return "Whisper.cpp";
+    case "gemini_live": return "Gemini Live";
+    case "managed": return "Managed speech preview";
+  }
+}
+export function reasoningProviderLabel(provider: ReasoningProviderId): string {
+  switch (provider) {
+    case "deterministic": return "Deterministic commands";
+    case "ollama": return "Local Ollama";
+    case "gemini": return "Google Gemini";
+    case "managed": return "Managed reasoning preview";
+  }
+}
+export function speechProviderStatus(provider: SpeechProviderId, status: { keyStored: boolean; managedSignedIn: boolean; whisperExecutable?: string; whisperModel?: string; localModel?: string }): string {
+  switch (provider) {
+    case "cohere_nano": return "Unavailable in this build · production Cohere integration is scheduled for WP 11.4. No cloud fallback.";
+    case "whisper_cpp":
+      if (!status.whisperExecutable?.trim() || !status.whisperModel?.trim()) return "Setup required · choose whisper-cli.exe and a Whisper model.";
+      return status.localModel?.startsWith("Model ready") ? "Verified when checked · local Whisper model and runtime are available." : "Paths saved · run Check saved local model to verify availability.";
+    case "gemini_live": return status.keyStored ? "Gemini key saved · run a voice test to verify availability." : "Gemini API key required.";
+    case "managed": return status.managedSignedIn ? "Managed session saved · run a voice test to verify availability." : "Managed sign-in required.";
+  }
+}
+export function reasoningProviderStatus(provider: ReasoningProviderId, status: { keyStored: boolean; managedSignedIn: boolean; ollamaModel?: string }): string {
+  switch (provider) {
+    case "deterministic": return "Ready for exact commands offline · complex requests need another reasoning provider.";
+    case "ollama": return `${status.ollamaModel || "Local model"} saved · run the decision test to verify Ollama availability.`;
+    case "gemini": return status.keyStored ? "Gemini key saved · run the decision test to verify availability." : "Gemini API key required.";
+    case "managed": return status.managedSignedIn ? "Managed session saved · page-target selection only; universal computer tasks are unavailable." : "Managed sign-in required.";
+  }
+}
+export function providerPersistenceMessage(code: string): string {
+  if (code === "provider_settings_migration_failed") return "Settings were migrated for this session, but the migration could not be saved. Original files and permissions were preserved. Check storage access and save your settings again.";
+  if (code === "provider_settings_persist_failed") return "Settings could not be saved. Previous saved settings and permissions were preserved. Check storage access and try again.";
+  return "";
+}
 export function computerAgreementPrivacy(provider: ReasoningProviderId): string {
   switch (provider) {
     case "deterministic": return "Deterministic commands run locally without an AI reasoning model. Multi-step requests wait for Gemini or local AI to be enabled in Settings.";

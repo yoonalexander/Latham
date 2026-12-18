@@ -41,7 +41,7 @@ try {
   await command("replace dictation with Latham preview ready"); await command("undo dictation");
   if (process.argv.includes("--voice")) for (const mode of process.argv.includes("--cloud-only") ? ["cloud"] : process.argv.includes("--cloud") ? ["local", "cloud"] : ["local"]) {
     const settings = (await desk.evaluate(() => window.setup.state())).settings;
-    await desk.evaluate(settings => window.setup.save(settings), { ...settings, mode, whisperExecutable: join(root, "local-ai/whisper/Release/whisper-cli.exe"), whisperModel: join(root, "local-ai/ggml-base.en.bin") });
+    await desk.evaluate(settings => window.setup.save(settings), { ...settings, mode, speechProvider: settings.speechProvider || "whisper_cpp", reasoningProvider: settings.reasoningProvider || "ollama", whisperExecutable: join(root, "local-ai/whisper/Release/whisper-cli.exe"), whisperModel: join(root, "local-ai/ggml-base.en.bin") });
     if (mode === "cloud") await desk.evaluate(() => window.setup.importEnvironmentKey());
     await prepare(); const audio = pcm(join(root, "speech-corpus/02.wav"));
     const controllerFocused = await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html"); window.show(); window.focus(); return window.isFocused(); });

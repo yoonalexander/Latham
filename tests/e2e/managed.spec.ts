@@ -40,9 +40,10 @@ test("managed account onboarding, DPAPI restart, explicit route, speech, Stop, u
     expect((await page.evaluate(() => window.setup.state())).settings.mode).toBe("local");
     expect(JSON.stringify(await page.evaluate(() => window.setup.state()))).not.toContain(invitation.invite);
     expect(readFileSync(join(data, "managed-session.bin")).toString()).not.toContain(origin);
-    await page.getByRole("radio", { name: "Latham-managed AI" }).check();
+    await page.getByLabel("Speech recognition provider", { exact: true }).selectOption("managed");
+    await page.getByLabel("AI reasoning provider", { exact: true }).selectOption("managed");
     await page.getByRole("button", { name: "Save AI setup", exact: true }).click();
-    await expect.poll(() => page.evaluate(async () => (await window.setup.state()).settings.mode)).toBe("managed");
+    await expect.poll(() => page.evaluate(async () => (await window.setup.state()).settings)).toMatchObject({ mode: "local", speechProvider: "managed", reasoningProvider: "managed" });
     await page.getByRole("button", { name: "Test saved decision setup", exact: true }).click();
     await expect.poll(() => page.evaluate(async () => (await window.setup.state()).notice)).toContain("Decision fixture passed");
     await page.evaluate(async () => { const id = await window.setup.beginTurn(); await window.setup.finishTurn(id, new Int16Array(1600).fill(1000).buffer); });

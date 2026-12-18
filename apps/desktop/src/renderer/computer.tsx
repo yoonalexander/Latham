@@ -35,8 +35,8 @@ export function ComputerStart({ state, act, voiceReady, showVoice }: PanelProps 
 
 export function ComputerPanel({ state, act }: PanelProps) {
   const firstRun = !state.computer.agreementAccepted, savedDenials = state.computer.deniedApps.join(", ");
-  const [allowed, setAllowed] = useState(state.computer.allowed), [images, setImages] = useState(state.computer.images), [browser, setBrowser] = useState(state.computer.browserAllowed), [route, setRoute] = useState(state.computer.route), [model, setModel] = useState(state.computer.model), [denied, setDenied] = useState(savedDenials), [goal, setGoal] = useState("Explain the current window");
-  useEffect(() => { setAllowed(state.computer.allowed); setImages(state.computer.images); setBrowser(state.computer.browserAllowed); setRoute(state.computer.route); setModel(state.computer.model); setDenied(savedDenials); }, [state.computer.allowed, state.computer.images, state.computer.browserAllowed, state.computer.route, state.computer.model, savedDenials]);
+  const [allowed, setAllowed] = useState(state.computer.allowed), [images, setImages] = useState(state.computer.images), [browser, setBrowser] = useState(state.computer.browserAllowed), [denied, setDenied] = useState(savedDenials), [goal, setGoal] = useState("Explain the current window");
+  useEffect(() => { setAllowed(state.computer.allowed); setImages(state.computer.images); setBrowser(state.computer.browserAllowed); setDenied(savedDenials); }, [state.computer.allowed, state.computer.images, state.computer.browserAllowed, savedDenials]);
   const busy = state.computer.phase === "thinking" || state.computer.phase === "observing" || state.computer.phase === "acting" || state.computer.phase === "review";
   return <section className="setup-group settings-card" aria-label="Computer access"><h3>Universal assistant</h3>
     {firstRun && <p className="muted">Enable Latham in General to manage app access.</p>}
@@ -45,16 +45,14 @@ export function ComputerPanel({ state, act }: PanelProps) {
     <label><input type="checkbox" checked={images} aria-describedby="window-image-scope" onChange={event => setImages(event.target.checked)} /> Allow window images</label>
     <p id="window-image-scope" className="mini access-note">{computerImagePrivacy(state.settings.reasoningProvider)} Detected password fields are masked.</p>
     <label><input type="checkbox" checked={browser} onChange={event => setBrowser(event.target.checked)} /> Include browser windows without the extension</label>
+    <p className="mini">{computerAgreementPrivacy(state.settings.reasoningProvider)} Choose AI reasoning in Advanced settings.</p>
     <details className="access-options">
-      <summary>Provider and app blocks</summary>
-      <label>Computer-use provider<select value={route} onChange={event => { setRoute(event.target.value as "cloud" | "local"); setModel(event.target.value === "cloud" ? "gemini-3.1-flash-lite" : state.settings.ollamaModel); }}><option value="cloud">My Gemini key</option><option value="local">Installed local Ollama model</option></select></label>
-      <p className="mini">{computerAgreementPrivacy(state.settings.reasoningProvider)}</p>
-      <label>Computer-use model<input value={model} readOnly={route === "cloud"} onChange={event => setModel(event.target.value)} maxLength={100} /></label>
+      <summary>App blocks</summary>
       <label>Blocked process names (comma separated)<input value={denied} onChange={event => setDenied(event.target.value)} maxLength={1000} /></label>
       {state.computer.deniedOrigins.map(origin => <p key={origin}>Blocked website: {origin} <button disabled={busy} onClick={() => void act(() => window.setup.computerUnblock(origin))}>Explicitly clear this site block</button></p>)}
     </details>
     <div className="setup-buttons">
-      <button onClick={() => void act(() => window.setup.computerConfigure({ allowed, images, browserAllowed: browser, route, model, deniedApps: denied.split(",").map(value => value.trim()).filter(Boolean) }))}>Save universal access settings</button>
+      <button onClick={() => void act(() => window.setup.computerConfigure({ allowed, images, browserAllowed: browser, route: state.computer.route, model: state.computer.model, deniedApps: denied.split(",").map(value => value.trim()).filter(Boolean) }))}>Save universal access settings</button>
       <button onClick={() => void act(() => window.setup.computerDisable())}>Disable universal mode / Stop</button>
     </div>
     <details className="access-options">

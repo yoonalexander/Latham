@@ -1,5 +1,5 @@
 import { cloudTranscribe, localTranscribe, selectCandidate, wav, inspectLocalModel } from "../../../../packages/speech/src/providers";
-import { parseProviderSettings, resolveLegacyModeSettings, type SetupState, type Candidate } from "../../../../packages/contracts/src/setup";
+import { parseProviderSettings, type SetupState, type Candidate } from "../../../../packages/contracts/src/setup";
 import { ProviderStore } from "./provider-store";
 import type { ManagedClient } from "./managed-client";
 import type { SpeechPreview } from "./speech-preview";
@@ -33,7 +33,7 @@ export class Voice {
   cancel(notify = true, clearPreview = true): void {
     clearTimeout(this.recordingTimer); this.turn++; this.controller.abort(); this.controller = new AbortController(); this.status = "idle"; this.transcript = ""; this.previewOwned = false; if (clearPreview) this.preview?.clear(); if (notify) this.changed();
   }
-  save(value: unknown): void { const parsed = parseProviderSettings(value), settings = resolveLegacyModeSettings(parsed, this.store.settings); if (settings.speechProvider === "managed" || settings.reasoningProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); } this.cancel(); this.store.save(settings); this.error = ""; this.localModel = "Settings changed · check the saved local model."; this.notice = "Settings saved. Run the decision test and record a short speech test."; this.changed(); }
+  save(value: unknown): void { const settings = parseProviderSettings(value); if (settings.speechProvider === "managed" || settings.reasoningProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); } this.cancel(); this.store.save(settings); this.error = ""; this.localModel = "Settings changed · check the saved local model."; this.notice = "Settings saved. Run the decision test and record a short speech test."; this.changed(); }
   begin(withPreview = true): number {
     if (this.store.settings.speechProvider === "managed") { if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); }
     this.cancel(false, withPreview); this.status = "recording"; this.error = ""; this.notice = "Release to transcribe. Nothing runs automatically."; this.previewOwned = withPreview; this.sequence = this.previewSamples = 0; if (withPreview) this.preview?.start();

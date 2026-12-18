@@ -282,14 +282,15 @@ The universal Windows development route is implemented alongside the older narro
 **Authorization required:** follow the supervised workflow in [AGENTS.md](AGENTS.md). Complete only the task assigned by the product owner or external technical lead, then stop for review.
 
 1. **Complete — reviewed: `11.3.2` — Speech provider decoupling** (`Complete — reviewed`, 2026-12-17; includes the setup/quick-connect compatibility bridge and regression coverage). See the [Phase 11 specification](docs/phase11.md#1132--speech-provider-decoupling) and [development handoff](docs/handoff.md).
-2. **Awaiting review: `11.3.3` — Reasoning routing and deterministic command path** (`Implemented — awaiting review`, 2026-12-17; review findings addressed: mandatory explicit computer providers, no legacy reasoning-route fallback, deterministic direct commands with zero AI model/key/network, and browser/multi-step regression coverage). See the [Phase 11 specification](docs/phase11.md#1133--reasoning-routing-and-deterministic-command-path) and [development handoff](docs/handoff.md).
-3. Open [Phase 10D acceptance gates](#phase-10d-acceptance-checklist) remain tracked independently and require physical Windows desktop/hardware evidence.
+2. **Complete — reviewed: `11.3.3` — Reasoning routing and deterministic command path** (`Complete — reviewed`, 2026-12-17; review findings addressed: mandatory explicit computer providers, no legacy reasoning-route fallback, deterministic direct commands with zero AI model/key/network, and browser/multi-step regression coverage). See the [Phase 11 specification](docs/phase11.md#1133--reasoning-routing-and-deterministic-command-path) and [development handoff](docs/handoff.md).
+3. **Awaiting review: `11.3.4` — Provider IPC/UI integration and combination verification** (`Implemented — awaiting review`, 2026-12-17; independent provider controls in Settings UI, legacy bridge removed, migration state preserved, all five combinations covered; zero unauthorized cloud fallback). See the [Phase 11 specification](docs/phase11.md#1134--provider-ipc-ui-integration-and-combination-verification) and [development handoff](docs/handoff.md).
+4. Open [Phase 10D acceptance gates](#phase-10d-acceptance-checklist) remain tracked independently and require physical Windows desktop/hardware evidence.
 
 ## Phase 11 — Consumer-Ready Setup and Local Speech Infrastructure (Planned)
 
 **Goal:** evolve Latham from a developer preview requiring manual runtimes, model files, and API keys into a local-first, voice-first Windows assistant that installs and runs like a polished consumer desktop app under a **$0 additional development and infrastructure budget**.
 
-**Status:** WP 11.1–11.2 complete as isolated feasibility and benchmark evidence (`2026-12-12`); WP 11.3.1 and 11.3.2 complete — reviewed (`2026-12-17`); WP 11.3.3 implemented — awaiting review (`2026-12-17`); WP 11.3.4–11.12 not started. WP 11.3 and 11.4 are subdivided into `11.3.1–11.3.4` and `11.4.1–11.4.4`. See [Phase 11 specification](docs/phase11.md), [Evaluation](docs/evaluation.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
+**Status:** WP 11.1–11.2 complete as isolated feasibility and benchmark evidence (`2026-12-12`); WP 11.3.1, 11.3.2 and 11.3.3 complete — reviewed (`2026-12-17`); WP 11.3.4 implemented — awaiting review (`2026-12-17`); WP 11.3.5–11.12 not started. WP 11.3 and 11.4 are subdivided into `11.3.1–11.3.4` and `11.4.1–11.4.4`. See [Phase 11 specification](docs/phase11.md), [Evaluation](docs/evaluation.md), [Onboarding UX](docs/onboarding.md), [Model Management](docs/model-management.md), and [Distribution Editions](docs/distribution.md).
 
 | Work Package | Scope | Status |
 |---|---|---|
@@ -298,8 +299,8 @@ The universal Windows development route is implemented alongside the older narro
 | 11.3 | Independent speech and reasoning provider architecture + settings migration ([detailed subtasks](docs/phase11.md#wp-113--independent-provider-architecture)) | In progress |
 | 11.3.1 | Provider contracts and settings schema v3 migration | Complete — reviewed |
 | 11.3.2 | Speech provider decoupling | Complete — reviewed |
-| 11.3.3 | Reasoning routing and deterministic command path | Implemented — awaiting review |
-| 11.3.4 | Provider IPC/UI integration and combination verification | Not started |
+| 11.3.3 | Reasoning routing and deterministic command path | Complete — reviewed |
+| 11.3.4 | Provider IPC/UI integration and combination verification | Implemented — awaiting review |
 | 11.4 | Cohere Nano integration (isolated native ASR sidecar, warm residency, idle unload; [detailed subtasks](docs/phase11.md#wp-114--cohere-nano-integration-isolated-native-asr-sidecar)) | Not started |
 | 11.4.1 | LocalSpeechWorker sidecar lifecycle | Not started |
 | 11.4.2 | Turn-fenced cancellation and Stop handling | Not started |

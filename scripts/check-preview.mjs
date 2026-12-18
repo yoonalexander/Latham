@@ -69,7 +69,7 @@ try {
   assert.equal(catalog.length, 8); assert.equal(catalog.every(site => !site.consent && !site.effective), true);
   const ocr = JSON.parse(execFileSync(join(packageRoot, "resources/app/native/Latham.ImageOcr.exe"), [], { cwd: packageRoot, input: readFileSync(join(root, "visual-corpus/0.jpg")), encoding: "utf8", windowsHide: true, timeout: 5000 })); assert.match(ocr.text, /PIANO/);
   await desk.evaluate(() => window.setup.key("FAKE_PACKAGED_KEY_STORAGE_CHECK_123456789")); assert.equal(readFileSync(join(data, "provider-key.bin")).includes(Buffer.from("FAKE_PACKAGED_KEY_STORAGE_CHECK_123456789")), false);
-  await desk.evaluate(async () => window.setup.save({ ...(await window.setup.state()).settings, mode: "cloud" }));
+  await desk.evaluate(async () => window.setup.save({ ...(await window.setup.state()).settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }));
   if (browser === "edge") await desk.evaluate(() => window.setup.chooseBrowser("edge"));
   await desk.evaluate(() => window.setup.installHost());
   const extension = mkdtempSync(join(root, "packaged-extension-")); cpSync(join(packageRoot, "resources/app/chrome-extension"), extension, { recursive: true });

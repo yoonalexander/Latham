@@ -362,7 +362,7 @@ test("companion side switches ease continuously, resist boundary jitter and hono
 test("companion live words arrive during capture and final provider words alone execute", async () => {
   test.setTimeout(45000); const f = await setup();
   try {
-    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, mode: "cloud" }); await window.setup.key("FAKE_LIVE_PREVIEW_KEY_1234567890"); });
+    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }); await window.setup.key("FAKE_LIVE_PREVIEW_KEY_1234567890"); });
     const file = await import("node:fs").then(fs => fs.readFileSync(resolve(".test-artifacts/detector-corpus/zira-9.wav"))); let speech: Buffer | undefined;
     for (let at = 12; at + 8 <= file.length;) { const size = file.readUInt32LE(at + 4); if (file.toString("ascii", at, at + 4) === "data") { speech = file.subarray(at + 8, at + 8 + size); break; } at += 8 + size + size % 2; }
     writeFileSync(join(f.directory, "capture.wav"), wav(Buffer.concat([Buffer.alloc(64000), speech!, Buffer.alloc(96000)])));
@@ -389,7 +389,7 @@ test("companion live words arrive during capture and final provider words alone 
 test("companion real capture shows silent dots, input bars and processing orbit, verifies one task then closes capture", async () => {
   test.setTimeout(60000); const f = await setup();
   try {
-    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, mode: "cloud" }); await window.setup.key("FAKE_COMPANION_PROVIDER_KEY_123456"); });
+    await f.desk.evaluate(async () => { const s = await window.setup.state(); await window.setup.save({ ...s.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }); await window.setup.key("FAKE_COMPANION_PROVIDER_KEY_123456"); });
     await expect.poll(() => f.desk.evaluate(async () => (await window.setup.state()).chromeFenceConfirmed)).toBe(true);
     const overlay = f.app.context().pages().find(page => page.url() === "latham://companion/index.html")!;
     // A synthetic device supplies silence, a tone and silence through real getUserMedia.

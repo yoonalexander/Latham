@@ -125,7 +125,7 @@ test("native worker loss preserves uncertainty; secure/read-only fields and reac
 test("window movement does not redirect edits and the shared transcript inserts only into its captured native binding", async () => {
   test.setTimeout(60000); const f = await fixture(), ui = await setup();
   try {
-    await ui.desk.evaluate(async () => { const state = await window.setup.state(); await window.setup.save({ ...state.settings, mode: "cloud" }); await window.setup.key("FAKE_SYNTHETIC_PROVIDER_KEY_123456"); await window.setup.desktopPermission(true, false); });
+    await ui.desk.evaluate(async () => { const state = await window.setup.state(); await window.setup.save({ ...state.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" }); await window.setup.key("FAKE_SYNTHETIC_PROVIDER_KEY_123456"); await window.setup.desktopPermission(true, false); });
     await mockLiveSpeech(ui.app, "native piano music", false);
     await prepare(ui.desk); await f.send("move", { x: 200, y: 140 }); await f.send("scale"); await run(ui.desk, "inspect editor");
     await ui.desk.evaluate(async () => { const id = await window.setup.beginTurn(); const pcm = new Int16Array(16000); for (let n = 0; n < pcm.length; n++) pcm[n] = Math.sin(n * 0.1) * 3000; await window.setup.finishTurn(id, pcm.buffer); });

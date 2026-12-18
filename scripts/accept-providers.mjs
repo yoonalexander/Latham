@@ -18,7 +18,7 @@ async function launch() {
 for (const mode of ["cloud", "local"]) {
   const { app, page } = await launch();
   try {
-    await page.evaluate(async ({ mode, local }) => { const state = await window.setup.state(); await window.setup.save({ ...state.settings, mode, whisperExecutable: local + "/whisper/Release/whisper-cli.exe", whisperModel: local + "/ggml-tiny.en.bin", ollamaModel: "qwen2.5:1.5b" }); if (mode === "cloud") await window.setup.importEnvironmentKey(); }, { mode, local });
+    await page.evaluate(async ({ mode, local }) => { const state = await window.setup.state(); const speechProvider = mode === "cloud" ? "gemini_live" : state.settings.speechProvider || "whisper_cpp"; const reasoningProvider = mode === "cloud" ? "gemini" : state.settings.reasoningProvider || "ollama"; await window.setup.save({ ...state.settings, mode, speechProvider, reasoningProvider, whisperExecutable: local + "/whisper/Release/whisper-cli.exe", whisperModel: local + "/ggml-tiny.en.bin", ollamaModel: "qwen2.5:1.5b" }); if (mode === "cloud") await window.setup.importEnvironmentKey(); }, { mode, local });
     if (mode === "cloud") { const key = parseEnv(readFileSync(".env.local", "utf8")).GEMINI_API_KEY; assert.equal(readFileSync(join(directory, "provider-key.bin")).includes(Buffer.from(key)), false); }
     const decision = await page.evaluate(() => window.setup.testDecision()); assert.equal(decision.candidateId, "search");
     const begin = await page.evaluate(() => window.setup.beginTurn());

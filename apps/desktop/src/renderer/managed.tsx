@@ -21,7 +21,7 @@ export function ManagedPanel({ state, act }: { state: SetupState; act: (operatio
         <button disabled={!state.vaultAvailable || !consent || !/^[a-f0-9]{64}$/.test(invite)} onClick={() => void act(async () => { await window.setup.managedSignIn({ origin, invite, consent: managedPolicy }); setInvite(""); })}>Sign in with invitation</button>
       </> : <>
         <p>Service: {managed.origin}<br />Account: {managed.accountId}<br />Session expires: {new Date(managed.expires).toLocaleString()}</p>
-        <p className="mini">A signed-in account does not switch your saved AI route. Use “Latham-managed AI”, then “Save AI setup”. Sign-out, cancellation and deletion pause current work.</p>
+        <p className="mini">A signed-in account does not switch your saved providers. Select Managed speech preview and/or Managed reasoning preview independently, then Save AI setup. Sign-out, cancellation and deletion pause current work.</p>
         <div className="setup-buttons"><button onClick={() => void act(() => window.setup.managedAccount("refresh"))}>Refresh usage</button><button onClick={() => void act(() => window.setup.managedAccount("sign_out"))}>Sign out and revoke session</button></div>
         {managed.usage && <p role="status">{managed.usage.active ? "Service active" : "Service cancelled"} · {managed.usage.used}/{managed.usage.dailyLimit} admitted requests on {managed.usage.day} (UTC). No charges.</p>}
         <label>Type cancel to stop service, or delete to erase this account<input value={confirmation} autoComplete="off" onChange={event => setConfirmation(event.target.value)} /></label>

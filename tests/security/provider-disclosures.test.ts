@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { providerDefaults, type ProviderSettings } from "../../packages/contracts/src/setup";
-import { providerPrivacy, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy } from "../../apps/desktop/src/renderer/disclosures";
+import { providerPrivacy, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "../../apps/desktop/src/renderer/disclosures";
 
 describe("provider privacy disclosures", () => {
   test("explicit speech and reasoning providers, not legacy mode, determine the disclosure", () => {
@@ -71,5 +71,33 @@ describe("provider privacy disclosures", () => {
     expect(computerImagePrivacy("ollama")).toContain("Ollama can process an image of the active window locally.");
     expect(computerImagePrivacy("gemini")).toContain("Gemini can receive an image of the active window.");
     expect(computerImagePrivacy("managed")).toContain("Managed AI does not receive window images");
+  });
+
+  test("speech readiness distinguishes unavailable, unverified and credential-required providers", () => {
+    expect(speechProviderLabel("cohere_nano")).toBe("Cohere Transcribe 2 Nano");
+    expect(speechProviderStatus("cohere_nano", { keyStored: true, managedSignedIn: true })).toContain("Unavailable in this build");
+    expect(speechProviderStatus("whisper_cpp", { keyStored: false, managedSignedIn: false })).toContain("Setup required");
+    expect(speechProviderStatus("whisper_cpp", { keyStored: false, managedSignedIn: false, whisperExecutable: "C:\\whisper-cli.exe", whisperModel: "C:\\model.bin" })).toContain("verify availability");
+    expect(speechProviderStatus("whisper_cpp", { keyStored: false, managedSignedIn: false, whisperExecutable: "C:\\whisper-cli.exe", whisperModel: "C:\\model.bin", localModel: "Model ready · synthetic" })).toContain("Verified when checked");
+    expect(speechProviderStatus("gemini_live", { keyStored: false, managedSignedIn: false })).toContain("key required");
+    expect(speechProviderStatus("gemini_live", { keyStored: true, managedSignedIn: false })).toContain("run a voice test");
+    expect(speechProviderStatus("managed", { keyStored: false, managedSignedIn: false })).toContain("sign-in required");
+  });
+
+  test("reasoning readiness is provider-specific and does not claim untested availability", () => {
+    expect(reasoningProviderLabel("deterministic")).toBe("Deterministic commands");
+    expect(reasoningProviderStatus("deterministic", { keyStored: false, managedSignedIn: false })).toContain("Ready for exact commands offline");
+    expect(reasoningProviderStatus("ollama", { keyStored: false, managedSignedIn: false, ollamaModel: "qwen2.5:1.5b" })).toContain("run the decision test");
+    expect(reasoningProviderStatus("gemini", { keyStored: false, managedSignedIn: false })).toContain("key required");
+    expect(reasoningProviderStatus("gemini", { keyStored: true, managedSignedIn: false })).toContain("run the decision test");
+    expect(reasoningProviderStatus("managed", { keyStored: false, managedSignedIn: true })).toContain("universal computer tasks are unavailable");
+  });
+
+  test("recoverable persistence errors explain preserved state and the retry action", () => {
+    expect(providerPersistenceMessage("provider_settings_migration_failed")).toContain("Original files and permissions were preserved");
+    expect(providerPersistenceMessage("provider_settings_persist_failed")).toContain("Previous saved settings and permissions were preserved");
+    expect(providerPersistenceMessage("provider_settings_persist_failed")).toContain("try again");
+    expect(providerPersistenceMessage("")).toBe("");
+    expect(providerPersistenceMessage("unknown")).toBe("");
   });
 });
