@@ -96,4 +96,35 @@ describe("independent provider setup compatibility", () => {
     expect(readFileSync(join(path, "providers.json"), "utf8")).toBe(before);
     expect(stored(path).settings).toEqual(initial);
   });
+
+  describe("acceptance-script regression: explicit providers, never inherited defaults", () => {
+    test("fresh settings do not derive providers from mode", () => {
+      const path = directory(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
+      // Fresh store defaults to cohere_nano/deterministic; a mode-only save must not re-derive gemini/gemini.
+      voice.save({ ...storage.settings, mode: "cloud" });
+      expect(storage.settings).toMatchObject({ mode: "cloud", speechProvider: "cohere_nano", reasoningProvider: "deterministic" });
+      expect(stored(path).settings).toMatchObject({ speechProvider: "cohere_nano", reasoningProvider: "deterministic" });
+    });
+
+    test("local acceptance scenario explicitly selects whisper_cpp/ollama and does not inherit cloud defaults", () => {
+      const path = directory(), fixture = localFixture(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
+      // Simulate a previously saved cloud scenario with unrelated Gemini providers.
+      voice.save({ ...storage.settings, mode: "cloud", speechProvider: "gemini_live", reasoningProvider: "gemini" });
+      expect(storage.settings).toMatchObject({ speechProvider: "gemini_live", reasoningProvider: "gemini" });
+      // The local scenario must explicitly select whisper/ollama, overriding the saved cloud defaults.
+      voice.save({ ...storage.settings, mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama", whisperExecutable: fixture.executable, whisperModel: fixture.model });
+      expect(storage.settings).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
+      expect(stored(path).settings).toMatchObject({ speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
+      expect(() => voice.prepareSession()).not.toThrow();
+    });
+
+    test("mode-only save preserves explicitly set providers without re-derivation", () => {
+      const path = directory(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
+      voice.save({ ...storage.settings, speechProvider: "gemini_live", reasoningProvider: "gemini" });
+      // A subsequent mode-only save must preserve the explicitly selected providers, not re-derive from mode.
+      voice.save({ ...storage.settings, mode: "local" });
+      expect(storage.settings).toMatchObject({ mode: "local", speechProvider: "gemini_live", reasoningProvider: "gemini" });
+      expect(stored(path).settings).toMatchObject({ speechProvider: "gemini_live", reasoningProvider: "gemini" });
+    });
+  });
 });

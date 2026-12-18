@@ -37,7 +37,7 @@ try {
   }
   site = await context.newPage();
   for (const mode of process.argv.includes("--manual-only") ? [] : process.argv.includes("--cloud") || navigationOnly ? ["cloud", "local"] : ["local"]) {
-    await desk.evaluate(async ({ mode, root }) => { const state = await window.setup.state(); const speechProvider = mode === "cloud" ? "gemini_live" : state.settings.speechProvider || "whisper_cpp"; const reasoningProvider = mode === "cloud" ? "gemini" : state.settings.reasoningProvider || "ollama"; await window.setup.save({ ...state.settings, mode, speechProvider, reasoningProvider, whisperExecutable: root + "/local-ai/whisper/Release/whisper-cli.exe", whisperModel: root + "/local-ai/ggml-base.en.bin", ollamaModel: "qwen2.5:1.5b" }); if (mode === "cloud") await window.setup.importEnvironmentKey(); }, { mode, root });
+    await desk.evaluate(async ({ mode, root }) => { const state = await window.setup.state(); const speechProvider = mode === "cloud" ? "gemini_live" : "whisper_cpp"; const reasoningProvider = mode === "cloud" ? "gemini" : "ollama"; await window.setup.save({ ...state.settings, mode, speechProvider, reasoningProvider, whisperExecutable: root + "/local-ai/whisper/Release/whisper-cli.exe", whisperModel: root + "/local-ai/ggml-base.en.bin", ollamaModel: "qwen2.5:1.5b" }); if (mode === "cloud") await window.setup.importEnvironmentKey(); }, { mode, root });
     for (const origin of ["https://www.google.com", "https://www.youtube.com"]) {
       try {
         await desk.evaluate(() => window.latham.stop()); await site.goto(origin + "/", { waitUntil: "domcontentloaded", timeout: 30000 });
@@ -64,7 +64,7 @@ try {
     }
   }
   if (!navigationOnly) {
-  await desk.evaluate(async ({ root }) => { const state = await window.setup.state(); await window.setup.save({ ...state.settings, mode: "local", speechProvider: state.settings.speechProvider || "whisper_cpp", reasoningProvider: state.settings.reasoningProvider || "ollama", whisperExecutable: root + "/local-ai/whisper/Release/whisper-cli.exe", whisperModel: root + "/local-ai/ggml-base.en.bin" }); }, { root });
+  await desk.evaluate(async ({ root }) => { const state = await window.setup.state(); await window.setup.save({ ...state.settings, mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama", whisperExecutable: root + "/local-ai/whisper/Release/whisper-cli.exe", whisperModel: root + "/local-ai/ggml-base.en.bin" }); }, { root });
   await site.goto("https://www.youtube.com/results?search_query=microphone+test+start", { waitUntil: "load", timeout: 30000 }); await wait(async () => (await desk.evaluate(() => window.setup.state())).chromeFenceConfirmed);
   await desk.evaluate(() => window.setup.prepareDictation());
   console.log("Manual local-microphone check is prepared. Hold to talk, say 'piano music', release, then click Replace field with transcript. The field must change from 'microphone test start' to your words.");
