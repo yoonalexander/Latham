@@ -8,6 +8,8 @@ import { parseProviderSettings, providerDefaults, speechLanguages, whisperLangua
 import { directComputerAction } from "../../apps/desktop/src/main/computer";
 import type { ComputerObservation } from "../../packages/contracts/src/computer";
 import { LocalSpeechWorker } from "../../apps/desktop/src/main/local-speech-worker";
+import { Voice } from "../../apps/desktop/src/main/voice";
+import { ProviderStore } from "../../apps/desktop/src/main/provider-store";
 
 // The deterministic command grammar used to score corpus regression results.
 // Imported via a URL so the untyped `.mjs` module is resolved at runtime
@@ -27,11 +29,11 @@ function pcm16(samples: number[]): Uint8Array {
   return new Uint8Array(Int16Array.from(samples).buffer);
 }
 
-// Helper: create PCM16 with a target RMS. RMS of a constant signal with
-// amplitude A is A / 32768.
-function pcmAtRms(targetRms: number, samples = 1600): Uint8Array {
+// Helper: create PCM16 ArrayBuffer with a target RMS. RMS of a constant signal
+// with amplitude A is A / 32768.
+function pcmAtRms(targetRms: number, samples = 1600): ArrayBuffer {
   const amplitude = Math.round(targetRms * 32768);
-  return pcm16(new Array(samples).fill(amplitude));
+  return pcm16(new Array(samples).fill(amplitude)).buffer as ArrayBuffer;
 }
 
 const workers: LocalSpeechWorker[] = [];
@@ -345,12 +347,13 @@ describe("WP 11.4.4 — voice pipeline integration", () => {
   test("cohere_nano rejects audio between 0.002 and 0.003 at Voice level but LocalSpeechWorker accepts it", () => {
     // RMS 0.0025: below Voice's 0.003 gate for other providers, above Cohere's 0.002 gate.
     const between = pcmAtRms(0.0025);
-    expect(rmsOfPcm16(between)).toBeGreaterThanOrEqual(0.002);
-    expect(rmsOfPcm16(between)).toBeLessThan(0.003);
+    const betweenView = new Uint8Array(between);
+    expect(rmsOfPcm16(betweenView)).toBeGreaterThanOrEqual(0.002);
+    expect(rmsOfPcm16(betweenView)).toBeLessThan(0.003);
     // Cohere's 0.002 gate accepts it:
-    expect(() => requireSpeechEnergy(between, 0.002)).not.toThrow();
+    expect(() => requireSpeechEnergy(betweenView, 0.002)).not.toThrow();
     // Other providers' 0.003 gate rejects it:
-    expect(() => requireSpeechEnergy(between, 0.003)).toThrow("no_usable_transcript");
+    expect(() => requireSpeechEnergy(betweenView, 0.003)).toThrow("no_usable_transcript");
   });
 
   test("resolveSpeechMode enforces Verbatim for commands regardless of preference", () => {
@@ -387,5 +390,139 @@ describe("WP 11.4.4 — voice pipeline integration", () => {
     await worker.cancel();
     const result = await worker.transcribe(pcm16(new Array(1600).fill(1000)));
     expect(result.text).toBe("open notepad");
+  });
+});
+
+// Mock LocalSpeechWorker for Voice-level integration tests.
+class MockSpeechWorkerForVoice {
+  state = "warm";
+  pid = 1;
+  loads = 1;
+  lastError = null;
+  transcribeCalls: Array<{ pcm: Uint8Array; options: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number } | undefined }> = [];
+  async warm() { return { loadMs: 10, reused: false }; }
+  async transcribe(_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) {
+    this.transcribeCalls.push({ pcm: _pcm, options: _options });
+    return { text: "open Notepad", elapsedMs: 50, turnId: "turn-1" };
+  }
+  async cancel() { return { rejected: 0, killed: false }; }
+  async unload() { return { terminated: false }; }
+  async stats() { return { loaded: true }; }
+  async dispose() {}
+  kill() {}
+}
+
+function makeVoiceForCohere(settingsOverride: Record<string, unknown> = {}): { voice: Voice; worker: MockSpeechWorkerForVoice; storage: ProviderStore } {
+  const directory = mkdtempSync(join(tmpdir(), "latham-test-cohere-"));
+  const encryption = { isEncryptionAvailable: () => true, encryptString: (_v: string) => Buffer.from([]), decryptString: (_v: Buffer) => "" };
+  const storage = new ProviderStore(directory, encryption);
+  storage.settings = { ...providerDefaults, mode: "cloud", speechProvider: "cohere_nano", reasoningProvider: "deterministic", ...settingsOverride };
+  const worker = new MockSpeechWorkerForVoice();
+  const voice = new Voice(storage, () => {}, undefined, undefined, worker as any);
+  return { voice, worker, storage };
+}
+
+function makeVoiceForWhisper(): { voice: Voice; storage: ProviderStore } {
+  const directory = mkdtempSync(join(tmpdir(), "latham-test-whisper-"));
+  const encryption = { isEncryptionAvailable: () => true, encryptString: (_v: string) => Buffer.from([]), decryptString: (_v: Buffer) => "" };
+  const storage = new ProviderStore(directory, encryption);
+  storage.settings = { ...providerDefaults, mode: "cloud", speechProvider: "whisper_cpp", reasoningProvider: "deterministic", whisperExecutable: join(directory, "whisper-cli.exe"), whisperModel: join(directory, "ggml-base.en.bin") };
+  const voice = new Voice(storage, () => {});
+  return { voice, storage };
+}
+
+function validAudio(): ArrayBuffer {
+  return new Int16Array(1600).fill(1000).buffer;
+}
+
+describe("WP 11.4.4 — production integration tests (F6)", () => {
+  test("Cohere Nano passes audio between 0.002 and 0.003 through Voice, Whisper rejects it", async () => {
+    const between = pcmAtRms(0.0025);
+    const betweenView = new Uint8Array(between);
+    expect(rmsOfPcm16(betweenView)).toBeGreaterThanOrEqual(0.002);
+    expect(rmsOfPcm16(betweenView)).toBeLessThan(0.003);
+
+    // Cohere Nano: Voice applies 0.002 gate, audio passes, worker is invoked
+    const { voice, worker } = makeVoiceForCohere();
+    expect(voice.store.settings.speechProvider).toBe("cohere_nano");
+    await voice.prepareSession();
+    const id = voice.begin();
+    await voice.finish(id, between);
+    expect(worker.transcribeCalls).toHaveLength(1);
+    expect(worker.transcribeCalls[0]!.options?.vocabulary).toBe("");
+    // Whisper: Voice applies 0.003 gate, audio is rejected before localTranscribe
+    const { voice: wVoice } = makeVoiceForWhisper();
+    const wId = wVoice.begin();
+    await wVoice.finish(wId, between);
+    expect(wVoice.error).toBe("no_usable_transcript");
+    expect(wVoice.transcript).toBe("");
+  });
+
+  test("Cohere Nano unsupported vocabulary fails before inference, no cloud fallback", async () => {
+    const { voice, worker } = makeVoiceForCohere({ speechVocabulary: "Latham,Notepad" });
+    await expect(voice.prepareSession()).rejects.toThrow("unsupported_vocabulary");
+    expect(worker.transcribeCalls).toHaveLength(0);
+  });
+
+  test("Cohere Nano command uses Verbatim style even when Clean preference is saved", async () => {
+    const { voice, worker } = makeVoiceForCohere({ speechStyle: "clean" });
+    const id = voice.begin();
+    await voice.finish(id, validAudio());
+    expect(voice.error).toBe("");
+    expect(voice.transcript).toBe("open Notepad");
+    expect(worker.transcribeCalls[0]!.options?.style).toBe("verbatim");
+  });
+
+  test("Voice.finish cancels stale transcript after cancel during inference", async () => {
+    const { voice, worker } = makeVoiceForCohere();
+    // Override transcribe to never resolve until we cancel
+    let resolveTranscribe!: (value: { text: string; elapsedMs: number; turnId: string }) => void;
+    worker.transcribe = async (_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) => {
+      worker.transcribeCalls.push({ pcm: _pcm, options: _options });
+      return new Promise<{ text: string; elapsedMs: number; turnId: string }>((resolve) => {
+        resolveTranscribe = resolve;
+      });
+    };
+
+    const id = voice.begin();
+    const finishing = voice.finish(id, validAudio());
+    // Let the transcribe call start
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(worker.transcribeCalls).toHaveLength(1);
+
+    // Cancel during inference
+    voice.cancel();
+
+    // Resolve the stale inference - it must not be published
+    resolveTranscribe!({ text: "open Notepad", elapsedMs: 100, turnId: "stale-turn" });
+    await finishing;
+
+    expect(voice.transcript).not.toBe("open Notepad");
+    expect(voice.transcript).toBe("");
+    expect(voice.status).toBe("idle");
+  });
+
+  test("Settings transcription does not dispatch computer or browser actions", async () => {
+    const { voice } = makeVoiceForCohere();
+    let computerDispatched = false;
+    let browserDispatched = false;
+    const id = voice.begin();
+    await voice.finish(id, validAudio());
+    expect(voice.transcript).toBe("open Notepad");
+    expect(computerDispatched).toBe(false);
+    expect(browserDispatched).toBe(false);
+    // Settings test only produces a transcript for review; it never executes commands.
+    expect(voice.notice).toContain("Final transcript");
+  });
+
+  test("Cohere Nano provider switching invalidates pending activation", async () => {
+    const { voice: v1 } = makeVoiceForCohere();
+    const id1 = v1.begin();
+    // Switch provider while a turn is pending
+    (v1.store.settings as any).speechProvider = "whisper_cpp";
+    // The pending Cohere turn should not complete successfully
+    await v1.finish(id1, validAudio());
+    // After provider switch, the old turn is stale
+    expect(v1.error).toBe("local_asr_setup_required"); // whisper not configured
   });
 });

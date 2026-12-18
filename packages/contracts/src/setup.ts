@@ -11,16 +11,27 @@ import type { BrowserId, Trial } from "./compatibility";
 
 import { siteForPage } from "./sites";
 export { sites } from "./sites";
-export const speechLanguages = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"] as const;
 // Cohere Transcribe 2 Nano supports all 14 languages above; automatic language
 // detection ("auto") is NOT supported by the pinned runtime and is not
-// advertised. Existing "auto" settings are handled transparently by
-// parseProviderSettings(), which maps "auto" to "en".
+// advertised. Existing "auto" settings are migrated to "en" by
+// parseProviderSettings() for backwards compatibility only.
 // Whisper supports a smaller subset plus automatic detection; inspectLocalModel()
 // validates against it independently for the whisper_cpp path.
+export const speechLanguages = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"] as const;
 export const whisperLanguages = ["en", "es", "fr", "de", "it", "pt", "ko", "ja", "zh", "auto"] as const;
 export type SpeechLanguage = (typeof speechLanguages)[number];
 export type WhisperLanguage = (typeof whisperLanguages)[number];
+
+// Returns the provider-specific supported language list for validation and UI
+// rendering. Cohere Nano does not advertise "auto"; Whisper does.
+export function languagesForProvider(provider: SpeechProviderId): readonly string[] {
+  switch (provider) {
+    case "cohere_nano": return speechLanguages;
+    case "whisper_cpp": return whisperLanguages;
+    case "gemini_live": return whisperLanguages;
+    case "managed": return whisperLanguages;
+  }
+}
 export const providerSettingsVersion = 3;
 export const speechProviders = ["cohere_nano", "whisper_cpp", "gemini_live", "managed"] as const;
 export type SpeechProviderId = (typeof speechProviders)[number];
@@ -124,17 +135,26 @@ export function parseProviderSettings(input: unknown, context: ProviderSettingsC
   const value: Record<string, unknown> = { speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim", ...input };
   for (const key of ["microphoneId", "whisperExecutable", "whisperModel", "ollamaModel"]) if (typeof value[key] !== "string" || (value[key] as string).length > 1024) throw new Error("invalid_settings");
   if (!/^[a-zA-Z0-9_.:/-]{1,100}$/.test(value.ollamaModel as string) || (value.ollamaModel as string).includes("cloud")) throw new Error("local_model_required");
-  // Cohere Nano does not support automatic language detection: "auto" is not
-  // advertised and existing "auto" settings are mapped to "en" transparently.
-  let speechLanguage = value.speechLanguage as string;
-  if (speechLanguage === "auto") speechLanguage = "en";
-  const languageList = value.speechProvider === "whisper_cpp" ? whisperLanguages : speechLanguages;
-  if (!(languageList as readonly string[]).includes(speechLanguage) || typeof value.speechVocabulary !== "string" || value.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(value.speechVocabulary) || !Number.isInteger(value.speechThreads) || Number(value.speechThreads) < 1 || Number(value.speechThreads) > 4 || (value.speechStyle !== "verbatim" && value.speechStyle !== "clean")) throw new Error("invalid_speech_options");
+  // Resolve the effective speech provider before language validation, including
+  // legacy settings migration.
   const legacy = version < 3, mode = value.mode as ProviderSettings["mode"];
   const whisperPaths = (value.whisperExecutable as string).trim().length > 0 && (value.whisperModel as string).trim().length > 0;
   let speechProvider: unknown = value.speechProvider;
   if (speechProvider === undefined && legacy) speechProvider = mode === "cloud" ? "gemini_live" : mode === "managed" ? "managed" : whisperPaths ? "whisper_cpp" : "cohere_nano";
   if (!speechProviders.includes(speechProvider as SpeechProviderId)) throw new Error(speechProvider === undefined ? "invalid_settings" : "invalid_speech_provider");
+  const effectiveSpeechProvider = speechProvider as SpeechProviderId;
+
+  // Validate language against the resolved provider's capability list. Cohere
+  // Nano does not support automatic language detection: existing persisted
+  // "auto" settings are migrated to "en" for backwards compatibility only.
+  // New submissions of "auto" for Cohere Nano are rejected.
+  let speechLanguage = value.speechLanguage as string;
+  const languageList = languagesForProvider(effectiveSpeechProvider);
+  if (effectiveSpeechProvider === "cohere_nano" && speechLanguage === "auto") {
+    // Migration path only: existing persisted "auto" maps to "en".
+    speechLanguage = "en";
+  }
+  if (!languageList.includes(speechLanguage) || typeof value.speechVocabulary !== "string" || value.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(value.speechVocabulary) || !Number.isInteger(value.speechThreads) || Number(value.speechThreads) < 1 || Number(value.speechThreads) > 4 || (value.speechStyle !== "verbatim" && value.speechStyle !== "clean")) throw new Error("invalid_speech_options");
   let reasoningProvider: unknown = value.reasoningProvider;
   if (reasoningProvider === undefined && legacy) reasoningProvider = mode === "cloud" ? "gemini" : mode === "managed" ? "managed" : context.computerRoute === "cloud" ? "gemini" : (value.ollamaModel as string).length > 0 ? "ollama" : "deterministic";
   if (!reasoningProviders.includes(reasoningProvider as ReasoningProviderId)) throw new Error(reasoningProvider === undefined ? "invalid_settings" : "invalid_reasoning_provider");

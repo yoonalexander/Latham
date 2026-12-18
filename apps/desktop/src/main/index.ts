@@ -246,7 +246,7 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:visual-find", (event, query: unknown) => { guard(event); manual(); browser.stop(); voice.cancel(); return visual.find(query); });
   ipcMain.handle("setup:visual-highlight", (event, id: unknown) => { guard(event); manual(); return visual.highlight(id); });
   ipcMain.handle("setup:visual-open", event => { guard(event); manual(); return visual.open(); });
-  ipcMain.handle("setup:handsfree-start", async (event, config: unknown) => { guard(event); if (workflow.active || visual.state.busy || voice.status !== "idle" || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy"); if (config && typeof config === "object" && "target" in config && config.target === "computer") await useComputer(); voice.prepareSession(); visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(config); });
+  ipcMain.handle("setup:handsfree-start", async (event, config: unknown) => { guard(event); if (workflow.active || visual.state.busy || voice.status !== "idle" || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy"); if (config && typeof config === "object" && "target" in config && config.target === "computer") await useComputer(); const generation = ++activation; await voice.prepareSession(); if (generation !== activation) return; visual.stop(); controller.stop(); microphoneOwner = "settings"; return handsfree.start(config); });
   ipcMain.on("setup:handsfree-frame", (event, id: unknown, sequence: unknown, pcm: unknown) => { try { guard(event); } catch { return; } if (microphoneOwner === "settings") handsfree.frame(id, sequence, pcm); });
   ipcMain.handle("setup:handsfree-failure", (event, id: unknown) => { guard(event); if (microphoneOwner === "settings") handsfree.fail(id); });
   ipcMain.handle("setup:finish", (event, id: unknown, pcm: unknown) => { guard(event); manual(); return voice.finish(id, pcm); });
@@ -320,7 +320,9 @@ async function boot(): Promise<void> {
     talkStarting = true;
     try {
       if (computer.active || workflow.active || visual.state.busy || browser.state.busy || desktop.state.busy || controller.needsReview) throw new Error("voice_busy");
-      voice.prepareSession();
+      const generation = ++activation;
+      await voice.prepareSession();
+      if (generation !== activation) return null;
       if (companionTarget === "computer") {
         await useComputer();
       } else if (companionTarget === "chrome") {

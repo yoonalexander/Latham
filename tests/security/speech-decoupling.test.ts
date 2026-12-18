@@ -65,7 +65,7 @@ describe("speech provider routing", () => {
     const request = vi.fn(); vi.stubGlobal("fetch", request);
     const speechWorker = new MockSpeechWorker();
     const voice = new Voice(storage, () => {}, undefined, undefined, speechWorker as any);
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     const id = voice.begin();
     await voice.finish(id, audio());
     expect(voice.error).toBe("");
@@ -83,7 +83,7 @@ describe("speech provider routing", () => {
     const request = vi.fn(); vi.stubGlobal("fetch", request);
     vi.mocked(localTranscribe).mockResolvedValue("open Notepad");
     const voice = new Voice(storage, () => {});
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     const id = voice.begin();
     await voice.finish(id, audio());
     expect(voice.error).toBe("");
@@ -103,7 +103,7 @@ describe("speech provider routing", () => {
     const request = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "open Notepad" }] } }] }));
     vi.stubGlobal("fetch", request);
     const voice = new Voice(storage, () => {});
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     const id = voice.begin();
     await voice.finish(id, audio());
     expect(voice.error).toBe("");
@@ -115,12 +115,12 @@ describe("speech provider routing", () => {
     expect(localTranscribe).not.toHaveBeenCalled();
   });
 
-  test("reasoningProvider managed or missing never blocks local speech capture", () => {
+  test("reasoningProvider managed or missing never blocks local speech capture", async () => {
     const fixture = localFixture();
     for (const reasoningProvider of ["deterministic", "managed", "gemini"] as const) {
       const storage = store({ speechProvider: "whisper_cpp", reasoningProvider, whisperExecutable: fixture.executable, whisperModel: fixture.model });
       const voice = new Voice(storage, () => {});
-      expect(() => voice.prepareSession()).not.toThrow();
+      await expect(voice.prepareSession()).resolves.toBeUndefined();
       expect(() => voice.begin()).not.toThrow();
       voice.cancel();
     }
@@ -203,7 +203,7 @@ describe("hands-free provider decoupling", () => {
         preview
       });
       try {
-        expect(() => voice.prepareSession()).not.toThrow();
+        await expect(voice.prepareSession()).resolves.toBeUndefined();
         const id = handsfree.start({ target: "desktop", wake: false });
         callbacks.get("stop")!({ kind: "ready" });
         const frame = (voiced = false): void => handsfree.frame(id, sequence++, new Int16Array(2048).fill(voiced ? 2000 : 0).buffer);
@@ -276,7 +276,7 @@ describe("WP 11.3.4 provider combinations", () => {
     });
     vi.stubGlobal("fetch", request);
     if (speechProvider === "whisper_cpp") vi.mocked(localTranscribe).mockResolvedValue("open Notepad");
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     const id = voice.begin(); await voice.finish(id, audio());
     expect(voice.error).toBe(""); expect(voice.transcript).toBe("open Notepad");
     expect(localTranscribe).toHaveBeenCalledTimes(speechProvider === "whisper_cpp" ? 1 : 0);
@@ -332,7 +332,7 @@ describe("WP 11.3.4 provider combinations", () => {
     const computer = new Computer(mkdtempSync(join(tmpdir(), "latham-offline-combination-")), broker, decide, () => {}, () => false, { reasoningProvider: () => "deterministic", ollamaModel: () => "qwen2.5:1.5b" });
     computer.configure({ allowed: true, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite", deniedApps: [] });
     try {
-      expect(() => voice.prepareSession()).not.toThrow();
+      await expect(voice.prepareSession()).resolves.toBeUndefined();
       const id = voice.begin(); await voice.finish(id, audio());
       expect(voice.transcript).toBe("open Notepad");
       expect(await computer.run(voice.transcript)).toBe(true);

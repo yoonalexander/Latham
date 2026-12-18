@@ -23,6 +23,9 @@ export class Voice {
     switch (settings.speechProvider) {
       case "cohere_nano": {
         if (!this.speechWorker) throw new Error("cohere_nano_unavailable");
+        // Cohere Transcribe 2 Nano exposes no vocabulary/prompt API: disclose
+        // unsupported vocabulary before inference rather than silently ignoring it.
+        if (settings.speechVocabulary.trim().length > 0) throw new Error("unsupported_vocabulary");
         await this.speechWorker.warm();
         break;
       }
@@ -78,7 +81,7 @@ export class Voice {
           // The settings test and hands-free paths are command transcription,
           // so resolveSpeechMode("command", ...) always returns "verbatim".
           const style = resolveSpeechMode("command", settings.speechStyle);
-          const result = await this.speechWorker.transcribe(bytes, { language: settings.speechLanguage, style });
+          const result = await this.speechWorker.transcribe(bytes, { language: settings.speechLanguage, style, vocabulary: settings.speechVocabulary });
           text = result.text;
           break;
         }

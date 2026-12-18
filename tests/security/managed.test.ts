@@ -167,7 +167,7 @@ describe("managed desktop route", () => {
     const storage = new ProviderStore(directory, encryption), voice = new Voice(storage, () => {}, client);
     voice.save({ ...storage.settings, mode: "local", speechProvider: "managed", reasoningProvider: "deterministic" });
     expect(storage.keyStored).toBe(false);
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     const id = voice.begin(); await voice.finish(id, new Int16Array(1600).fill(1000).buffer);
     expect(voice.transcript).toBe("piano music"); expect(voice.error).toBe("");
     const admitted = s.server.metrics().admitted;
@@ -176,11 +176,11 @@ describe("managed desktop route", () => {
     expect(s.server.metrics().admitted).toBe(admitted);
     storage.setKey("SYNTHETIC_CLOUD_KEY_1234567890");
     voice.save({ ...storage.settings, speechProvider: "gemini_live", reasoningProvider: "managed" });
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     expect(await voice.test()).toEqual({ candidateId: "search" });
     expect(voice.error).toBe(""); expect(s.server.metrics().admitted).toBe(admitted + 1);
     await client.account("sign_out");
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     expect(await voice.test()).toEqual({ candidateId: null }); expect(voice.error).toBe("managed_sign_in_required");
     expect(() => voice.save({ ...storage.settings, speechProvider: "managed", reasoningProvider: "deterministic" })).toThrow("managed_sign_in_required");
     expect(() => voice.save({ ...storage.settings, speechProvider: "gemini_live", reasoningProvider: "managed" })).toThrow("managed_sign_in_required");

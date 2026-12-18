@@ -40,7 +40,7 @@ describe("independent provider setup compatibility", () => {
     const request = vi.fn(async () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "open Notepad" }] } }] }));
     vi.stubGlobal("fetch", request);
     const restartedVoice = new Voice(restarted, () => {});
-    expect(() => restartedVoice.prepareSession()).not.toThrow();
+    await expect(restartedVoice.prepareSession()).resolves.toBeUndefined();
     const id = restartedVoice.begin();
     await restartedVoice.finish(id, audio());
     expect(restartedVoice.error).toBe("");
@@ -48,7 +48,7 @@ describe("independent provider setup compatibility", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
-  test("mode-only saves and Whisper path edits never rewrite the selected providers", () => {
+  test("mode-only saves and Whisper path edits never rewrite the selected providers", async () => {
     const path = directory(), fixture = localFixture(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
     voice.save({ ...storage.settings, mode: "cloud" });
     expect(storage.settings).toMatchObject({ mode: "cloud", speechProvider: "cohere_nano", reasoningProvider: "deterministic" });
@@ -59,7 +59,7 @@ describe("independent provider setup compatibility", () => {
 
     voice.save({ ...storage.settings, speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
     expect(storage.settings).toMatchObject({ mode: "cloud", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     expect(new ProviderStore(path, encryption).settings).toEqual(storage.settings);
   });
 
@@ -106,7 +106,7 @@ describe("independent provider setup compatibility", () => {
       expect(stored(path).settings).toMatchObject({ speechProvider: "cohere_nano", reasoningProvider: "deterministic" });
     });
 
-    test("local acceptance scenario explicitly selects whisper_cpp/ollama and does not inherit cloud defaults", () => {
+    test("local acceptance scenario explicitly selects whisper_cpp/ollama and does not inherit cloud defaults", async () => {
       const path = directory(), fixture = localFixture(), storage = new ProviderStore(path, encryption), voice = new Voice(storage, () => {});
       // Simulate a previously saved cloud scenario with unrelated Gemini providers.
       voice.save({ ...storage.settings, mode: "cloud", speechProvider: "gemini_live", reasoningProvider: "gemini" });
@@ -115,7 +115,7 @@ describe("independent provider setup compatibility", () => {
       voice.save({ ...storage.settings, mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama", whisperExecutable: fixture.executable, whisperModel: fixture.model });
       expect(storage.settings).toMatchObject({ mode: "local", speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
       expect(stored(path).settings).toMatchObject({ speechProvider: "whisper_cpp", reasoningProvider: "ollama" });
-      expect(() => voice.prepareSession()).not.toThrow();
+      await expect(voice.prepareSession()).resolves.toBeUndefined();
     });
 
     test("mode-only save preserves explicitly set providers without re-derivation", () => {

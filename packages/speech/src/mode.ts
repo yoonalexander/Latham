@@ -6,6 +6,12 @@
 // preference. Dictation defaults to Verbatim and resolves to Clean only with
 // an explicit opt-in. No production voice pipeline wiring is introduced here;
 // WP 11.4.4 consumes this resolver when wiring speech modes.
+// The protocol accepts both "verbatim" and "clean" styles (see
+// services/local-speech-worker/src/protocol.mjs STYLES), but native runtime
+// support for Clean dictation has not been verified by actual inference.
+// Commands always use Verbatim. Clean is retained as a declared preference
+// for future dictation integration; it is not exposed as a functioning
+// production capability in this work package.
 //
 export type SpeechPurpose = "command" | "dictation";
 export type SpeechMode = "verbatim" | "clean";
