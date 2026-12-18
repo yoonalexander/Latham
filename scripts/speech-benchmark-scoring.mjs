@@ -45,7 +45,13 @@ const PHRASES = new Map([
   ["type meeting notes", "type_draft"],
   ["correct that to piano music", "correct_to_piano"],
   ["write subject quarterly plan", "write_subject"],
-  ["write subject colon quarterly plan", "write_subject"]
+  ["write subject colon quarterly plan", "write_subject"],
+  // Documented command homophone tolerance (context-specific, command grammar
+  // only). `write`/`right` is a known confusable pair: the grammar tolerates
+  // the spoken homophone in the write-subject command without globally
+  // replacing transcript words or weakening command safety.
+  ["right subject quarterly plan", "write_subject"],
+  ["right subject colon quarterly plan", "write_subject"]
 ]);
 
 export function matchIntent(transcript) {

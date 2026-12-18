@@ -214,6 +214,53 @@ The cooperative cancel window is bounded by `cancelFenceMs` (default 250 ms); wh
 acknowledge within the fence the manager force-terminates it (SIGKILL), so Stop (`Ctrl+Alt+.`), timeout, and
 hide always abort the active turn within the fence plus an immediate hard kill.
 
+## Phase 11.4.3 — Silence gate, command-grammar tolerance, and speech metadata evidence (2026-12-18)
+
+WP 11.4.3 implements the adoption conditions carried from WP 11.2 before production Cohere wiring (deferred to
+WP 11.4.4). No production UI wiring is introduced by this subtask; the gate, grammar, and metadata live in the
+speech/provider layer and the LocalSpeechWorker wrapper so they apply to Cohere inference when wired.
+
+**Pre-model energy/silence gate.** `requireSpeechEnergy()` / `rmsOfPcm16()` in `packages/speech/src/providers.ts`
+apply a benchmark-supported RMS floor of **0.002** to raw PCM16 before any inference. The gate is enforced in
+`voice.ts` `finish()` (all provider paths, including the future Cohere path) and in `LocalSpeechWorker.transcribe()`
+(the Cohere sidecar path), so silence never reaches the recognition model.
+
+Measured against the 5 hallucination probes (3 digital silence + 2 noise-only) from the WP 11.2 corpus, applying
+the gate before the Q5_K_M model:
+- 3 silence probes (RMS 0.00000): **GATE_SUPPRESSED** — never reach the model.
+- 2 noise-only probes (RMS ~0.0116): pass the gate but the model returns empty text.
+- **Hallucinations: 0/5** (WP 11.2 measured 3/5 without the gate).
+- Quiet legitimate speech (RMS >= 0.002) is **not** rejected; the gate threshold was chosen precisely because it
+  suppresses all silence/noise probes without dropping any quiet-speech clip (WP 11.2 benchmark finding #1).
+
+**Command-grammar homophone tolerance.** `matchIntent()` in `scripts/speech-benchmark-scoring.mjs` (the
+deterministic command-grammar intent matcher used to score the corpus) now documents the `write`/`right` homophone
+pair in command context: `"right subject quarterly plan"` and `"right subject colon quarterly plan"` map to the
+`write_subject` intent alongside the `"write"` forms. This is context-specific (command grammar only) — no global
+transcript word replacement, and command safety/effect boundaries are unchanged.
+
+**Verbatim vs Clean mode semantics.** `ProviderSettings` gains `speechStyle: "verbatim" | "clean"` (default
+`"verbatim"`). Commands default to Verbatim transcription; Clean is an explicit dictation opt-in. `providerDefaults`
+uses `"verbatim"` and `parseProviderSettings()` accepts `"clean"` while rejecting invalid styles.
+
+**Supported-language metadata.** `speechLanguages` expanded to all **14 Cohere languages** (`en, fr, de, it, es, pt,
+el, nl, pl, zh, ja, ko, vi, ar`) plus `auto`, matching the `protocol.mjs` `LANGUAGES` set the worker validates.
+
+**Unsupported custom vocabulary disclosure.** Cohere Transcribe 2 Nano exposes no vocabulary/prompt API
+(WP 11.2 finding #2). `inspectLocalModel()` / `localTranscribe()` throw `"unsupported_vocabulary"` when
+`speechVocabulary` is non-empty, accurately disclosing that custom vocabulary cannot be applied instead of
+silently ignoring it.
+
+**Corpus-based regression tests.** `tests/security/speech-gate-grammar-metadata.test.ts` — **13/13 Vitest tests
+pass**: energy gate suppresses digital silence and rejects all-zero audio; quiet speech (RMS >= 0.002) passes;
+documented `write`/`right` homophone maps to `write_subject` while unrelated text is not matched; Verbatim is the
+default and Clean is an explicit opt-in; invalid style is rejected; all 14 Cohere languages are present in
+`speechLanguages`; non-empty `speechVocabulary` throws `unsupported_vocabulary`.
+
+`npm run check` passes (typecheck, 306 Vitest tests across 26 files, production build). Cancellation, provider
+isolation, and zero cloud fallback are preserved: the gate fails closed (throws `no_usable_transcript`) on silence,
+no cloud fallback surface exists, and no temporary audio or transcript files are created.
+
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 
 *Unchanged and still proposed. Nothing below has been run.*

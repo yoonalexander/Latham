@@ -131,7 +131,7 @@ test("local model options migrate old settings and reject malformed resources/la
   const directory = mkdtempSync(join(tmpdir(), "latham-speech-model-")), executable = join(directory, "whisper-cli.exe"), model = join(directory, "ggml-base.en.bin");
   writeFileSync(executable, "TEST_FIXTURE_NOT_EXECUTED"); const bytes = Buffer.alloc(1000000); bytes.write("lmgg"); writeFileSync(model, bytes);
   expect(inspectLocalModel(executable, model)).toMatchObject({ bytes: 1000000, englishOnly: true, threads: 2 });
-  expect(() => inspectLocalModel(executable, model, { speechLanguage: "ko", speechThreads: 2, speechVocabulary: "" })).toThrow("english_model_language_mismatch");
+  expect(() => inspectLocalModel(executable, model, { speechLanguage: "ko", speechThreads: 2, speechVocabulary: "", speechStyle: "verbatim" })).toThrow("english_model_language_mismatch");
   writeFileSync(model, "broken"); expect(() => inspectLocalModel(executable, model)).toThrow("local_model_unavailable_or_invalid");
 });
 

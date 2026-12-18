@@ -40,7 +40,7 @@ afterEach(async () => {
   }
 });
 
-const pcm100ms = new Uint8Array(3200); // 100 ms of 16 kHz mono PCM16
+const pcm100ms = new Uint8Array(new Int16Array(1600).fill(1000).buffer); // 100 ms of 16 kHz mono PCM16
 const slowTest = { timeout: 120_000 };
 
 function processAlive(pid: number | null) {

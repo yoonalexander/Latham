@@ -11,14 +11,14 @@ import type { BrowserId, Trial } from "./compatibility";
 
 import { siteForPage } from "./sites";
 export { sites } from "./sites";
-export const speechLanguages = ["en", "es", "fr", "de", "it", "pt", "ko", "ja", "zh", "auto"] as const;
+export const speechLanguages = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar", "auto"] as const;
 export const providerSettingsVersion = 3;
 export const speechProviders = ["cohere_nano", "whisper_cpp", "gemini_live", "managed"] as const;
 export type SpeechProviderId = (typeof speechProviders)[number];
 export const reasoningProviders = ["deterministic", "ollama", "gemini", "managed"] as const;
 export type ReasoningProviderId = (typeof reasoningProviders)[number];
-export type ProviderSettings = { mode: "local" | "cloud" | "managed"; speechProvider: SpeechProviderId; reasoningProvider: ReasoningProviderId; microphoneId: string; whisperExecutable: string; whisperModel: string; ollamaModel: string; speechLanguage: string; speechVocabulary: string; speechThreads: number };
-export const providerDefaults: ProviderSettings = { mode: "local", speechProvider: "cohere_nano", reasoningProvider: "deterministic", microphoneId: "", whisperExecutable: "", whisperModel: "", ollamaModel: "qwen2.5:1.5b", speechLanguage: "en", speechVocabulary: "", speechThreads: 2 };
+export type ProviderSettings = { mode: "local" | "cloud" | "managed"; speechProvider: SpeechProviderId; reasoningProvider: ReasoningProviderId; microphoneId: string; whisperExecutable: string; whisperModel: string; ollamaModel: string; speechLanguage: string; speechVocabulary: string; speechThreads: number; speechStyle: "verbatim" | "clean" };
+export const providerDefaults: ProviderSettings = { mode: "local", speechProvider: "cohere_nano", reasoningProvider: "deterministic", microphoneId: "", whisperExecutable: "", whisperModel: "", ollamaModel: "qwen2.5:1.5b", speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim" };
 export type Candidate = { id: string; label: string; role: string };
 export type Selection = { candidateId: string | null };
 export type ChromeCommand = { kind: "new_tab" | "next_tab" | "previous_tab" | "back" | "forward" } | { kind: "navigate"; url: string };
@@ -112,10 +112,10 @@ export function parseProviderSettings(input: unknown, context: ProviderSettingsC
   if (version !== 1 && version !== 2 && version !== 3) throw new Error("unsupported_settings_version");
   if (!record(input) || Object.keys(input).some(key => !Object.keys(providerDefaults).includes(key)) || !["local", "cloud", "managed"].includes(String(input.mode))) throw new Error("invalid_settings");
   // Migrate the smaller Phase 1–3 settings without starting a microphone session.
-  const value: Record<string, unknown> = { speechLanguage: "en", speechVocabulary: "", speechThreads: 2, ...input };
+  const value: Record<string, unknown> = { speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim", ...input };
   for (const key of ["microphoneId", "whisperExecutable", "whisperModel", "ollamaModel"]) if (typeof value[key] !== "string" || (value[key] as string).length > 1024) throw new Error("invalid_settings");
   if (!/^[a-zA-Z0-9_.:/-]{1,100}$/.test(value.ollamaModel as string) || (value.ollamaModel as string).includes("cloud")) throw new Error("local_model_required");
-  if (!speechLanguages.includes(value.speechLanguage as typeof speechLanguages[number]) || typeof value.speechVocabulary !== "string" || value.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(value.speechVocabulary) || !Number.isInteger(value.speechThreads) || Number(value.speechThreads) < 1 || Number(value.speechThreads) > 4) throw new Error("invalid_speech_options");
+  if (!speechLanguages.includes(value.speechLanguage as typeof speechLanguages[number]) || typeof value.speechVocabulary !== "string" || value.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(value.speechVocabulary) || !Number.isInteger(value.speechThreads) || Number(value.speechThreads) < 1 || Number(value.speechThreads) > 4 || (value.speechStyle !== "verbatim" && value.speechStyle !== "clean")) throw new Error("invalid_speech_options");
   const legacy = version < 3, mode = value.mode as ProviderSettings["mode"];
   const whisperPaths = (value.whisperExecutable as string).trim().length > 0 && (value.whisperModel as string).trim().length > 0;
   let speechProvider: unknown = value.speechProvider;
@@ -124,7 +124,7 @@ export function parseProviderSettings(input: unknown, context: ProviderSettingsC
   let reasoningProvider: unknown = value.reasoningProvider;
   if (reasoningProvider === undefined && legacy) reasoningProvider = mode === "cloud" ? "gemini" : mode === "managed" ? "managed" : context.computerRoute === "cloud" ? "gemini" : (value.ollamaModel as string).length > 0 ? "ollama" : "deterministic";
   if (!reasoningProviders.includes(reasoningProvider as ReasoningProviderId)) throw new Error(reasoningProvider === undefined ? "invalid_settings" : "invalid_reasoning_provider");
-  return { mode, speechProvider: speechProvider as SpeechProviderId, reasoningProvider: reasoningProvider as ReasoningProviderId, microphoneId: value.microphoneId as string, whisperExecutable: value.whisperExecutable as string, whisperModel: value.whisperModel as string, ollamaModel: value.ollamaModel as string, speechLanguage: value.speechLanguage as string, speechVocabulary: value.speechVocabulary, speechThreads: Number(value.speechThreads) };
+  return { mode, speechProvider: speechProvider as SpeechProviderId, reasoningProvider: reasoningProvider as ReasoningProviderId, microphoneId: value.microphoneId as string, whisperExecutable: value.whisperExecutable as string, whisperModel: value.whisperModel as string, ollamaModel: value.ollamaModel as string, speechLanguage: value.speechLanguage as string, speechVocabulary: value.speechVocabulary, speechThreads: Number(value.speechThreads), speechStyle: value.speechStyle as "verbatim" | "clean" };
 }
 export function parseChromeCommand(input: unknown): ChromeCommand {
   if (typeof input !== "string" || input.length > 2048) throw new Error("unsupported_chrome_command");

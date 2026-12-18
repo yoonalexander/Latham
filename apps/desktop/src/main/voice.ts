@@ -1,4 +1,4 @@
-import { cloudTranscribe, localTranscribe, selectCandidate, wav, inspectLocalModel } from "../../../../packages/speech/src/providers";
+import { cloudTranscribe, localTranscribe, selectCandidate, wav, inspectLocalModel, requireSpeechEnergy } from "../../../../packages/speech/src/providers";
 import { parseProviderSettings, type SetupState, type Candidate } from "../../../../packages/contracts/src/setup";
 import { ProviderStore } from "./provider-store";
 import type { ManagedClient } from "./managed-client";
@@ -54,8 +54,11 @@ export class Voice {
     try {
       if (!(pcm instanceof ArrayBuffer)) throw new Error("invalid_audio");
       const bytes = new Uint8Array(pcm), audio = wav(bytes);
-      let energy = 0; const view = new DataView(pcm); for (let offset = 0; offset < bytes.length; offset += 2) energy += (view.getInt16(offset, true) / 32768) ** 2;
-      if (Math.sqrt(energy / (bytes.length / 2)) < 0.003) throw new Error("no_usable_transcript");
+      // Pre-model energy gate: silence and non-speech audio must never reach
+      // the recognition model (Cohere or otherwise). Benchmark-supported RMS
+      // floor of 0.002 suppresses all silence/noise probes without dropping
+      // quiet legitimate speech (docs/evaluation.md #Phase-112).
+      requireSpeechEnergy(bytes);
       const settings = this.store.settings;
       const liveResult = this.preview?.complete(bytes);
       let text: string;

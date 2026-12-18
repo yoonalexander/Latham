@@ -18,6 +18,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
+import { requireSpeechEnergy } from "../../../../packages/speech/src/providers";
 
 // protocol.mjs is untyped ESM; the bounds it exports are the single source of
 // truth for audio framing and are mirrored here for fast client-side rejection.
@@ -238,6 +239,12 @@ export class LocalSpeechWorker {
     if (pcm16.byteLength % 2 !== 0) throw new Error("invalid_audio");
     if (pcm16.byteLength < MIN_PCM16_BYTES) throw new Error("audio_too_short");
     if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
+    // Pre-model energy gate: silence and non-speech audio must never reach the
+    // Cohere recognition model, which hallucinates plausible text on digital
+    // silence. Benchmark-supported RMS floor of 0.002 suppresses all
+    // silence/noise probes without dropping quiet legitimate speech
+    // (docs/evaluation.md #Phase-112).
+    requireSpeechEnergy(pcm16);
     if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "dead") throw new Error("worker_crashed");
     // Cancellation is pending: no fresh inference may start until the current

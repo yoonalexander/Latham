@@ -30,6 +30,23 @@ function transcript(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 2000) throw new Error("no_usable_transcript");
   return value.trim();
 }
+export function rmsOfPcm16(pcm: Uint8Array): number {
+  if (pcm.byteLength === 0 || pcm.byteLength % 2 !== 0) return 0;
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  let sum = 0;
+  let count = 0;
+  for (let offset = 0; offset < pcm.byteLength; offset += 2) {
+    const sample = view.getInt16(offset, true) / 32768;
+    sum += sample * sample;
+    count += 1;
+  }
+  return count === 0 ? 0 : Math.sqrt(sum / count);
+}
+
+export function requireSpeechEnergy(pcm: Uint8Array, threshold = 0.002): void {
+  if (rmsOfPcm16(pcm) < threshold) throw new Error("no_usable_transcript");
+}
+
 export const cloudModel = "gemini-3.1-flash-lite";
 async function gemini(parts: object[], key: string, signal: AbortSignal, request: Fetch, schema?: object, system?: string): Promise<string> {
   const value = await boundedJson(await request(`https://generativelanguage.googleapis.com/v1beta/models/${cloudModel}:generateContent`, {
@@ -69,11 +86,15 @@ export async function selectVisual(route: { mode: "cloud"; key: string } | { mod
   }
   signal.throwIfAborted(); return validateVisualMatches(result, candidates);
 }
-export type LocalSpeechOptions = { speechLanguage: string; speechVocabulary: string; speechThreads: number };
-const localDefaults: LocalSpeechOptions = { speechLanguage: "en", speechVocabulary: "", speechThreads: 2 };
+export type LocalSpeechOptions = { speechLanguage: string; speechVocabulary: string; speechThreads: number; speechStyle: "verbatim" | "clean" };
+const localDefaults: LocalSpeechOptions = { speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim" };
 export function inspectLocalModel(executable: string, model: string, options: LocalSpeechOptions = localDefaults): { bytes: number; englishOnly: boolean; threads: number; language: string } {
   if (!isAbsolute(executable) || !isAbsolute(model) || !executable.toLowerCase().endsWith("whisper-cli.exe") || !model.toLowerCase().endsWith(".bin")) throw new Error("local_asr_setup_required");
   if (!/^(en|es|fr|de|it|pt|ko|ja|zh|auto)$/.test(options.speechLanguage) || !Number.isInteger(options.speechThreads) || options.speechThreads < 1 || options.speechThreads > 4 || typeof options.speechVocabulary !== "string" || options.speechVocabulary.length > 400 || /[\x00-\x1f]/.test(options.speechVocabulary)) throw new Error("invalid_speech_options");
+  // Cohere Transcribe 2 Nano exposes no vocabulary/prompt API: custom vocabulary
+  // is accepted as a setting but cannot be applied to inference. Disclose this
+  // explicitly rather than silently ignoring it.
+  if (typeof options.speechVocabulary === "string" && options.speechVocabulary.trim().length > 0) throw new Error("unsupported_vocabulary");
   try {
     const runtime = statSync(executable), weights = statSync(model);
     if (!runtime.isFile() || !weights.isFile() || weights.size < 1000000 || weights.size > 4000000000) throw new Error("invalid_model");

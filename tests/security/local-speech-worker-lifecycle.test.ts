@@ -145,7 +145,7 @@ function createWorker(opts: Partial<ConstructorParameters<typeof LocalSpeechWork
   };
 }
 
-const pcm = (bytes = 3200) => new Uint8Array(bytes);
+const pcm = (bytes = 3200) => new Uint8Array(new Int16Array(bytes / 2).fill(1000).buffer);
 
 afterEach(async () => {
   for (const manager of managers.splice(0)) {
