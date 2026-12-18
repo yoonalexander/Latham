@@ -17,6 +17,7 @@
 
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
 
 // protocol.mjs is untyped ESM; the bounds it exports are the single source of
 // truth for audio framing and are mirrored here for fast client-side rejection.
@@ -70,10 +71,19 @@ export interface SpeechWorkerManager {
 
 type ManagerConstructor = new (options: Record<string, unknown>) => SpeechWorkerManager;
 
+export interface SpeechTranscribeResult {
+  text: string;
+  elapsedMs: number;
+  turnId: string;
+}
+
 export class LocalSpeechWorker {
   #manager: SpeechWorkerManager | null = null;
   #initPromise: Promise<SpeechWorkerManager> | null = null;
   #disposed = false;
+  #turnCounter = 0;
+  #generation = 0;
+  #activeTurnId: string | null = null;
   readonly options: {
     workerPath: string;
     modelPath: string;
@@ -195,12 +205,13 @@ export class LocalSpeechWorker {
     return { loadMs: result.loadMs, reused: Boolean(result.reused) };
   }
 
-  // One bounded utterance. Rejects with `cancelled` and can never resolve later
-  // if cancel()/dispose() runs first.
+  // One bounded utterance, fenced by turnId. Rejects with `cancelled` and can
+  // never resolve later if cancel()/dispose() runs first. A late worker result
+  // for a superseded turn is discarded by the manager's turnId check.
   async transcribe(
     pcm16: Uint8Array,
     options: { language?: string; style?: string; timeoutMs?: number } = {},
-  ): Promise<{ text: string; elapsedMs: number }> {
+  ): Promise<SpeechTranscribeResult> {
     if (!(pcm16 instanceof Uint8Array) || pcm16.byteLength === 0) throw new Error("invalid_audio");
     if (pcm16.byteLength % 2 !== 0) throw new Error("invalid_audio");
     if (pcm16.byteLength < MIN_PCM16_BYTES) throw new Error("audio_too_short");
@@ -210,13 +221,32 @@ export class LocalSpeechWorker {
     if (this.state === "stopped") await this.warm();
     if (this.state !== "warm") throw new Error("worker_not_ready");
     const manager = await this.#ensureManager();
-    return await manager.transcribe(pcm16, options);
+    const turnId = `turn-${++this.#turnCounter}-${randomUUID().slice(0, 8)}`;
+    this.#generation += 1;
+    const generation = this.#generation;
+    this.#activeTurnId = turnId;
+    const result = await manager.transcribe(pcm16, options);
+    // A cancel or superseding turn fenced this result: never return it.
+    if (generation !== this.#generation || this.#activeTurnId !== turnId) {
+      throw new Error("cancelled");
+    }
+    return { ...result, turnId };
+  }
+
+  // Returns true while `turnId` is still the active (un-cancelled, un-superseded)
+  // turn. Callers use this to reject late results from cancelled turns.
+  isCurrent(turnId: string): boolean {
+    return this.#activeTurnId === turnId;
   }
 
   // Generation fence: cancels the in-flight turn and, if the worker does not
-  // stand down within cancelFenceMs, terminates it.
+  // stand down within cancelFenceMs, terminates it. Increments the wrapper
+  // generation so any in-flight transcribe() promise rejects with `cancelled`,
+  // and clears the active turnId so late results are discarded by isCurrent().
   async cancel(reason = "cancelled"): Promise<{ rejected: number; killed: boolean }> {
     if (this.#disposed) return { rejected: 0, killed: false };
+    this.#generation += 1;
+    this.#activeTurnId = null;
     const manager = await this.#ensureManager();
     if (!manager) return { rejected: 0, killed: false };
     return manager.cancel(reason);
@@ -246,6 +276,8 @@ export class LocalSpeechWorker {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#initPromise = null;
+    this.#generation += 1;
+    this.#activeTurnId = null;
     const manager = this.#manager;
     this.#manager = null;
     if (manager) await manager.dispose().catch(() => {});
@@ -263,6 +295,8 @@ export class LocalSpeechWorker {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#initPromise = null;
+    this.#generation += 1;
+    this.#activeTurnId = null;
     const manager = this.#manager;
     this.#manager = null;
     if (!manager) return;

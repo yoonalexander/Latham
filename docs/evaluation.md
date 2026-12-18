@@ -107,8 +107,7 @@ no auto-retry, no cloud fallback), and bounded disposal on `app.before-quit` (th
 `event.preventDefault()`, runs `localSpeechWorker.shutdown()` — cancel within the 250 ms fence then
 SIGKILL if still resident — then `app.quit()`, with a `shuttingDown` reentrancy guard so the
 `app.quit()` re-emission of `before-quit` is allowed to proceed). Model downloads/ModelManager
-(WP 11.5), turn-fenced cancellation (11.4.2), silence gate/grammar (11.4.3), and voice pipeline/UI
-wiring (11.4.4) remain deferred.
+(WP 11.5), silence gate/grammar (11.4.3), and voice pipeline/UI wiring (11.4.4) remain deferred.
 
 `tests/security/local-speech-worker-lifecycle.test.ts` — **19/19 Vitest tests pass**: default config
 targets `.test-artifacts/local-ai/.../cohere-transcribe-2.0-nano-Q5_K_M.gguf` on `cpu` with 4 threads
@@ -151,6 +150,29 @@ RSS stabilizes after the initial model page-in; it does not grow continuously. T
 manager code is unchanged from validated WP 11.1; memory management remains WP 11.5 scope. All other
 lifecycle experiments (idle unload, cancellation, crash recovery, shutdown, corrupt and missing models
 failing closed) passed.
+
+## Phase 11.4.2 — Turn-fenced cancellation and Stop handling evidence (2026-12-17)
+
+`apps/desktop/src/main/local-speech-worker.ts` now fences each turn by `turnId` and increments a wrapper
+`generation` on every `cancel()`/`dispose()`/`shutdown()`. An in-flight `transcribe()` rejects with
+`cancelled` when its generation no longer matches, and `isCurrent(turnId)` lets callers reject late worker
+output from cancelled or superseded turns. `cancel()` clears the active `turnId` before delegating to the
+manager, which cooperatively aborts the turn and hard-kills (SIGKILL) the worker if it does not stand down
+within the `<= 250 ms` cancel fence. Cancelled turns are never auto-retried; a subsequent `transcribe()` is
+a fresh, explicit attempt. There is no cloud fallback surface: neither the worker nor the manager references
+http/https/net/fetch/WebSocket.
+
+`tests/security/local-speech-worker-cancellation.test.ts` — **9/9 Vitest tests pass**: turnId assignment and
+`isCurrent()` tracking; cancel during in-flight inference rejects with `cancelled`; late worker output from a
+cancelled turn is never returned; cancel then transcribe is a fresh attempt (exactly one new manager call, no
+auto-retry); superseded turns are stale via `isCurrent()`; worker recovers after cancellation (warm + transcribe
+succeed); cancel/shutdown idempotency; no temporary audio or transcript files in the transport; no cloud
+fallback surface in worker or manager.
+
+`npm run check` passes (typecheck, 281 Vitest tests across 24 files, production build). Fence timing: the
+cooperative cancel window is bounded by `cancelFenceMs` (default 250 ms); when the worker does not acknowledge
+within the fence the manager force-terminates it, so Stop (`Ctrl+Alt+.`), timeout, and hide always abort the
+active turn within the fence plus an immediate hard kill.
 
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 
