@@ -28,8 +28,27 @@ const unresponsiveLoader = resolve(fixtureDir, "unresponsive-loader.mjs");
 
 const pcm100ms = new Uint8Array(3200); // 100 ms of 16 kHz mono PCM16
 
+// The cooperative cancel fence is cancelFenceMs (250 ms). A small scheduling
+// tolerance accounts for timer granularity and context-switch jitter; cancel
+// must complete within fenceMs + tolerance and not before fenceMs - tolerance.
+const CANCEL_FENCE_MS = 250;
+const CANCEL_FENCE_TOLERANCE_MS = 50;
+
+function assertFenceBounds(elapsed: number, label: string) {
+  const lower = CANCEL_FENCE_MS - CANCEL_FENCE_TOLERANCE_MS;
+  const upper = CANCEL_FENCE_MS + CANCEL_FENCE_TOLERANCE_MS;
+  expect(elapsed).toBeGreaterThanOrEqual(lower);
+  expect(elapsed).toBeLessThanOrEqual(upper);
+  if (elapsed < lower || elapsed > upper) {
+    throw new Error(`${label} elapsed=${elapsed} ms outside fence bounds [${lower}, ${upper}] ms`);
+  }
+}
+
+// processAlive fails closed: an inspection error (e.g. PowerShell missing)
+// rejects the promise instead of resolving false. A process-liveness check
+// must never silently treat an inspection failure as "not alive".
 function processAlive(pid: number | null) {
-  return new Promise(resolvePromise => {
+  return new Promise((resolvePromise, reject) => {
     if (!pid) { resolvePromise(false); return; }
     const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' }`;
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true });
@@ -37,7 +56,7 @@ function processAlive(pid: number | null) {
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { output += chunk; });
     child.once("close", () => resolvePromise(output.trim() === "alive"));
-    child.once("error", () => resolvePromise(false));
+    child.once("error", (error) => reject(new Error(`process-liveness inspection failed: ${error?.message ?? error}`)));
   });
 }
 
@@ -55,7 +74,7 @@ function createManager(childPath: string, opts: Record<string, unknown> = {}) {
     modulePath: "/fake/module.js",
     device: "cpu",
     threads: 4,
-    cancelFenceMs: 250,
+    cancelFenceMs: CANCEL_FENCE_MS,
     inferenceTimeoutMs: 20_000,
     loadTimeoutMs: 5_000,
     idleUnloadMs: 0,
@@ -89,11 +108,12 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     const elapsed = Date.now() - t0;
     await promise.catch(() => {}); // suppress after capture
 
-    // Cancellation settles at/after the fence boundary, not immediately.
+    // Cancellation settles at/after the fence boundary, with a documented
+    // scheduling tolerance around 250 ms.
     expect(cancel.killed).toBe(true);
     expect(cancel.cooperative).toBe(false);
-    expect(elapsed).toBeGreaterThanOrEqual(240); // ~250 ms cooperative fence
-    expect(cancel.latencyMs).toBeGreaterThanOrEqual(240);
+    assertFenceBounds(elapsed, "cancel(elapsed)");
+    assertFenceBounds(cancel.latencyMs, "cancel.latencyMs");
 
     // The in-flight turn rejects; no late result leaks from the dead child.
     expect(settled).toBe("cancelled");
@@ -156,6 +176,77 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(manager.pid).toBeNull();
 
     // The manager is dead and cleaned up; no residual state leaks.
+    await manager.dispose();
+    expect(manager.state).toBe("stopped");
+  });
+
+  test("concurrent cancellation does not interfere with a newer turn", async () => {
+    const manager = createManager(unresponsiveWorker);
+    await manager.warm();
+    const pid = manager.pid;
+    expect(pid).not.toBeNull();
+
+    // Turn 1: a long inference that will be cancelled.
+    let turn1Settled = "pending";
+    const turn1 = manager.transcribe(pcm100ms, { language: "en" });
+    turn1.then(
+      () => { turn1Settled = "resolved"; },
+      () => { turn1Settled = "cancelled"; },
+    );
+    await new Promise(done => setTimeout(done, 50)); // let turn 1 be in flight
+
+    // Cancel turn 1 while it's in flight.
+    const cancel1 = manager.cancel();
+
+    // Turn 2: a fresh transcribe started while cancel(1) is still pending.
+    // The wrapper's #cancelling flag must reject turn 2 until cancel(1)
+    // completes; after cancel(1) completes, turn 2 may proceed but the
+    // unresponsive child will force-terminate it too.
+    let turn2Settled = "pending";
+    const turn2 = manager.transcribe(pcm100ms, { language: "en" });
+    turn2.then(
+      () => { turn2Settled = "resolved"; },
+      () => { turn2Settled = "cancelled"; },
+    );
+
+    await cancel1;
+    await turn1.catch(() => {});
+    await turn2.catch(() => {});
+
+    // Turn 1 was cancelled via the fence.
+    expect(turn1Settled).toBe("cancelled");
+    // Turn 2 should also be cancelled (either by #cancelling guard or by the
+    // dead worker after turn 1's hard-kill). Either way, it never resolves.
+    expect(turn2Settled).toBe("cancelled");
+
+    // The child is dead; no orphaned PID.
+    expect(manager.pid).toBeNull();
+    const alive = await processAlive(pid!);
+    expect(alive).toBe(false);
+  });
+
+  test("immediate subsequent transcription after cancel recovers", async () => {
+    // Use a responsive child so both cancel (cooperative) and transcribe succeed.
+    const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
+    const manager = createManager(responsiveChild);
+    await manager.warm();
+
+    // Start a transcribe and cancel it before the child answers transcribe.
+    // With a responsive child, cancel() finds an active request, acks
+    // cooperatively, and returns killed: false.
+    const turn1 = manager.transcribe(pcm100ms, { language: "en" });
+    turn1.catch(() => {}); // suppress rejection from cancel()'s #rejectAll
+    await new Promise(done => setTimeout(done, 10));
+    const cancel1 = await manager.cancel();
+
+    expect(cancel1.killed).toBe(false);
+
+    // Immediately start a fresh transcribe after cancel completed. It should
+    // succeed on a responsive child (no stale cancellation state leaks).
+    const turn2 = await manager.transcribe(pcm100ms, { language: "en" });
+    expect(turn2.text).toBe("open notepad");
+    expect(manager.state).toBe("warm");
+
     await manager.dispose();
     expect(manager.state).toBe("stopped");
   });

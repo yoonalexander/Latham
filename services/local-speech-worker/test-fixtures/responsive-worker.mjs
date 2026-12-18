@@ -1,8 +1,8 @@
-// Controlled test fixture: a responsive child process that answers `init` and
-// `cancel` but deliberately does NOT answer `transcribe`. This lets cancel()
-// race against an active inference request and receive a cooperative ack,
-// exercising the cooperative-cancel path (killed: false, no fence wait) as a
-// baseline contrast to the hard-kill path.
+// Controlled test fixture: a responsive child process that answers `init`,
+// `transcribe` (after a short delay), and `cancel`. Used as the
+// cooperative-cancel baseline in scripts/evaluate-local-speech-cancel.mjs and
+// to verify that a fresh transcribe succeeds immediately after a cooperative
+// cancel completes.
 //
 // Protocol: newline-delimited JSON on stdin/stdout, matching the real
 // worker.mjs wire contract (services/local-speech-worker/src/protocol.mjs).
@@ -19,8 +19,14 @@ input.on("line", line => {
     process.stdout.write(`${JSON.stringify({ t: "ready", id: message.id })}\n`);
     return;
   }
-  // Deliberately never answer transcribe: the inference stays "in flight" so
-  // cancel() has an active request to fence.
+  if (message.t === "transcribe") {
+    // Answer after a short delay so cancel() can race against an in-flight
+    // inference request and receive a cooperative ack.
+    setTimeout(() => {
+      process.stdout.write(`${JSON.stringify({ t: "result", id: message.id, turnId: message.turnId, text: "open notepad", elapsedMs: 1, language: "en" })}\n`);
+    }, 100);
+    return;
+  }
   if (message.t === "cancel") {
     // Acknowledge cancel so the parent's cooperative fence resolves immediately.
     process.stdout.write(`${JSON.stringify({ t: "cancelled", id: message.id })}\n`);

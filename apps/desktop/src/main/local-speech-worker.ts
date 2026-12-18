@@ -82,6 +82,7 @@ export class LocalSpeechWorker {
   #initPromise: Promise<SpeechWorkerManager> | null = null;
   #initReject: ((error: Error) => void) | null = null;
   #disposed = false;
+  #cancelling = false;
   #turnCounter = 0;
   #generation = 0;
   #activeTurnId: string | null = null;
@@ -239,6 +240,9 @@ export class LocalSpeechWorker {
     if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
     if (this.#disposed) throw new Error("worker_disposed");
     if (this.state === "dead") throw new Error("worker_crashed");
+    // Cancellation is pending: no fresh inference may start until the current
+    // cancel() has fully completed and the worker is quiescent.
+    if (this.#cancelling) throw new Error("cancelled");
     // Capture generation before any await so a cancel() during pending
     // initialization or model loading is detected before inference starts.
     const generationBefore = this.#generation;
@@ -291,6 +295,8 @@ export class LocalSpeechWorker {
     if (this.#disposed) return { rejected: 0, killed: false };
     this.#generation += 1;
     this.#activeTurnId = null;
+    this.#cancelling = true;
+    try {
     // Reject any pending initialization so transcribe()/warm() settle
     // promptly instead of waiting on an in-flight model load.
     const initReject = this.#initReject;
@@ -300,7 +306,10 @@ export class LocalSpeechWorker {
     }
     const manager = this.#manager;
     if (!manager) return { rejected: 0, killed: false };
-    return manager.cancel(reason);
+    return await manager.cancel(reason);
+    } finally {
+      this.#cancelling = false;
+    }
   }
 
   // Disposes the model. terminate: true ends the process; false keeps it.
