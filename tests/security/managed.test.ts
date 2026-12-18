@@ -158,7 +158,7 @@ describe("managed desktop route", () => {
     const id = voice.begin(); await voice.finish(id, new Int16Array(1600).fill(1000).buffer); expect(voice.transcript).toBe("piano music");
     await restarted.account("refresh"); expect(restarted.state.usage?.used).toBe(2);
     await restarted.account("sign_out"); expect(restarted.state.signedIn).toBe(false); expect(readdirSync(directory)).not.toContain("managed-session.bin");
-    expect(() => voice.prepareSession()).toThrow("managed_sign_in_required");
+    await expect(voice.prepareSession()).rejects.toThrow("managed_sign_in_required");
   });
   test("managed speech and managed reasoning can be selected independently by explicit saved choice", async () => {
     const s = await service(), directory = mkdtempSync(join(tmpdir(), "latham-managed-independent-"));

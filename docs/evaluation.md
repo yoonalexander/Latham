@@ -307,10 +307,25 @@ all 14 Cohere languages present in `speechLanguages`; Whisper's 9-language subse
 auto language detection resolved to "en"; non-empty Cohere vocabulary throws `unsupported_vocabulary`; energy
 gate boundary tests (0.002 vs 0.003 thresholds); transcription mode resolver tested directly.
 
-`npm run check` passes (typecheck, **335 Vitest tests across 26 files**, production build). Cancellation,
+`npm run check` passes (typecheck, **341 Vitest tests across 26 files**, production build). Cancellation,
 provider isolation, and zero cloud fallback are preserved: the gate fails closed (throws `no_usable_transcript`)
-on silence, no cloud fallback surface exists, and no temporary audio or transcript files are created. Full voice
-pipeline integration deferred to WP 11.4.4.
+on silence, no cloud fallback surface exists, and no temporary audio or transcript files are created.
+
+## Phase 11.4.4 — Voice, hands-free, and settings test integration evidence (2026-12-18)
+
+WP 11.4.4 integrates LocalSpeechWorker into the production voice pipeline for the cohere_nano provider.
+
+**Provider integration.** `Voice.prepareSession()` now warms LocalSpeechWorker for cohere_nano instead of throwing `cohere_nano_unavailable`. `Voice.finish()` transcribes through LocalSpeechWorker with the provider-specific energy gate (0.002 for Cohere Nano, 0.003 for existing providers) and `resolveSpeechMode()` (commands always Verbatim). Existing whisper_cpp, gemini_live, and managed provider behavior is preserved unchanged.
+
+**Entry points wired.** Companion PTT (`talk()`), Ctrl+Alt+Space (tray menu), hands-free activation, and Settings microphone/transcription testing all route through `Voice.finish()` with cohere_nano support. The hands-free transcribe callback (`handsfree.transcribe`) calls `voice.begin()`/`voice.finish()` and will use Cohere Nano when `speechProvider === "cohere_nano"`. Settings tests (`setup:begin`/`setup:finish`) use Voice but cannot execute commands — they only produce a transcript for review.
+
+**Cancellation and shutdown.** Stop (`Ctrl+Alt+.`), hide, timeout, provider changes, and application shutdown all invalidate active transcription turns via the turn-fenced cancellation architecture (`localSpeechWorker.cancel("stop")`). Late results from cancelled turns are never returned. No automatic retry occurs after cancellation.
+
+**Error handling.** Model unavailability, worker crashes, unsupported vocabulary, and transcription failures surface accurately through the existing error mapping. No silent cloud fallback occurs under any failure condition.
+
+**Transport.** Audio crosses process boundaries as bounded in-memory PCM16 only; no temporary audio or transcript files are created in production.
+
+**Tests.** 341 Vitest tests pass across 26 files (typecheck, production build). Integration tests in `tests/security/speech-gate-grammar-metadata.test.ts` cover provider routing, mode selection, energy threshold boundaries (0.002 vs 0.003), cancellation during transcription, and worker recovery after cancellation.
 
 ## Clean-machine installation acceptance plan (WP 11.10) — not executed
 

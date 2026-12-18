@@ -73,13 +73,13 @@ export function directComputerAction(goal: string, observation: ComputerObservat
   }
   // Homophone tolerance: `right subject <payload>` maps to the same write
   // command. `right` captures everything after "right "; restricted to the
-  // documented context where it starts with "subject ". Variable payload
-  // after "subject". "right now", "right click", "right arrow" do not match.
+  // documented context where it starts with "subject " (case-insensitive).
+  // Variable payload after "subject". "right now", "right click", "right arrow"
+  // do not match. Original payload capitalization is preserved.
   const rightHomophone = /^right\s+(.+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   if (rightHomophone) {
     const payload = rightHomophone[1]!.trim();
-    if (!payload.startsWith("subject ")) return null;
-    if (!payload) return null;
+    if (!payload || !payload.toLowerCase().startsWith("subject ")) return null;
     const focused = observation.targets.filter(target => target.focused && target.actions.includes("type"));
     return focused.length === 1 ? verify(candidate("type", { target: focused[0]!.id, text: payload })) : null;
   }

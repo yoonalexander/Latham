@@ -9,6 +9,23 @@ import { ProviderStore } from "../../apps/desktop/src/main/provider-store";
 import { Voice } from "../../apps/desktop/src/main/voice";
 import { ChromeBridge, extensionId, frame, FrameReader } from "../../apps/desktop/src/main/native-bridge";
 
+// Mock LocalSpeechWorker for cohere_nano tests.
+class MockSpeechWorker {
+  state = "warm";
+  pid = 1;
+  loads = 1;
+  lastError = null;
+  async warm() { return { loadMs: 10, reused: false }; }
+  async transcribe(_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) {
+    return { text: "open Notepad", elapsedMs: 50, turnId: "turn-1" };
+  }
+  async cancel() { return { rejected: 0, killed: false }; }
+  async unload() { return { terminated: false }; }
+  async stats() { return { loaded: true }; }
+  async dispose() {}
+  kill() {}
+}
+
 function store() {
   const directory = mkdtempSync(join(tmpdir(), "latham-provider-test-"));
   const encryption = { isEncryptionAvailable: () => true, encryptString: (value: string) => Buffer.from([...Buffer.from(value)].map(byte => byte ^ 0x77)), decryptString: (value: Buffer) => Buffer.from([...value].map(byte => byte ^ 0x77)).toString() };
@@ -16,19 +33,19 @@ function store() {
 }
 const candidates = [{ id: "search", label: "Search", role: "button" }];
 describe("provider boundaries", () => {
-  test("speech preflight follows explicit speechProvider before capture without consulting reasoning or mode", () => {
-    const storage = store(), voice = new Voice(storage, () => {});
+  test("speech preflight follows explicit speechProvider before capture without consulting reasoning or mode", async () => {
+    const storage = store(), speechWorker = new MockSpeechWorker(), voice = new Voice(storage, () => {}, undefined, undefined, speechWorker as any);
     expect(storage.settings.speechProvider).toBe("cohere_nano");
-    expect(() => voice.prepareSession()).toThrow("cohere_nano_unavailable");
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     expect(voice.status).toBe("idle");
     storage.settings = { ...storage.settings, speechProvider: "whisper_cpp", mode: "cloud" };
-    expect(() => voice.prepareSession()).toThrow("local_asr_setup_required");
+    await expect(voice.prepareSession()).rejects.toThrow("local_asr_setup_required");
     storage.settings = { ...storage.settings, speechProvider: "managed" };
-    expect(() => voice.prepareSession()).toThrow("managed_sign_in_required");
+    await expect(voice.prepareSession()).rejects.toThrow("managed_sign_in_required");
     storage.settings = { ...storage.settings, speechProvider: "gemini_live", mode: "local", reasoningProvider: "deterministic" };
-    expect(() => voice.prepareSession()).toThrow("key_setup_required");
+    await expect(voice.prepareSession()).rejects.toThrow("key_setup_required");
     storage.setKey("FAKE_PREFLIGHT_KEY_1234567890");
-    expect(() => voice.prepareSession()).not.toThrow();
+    await expect(voice.prepareSession()).resolves.toBeUndefined();
     expect(voice.status).toBe("idle");
   });
   test("settings fail closed and deterministic shortcuts reject arbitrary schemes and origins", () => {
@@ -99,7 +116,7 @@ describe("provider boundaries", () => {
     const request = vi.fn(); vi.stubGlobal("fetch", request);
     try {
       const voice = new Voice(storage, () => {});
-      expect(() => voice.prepareSession()).toThrow("local_asr_setup_required");
+      await expect(voice.prepareSession()).rejects.toThrow("local_asr_setup_required");
       const id = voice.begin(); await voice.finish(id, new Int16Array(1600).fill(1000).buffer);
       expect(voice.error).toBe("local_asr_setup_required"); expect(voice.transcript).toBe("");
       expect(request).not.toHaveBeenCalled();

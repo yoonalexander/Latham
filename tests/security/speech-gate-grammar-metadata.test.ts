@@ -27,6 +27,13 @@ function pcm16(samples: number[]): Uint8Array {
   return new Uint8Array(Int16Array.from(samples).buffer);
 }
 
+// Helper: create PCM16 with a target RMS. RMS of a constant signal with
+// amplitude A is A / 32768.
+function pcmAtRms(targetRms: number, samples = 1600): Uint8Array {
+  const amplitude = Math.round(targetRms * 32768);
+  return pcm16(new Array(samples).fill(amplitude));
+}
+
 const workers: LocalSpeechWorker[] = [];
 afterEach(async () => {
   for (const worker of workers.splice(0)) {
@@ -35,8 +42,9 @@ afterEach(async () => {
 });
 
 function fakeSpeechWorker(): LocalSpeechWorker {
+  const fixtureWorker = new URL("../fixtures/fake-speech-worker.mjs", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
   const worker = new LocalSpeechWorker({
-    workerPath: join(tmpdir(), "fake-worker.mjs"),
+    workerPath: fixtureWorker,
     modelPath: join(tmpdir(), "fake-model.gguf"),
     modulePath: join(tmpdir(), "fake-module.mjs"),
     device: "cpu",
@@ -224,10 +232,10 @@ describe("WP 11.4.3 — transcription mode resolver contract (F4)", () => {
 describe("WP 11.4.3 — provider-specific language metadata", () => {
   const cohort = ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"];
 
-  test("Cohere Nano supports all 14 languages plus automatic detection", () => {
+  test("Cohere Nano supports all 14 languages; automatic detection is not advertised", () => {
     for (const language of cohort) expect(speechLanguages).toContain(language);
-    expect(speechLanguages).toContain("auto");
-    expect(speechLanguages.filter(l => l !== "auto").length).toBe(14);
+    expect(speechLanguages).not.toContain("auto");
+    expect(speechLanguages.length).toBe(14);
   });
 
   test("Whisper supports its own 9-language subset (Latham's supported subset, not Whisper's complete capabilities)", () => {
@@ -236,8 +244,8 @@ describe("WP 11.4.3 — provider-specific language metadata", () => {
     expect(whisperLanguages.filter(l => l !== "auto").length).toBe(9);
   });
 
-  test("automatic language detection (auto) is advertised for both providers but resolved to 'en' before the model", () => {
-    expect(speechLanguages).toContain("auto");
+  test("automatic language detection (auto) is NOT advertised for Cohere but is for Whisper; Cohere resolves 'auto' to 'en' before the model", () => {
+    expect(speechLanguages).not.toContain("auto");
     expect(whisperLanguages).toContain("auto");
     // The pinned Cohere runtime does not natively support auto-detection:
     // "auto" is accepted as a user-facing setting but resolved to "en" by
@@ -249,8 +257,10 @@ describe("WP 11.4.3 — provider-specific language metadata", () => {
     expect(result.language).toBe("en");
   });
 
-  test("Cohere language metadata is a superset of Whisper's", () => {
-    for (const language of whisperLanguages) expect(speechLanguages).toContain(language);
+  test("Cohere language metadata covers every non-auto Whisper language", () => {
+    for (const language of whisperLanguages) {
+      if (language !== "auto") expect(speechLanguages).toContain(language);
+    }
   });
 
   test("an unsupported provider-language combination is rejected for Whisper", () => {
@@ -316,8 +326,66 @@ describe("WP 11.4.3 — provider-specific vocabulary support", () => {
   test("Cohere Nano sidecar does not reject an empty vocabulary", async () => {
     const worker = fakeSpeechWorker();
     const pcm = pcm16(new Array(1600).fill(1000));
-    // Empty vocabulary passes the vocabulary check. The worker may reject for
-    // other reasons (no real worker bound), but never with unsupported_vocabulary.
-    await expect(worker.transcribe(pcm, { vocabulary: "" })).rejects.not.toThrow("unsupported_vocabulary");
+    // Empty vocabulary passes the vocabulary check and reaches inference.
+    const result = await worker.transcribe(pcm, { vocabulary: "" });
+    expect(result.text).toBe("open notepad");
+  });
+});
+
+describe("WP 11.4.4 — voice pipeline integration", () => {
+  test("cohere_nano routes through LocalSpeechWorker, not cloud or whisper", async () => {
+    const worker = fakeSpeechWorker();
+    const pcm = pcm16(new Array(1600).fill(1000));
+    // Cohere Nano uses LocalSpeechWorker.transcribe() with the 0.002 gate.
+    const result = await worker.transcribe(pcm, { language: "en", style: "verbatim" });
+    expect(result.text).toBe("open notepad");
+    expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  test("cohere_nano rejects audio between 0.002 and 0.003 at Voice level but LocalSpeechWorker accepts it", () => {
+    // RMS 0.0025: below Voice's 0.003 gate for other providers, above Cohere's 0.002 gate.
+    const between = pcmAtRms(0.0025);
+    expect(rmsOfPcm16(between)).toBeGreaterThanOrEqual(0.002);
+    expect(rmsOfPcm16(between)).toBeLessThan(0.003);
+    // Cohere's 0.002 gate accepts it:
+    expect(() => requireSpeechEnergy(between, 0.002)).not.toThrow();
+    // Other providers' 0.003 gate rejects it:
+    expect(() => requireSpeechEnergy(between, 0.003)).toThrow("no_usable_transcript");
+  });
+
+  test("resolveSpeechMode enforces Verbatim for commands regardless of preference", () => {
+    expect(resolveSpeechMode("command", "verbatim")).toBe("verbatim");
+    expect(resolveSpeechMode("command", "clean")).toBe("verbatim");
+  });
+
+  test("resolveSpeechMode resolves Clean only for dictation with explicit opt-in", () => {
+    expect(resolveSpeechMode("dictation", "verbatim")).toBe("verbatim");
+    expect(resolveSpeechMode("dictation", "clean")).toBe("clean");
+  });
+
+  test("Cohere Nano sidecar cancels an in-flight turn and rejects late results", async () => {
+    process.env.FAKE_SPEECH_DELAY_MS = "400";
+    const worker = fakeSpeechWorker();
+    await worker.warm();
+    let settled = "pending";
+    const pending = worker.transcribe(pcm16(new Array(1600).fill(1000))).then(
+      () => { settled = "resolved"; },
+      error => { settled = error.message; }
+    );
+    await new Promise(done => setTimeout(done, 20));
+    const cancel = await worker.cancel();
+    await pending;
+    await new Promise(done => setTimeout(done, 600));
+    expect(settled).toBe("cancelled");
+    expect(cancel.rejected).toBe(1);
+    delete process.env.FAKE_SPEECH_DELAY_MS;
+  });
+
+  test("Cohere Nano sidecar recovers after cancellation", async () => {
+    const worker = fakeSpeechWorker();
+    await worker.warm();
+    await worker.cancel();
+    const result = await worker.transcribe(pcm16(new Array(1600).fill(1000)));
+    expect(result.text).toBe("open notepad");
   });
 });

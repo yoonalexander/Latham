@@ -52,16 +52,19 @@ export function isDirectComputerAction(goal: string, action: ComputerAction, obs
   // Dictation: `write <payload>` and `right subject <payload>` map to a type
   // action into the focused field. `right` is tolerated only as a documented
   // homophone in the unambiguous context `right subject <payload>`;
-  // conversational phrases like "right now" never match.
+  // conversational phrases like "right now" never match. Matching is
+  // case-insensitive ("Right Subject ...") while the original payload
+  // capitalization is preserved verbatim.
   const write = /^(write)\s+([\s\S]+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   const rightHomophone = /^right\s+(.+)$/i.exec(goal.trim().replace(/^please\s+/i, ""));
   // `write` captures payload in group 2; `right` captures everything after
-  // "right " in group 1. `right` is only tolerated when followed by "subject ".
+  // "right " in group 1. `right` is only tolerated when followed by "subject "
+  // (case-insensitive); payload capitalization is preserved.
   let payload = null;
   if (write) payload = write[2]!.trim();
   else if (rightHomophone) {
     payload = rightHomophone[1]!.trim();
-    if (!payload.startsWith("subject ")) return false;
+    if (!payload.toLowerCase().startsWith("subject ")) return false;
   }
   if (action.kind === "type") {
     if (replacement && normalized(replacement[1]!) === normalized(target.name)) {

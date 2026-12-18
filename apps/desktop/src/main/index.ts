@@ -137,7 +137,7 @@ async function boot(): Promise<void> {
   };
   speechPreview = new SpeechPreview(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
     partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
-  voice = new Voice(providerStore, setupSend, managed, speechPreview);
+  voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker);
   const chrome = new ChromeBridge(providerStore, setupSend);
   browser = new BrowserController(chrome, providerStore, setupSend, managed);
   workflow = new WorkflowController(chrome, setupSend);

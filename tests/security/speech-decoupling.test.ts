@@ -18,6 +18,23 @@ import { SpeechPreview, createLiveSpeech } from "../../apps/desktop/src/main/spe
 import { Handsfree } from "../../apps/desktop/src/main/handsfree";
 import { Computer, type ComputerBroker } from "../../apps/desktop/src/main/computer";
 
+// Mock LocalSpeechWorker for cohere_nano tests.
+class MockSpeechWorker {
+  state = "warm";
+  pid = 1;
+  loads = 1;
+  lastError = null;
+  async warm() { return { loadMs: 10, reused: false }; }
+  async transcribe(_pcm: Uint8Array, _options?: { language?: string; style?: string; vocabulary?: string; timeoutMs?: number }) {
+    return { text: "open Notepad", elapsedMs: 50, turnId: "turn-1" };
+  }
+  async cancel() { return { rejected: 0, killed: false }; }
+  async unload() { return { terminated: false }; }
+  async stats() { return { loaded: true }; }
+  async dispose() {}
+  kill() {}
+}
+
 const encryption = {
   isEncryptionAvailable: () => true,
   encryptString: (value: string) => Buffer.from([...Buffer.from(value)].map(byte => byte ^ 0x77)),
@@ -42,19 +59,21 @@ beforeEach(() => vi.mocked(localTranscribe).mockReset());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("speech provider routing", () => {
-  test("cohere_nano is explicitly unavailable and never falls back to cloud or local providers", async () => {
+  test("cohere_nano routes through LocalSpeechWorker and never falls back to cloud or local providers", async () => {
     const storage = store({ mode: "cloud", speechProvider: "cohere_nano", reasoningProvider: "gemini" });
     storage.setKey("SYNTHETIC_CLOUD_KEY_1234567890");
     const request = vi.fn(); vi.stubGlobal("fetch", request);
-    const voice = new Voice(storage, () => {});
-    expect(() => voice.prepareSession()).toThrow("cohere_nano_unavailable");
+    const speechWorker = new MockSpeechWorker();
+    const voice = new Voice(storage, () => {}, undefined, undefined, speechWorker as any);
+    expect(() => voice.prepareSession()).not.toThrow();
     const id = voice.begin();
     await voice.finish(id, audio());
-    expect(voice.error).toBe("cohere_nano_unavailable");
-    expect(voice.transcript).toBe("");
+    expect(voice.error).toBe("");
+    expect(voice.transcript).toBe("open Notepad");
     expect(voice.status).toBe("idle");
     expect(request).not.toHaveBeenCalled();
     expect(localTranscribe).not.toHaveBeenCalled();
+    expect(speechWorker.state).toBe("warm");
   });
 
   test("whisper_cpp stays local even with mode cloud, a saved key and missing reasoning configuration", async () => {
@@ -241,7 +260,8 @@ describe("WP 11.3.4 provider combinations", () => {
     const fixture = speechProvider === "whisper_cpp" ? localFixture() : null;
     const storage = store({ mode: reasoningProvider === "gemini" ? "local" : "cloud", speechProvider, reasoningProvider, ...(fixture ? { whisperExecutable: fixture.executable, whisperModel: fixture.model } : {}) });
     if (speechProvider === "gemini_live" || reasoningProvider === "gemini") storage.setKey("SYNTHETIC_COMBINATION_KEY_1234567890");
-    const voice = new Voice(storage, () => {});
+    const speechWorker = speechProvider === "cohere_nano" ? new MockSpeechWorker() : undefined;
+    const voice = new Voice(storage, () => {}, undefined, undefined, speechWorker as any);
     voice.save(storage.settings);
     const restarted = new ProviderStore(storage.directory, encryption);
     expect(restarted.settings).toEqual(storage.settings);
@@ -256,12 +276,9 @@ describe("WP 11.3.4 provider combinations", () => {
     });
     vi.stubGlobal("fetch", request);
     if (speechProvider === "whisper_cpp") vi.mocked(localTranscribe).mockResolvedValue("open Notepad");
-    if (speechProvider === "cohere_nano") expect(() => voice.prepareSession()).toThrow("cohere_nano_unavailable");
-    else {
-      expect(() => voice.prepareSession()).not.toThrow();
-      const id = voice.begin(); await voice.finish(id, audio());
-      expect(voice.error).toBe(""); expect(voice.transcript).toBe("open Notepad");
-    }
+    expect(() => voice.prepareSession()).not.toThrow();
+    const id = voice.begin(); await voice.finish(id, audio());
+    expect(voice.error).toBe(""); expect(voice.transcript).toBe("open Notepad");
     expect(localTranscribe).toHaveBeenCalledTimes(speechProvider === "whisper_cpp" ? 1 : 0);
 
     const selection = await voice.test();
@@ -278,7 +295,7 @@ describe("WP 11.3.4 provider combinations", () => {
     const storage = store({ speechProvider: "gemini_live", reasoningProvider: "gemini" }), voice = new Voice(storage, () => {});
     voice.save(storage.settings);
     const request = vi.fn(); vi.stubGlobal("fetch", request);
-    expect(() => voice.prepareSession()).toThrow("key_setup_required");
+    await expect(voice.prepareSession()).rejects.toThrow("key_setup_required");
     expect(await voice.test()).toEqual({ candidateId: null });
     expect(voice.error).toBe("key_setup_required");
     expect(request).not.toHaveBeenCalled(); expect(localTranscribe).not.toHaveBeenCalled();

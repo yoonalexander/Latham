@@ -304,8 +304,8 @@ The universal Windows development route is implemented alongside the older narro
 | 11.4 | Cohere Nano integration (isolated native ASR sidecar, warm residency, idle unload; [detailed subtasks](docs/phase11.md#wp-114--cohere-nano-integration-isolated-native-asr-sidecar)) | Not started |
 | 11.4.1 | LocalSpeechWorker sidecar lifecycle | Complete — reviewed |
 | 11.4.2 | Turn-fenced cancellation and Stop handling | Complete — reviewed |
-| 11.4.3 | Silence gate, command-grammar tolerance, and speech metadata | Implemented — awaiting review |
-| 11.4.4 | Voice, hands-free, and settings test integration | Not started |
+| 11.4.3 | Silence gate, command-grammar tolerance, and speech metadata | Complete — reviewed |
+| 11.4.4 | Voice, hands-free, and settings test integration | Implemented — awaiting review |
 | 11.5 | Automatic model and runtime management (`ModelManager`, signed manifests, SHA-256 verification) | Not started |
 | 11.6 | Consumer onboarding wizard (Screens 1–5 + optional Screen 6) | Not started |
 | 11.7 | Simplified General Settings and collapsible Advanced Settings + live privacy banner | Not started |

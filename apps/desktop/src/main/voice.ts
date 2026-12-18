@@ -1,8 +1,10 @@
 import { cloudTranscribe, localTranscribe, selectCandidate, wav, inspectLocalModel, requireSpeechEnergy } from "../../../../packages/speech/src/providers";
+import { resolveSpeechMode } from "../../../../packages/speech/src/mode";
 import { parseProviderSettings, type SetupState, type Candidate } from "../../../../packages/contracts/src/setup";
 import { ProviderStore } from "./provider-store";
 import type { ManagedClient } from "./managed-client";
 import type { SpeechPreview } from "./speech-preview";
+import type { LocalSpeechWorker } from "./local-speech-worker";
 
 const managedErrors = ["managed_sign_in_required", "service_cancelled", "service_busy"];
 
@@ -15,11 +17,15 @@ export class Voice {
   private controller = new AbortController();
   private recordingTimer: ReturnType<typeof setTimeout> | undefined;
   private previewOwned = false; private sequence = 0; private previewSamples = 0;
-  constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview) {}
-  prepareSession(): void {
+  constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview, private speechWorker?: LocalSpeechWorker) {}
+  async prepareSession(): Promise<void> {
     const settings = this.store.settings;
     switch (settings.speechProvider) {
-      case "cohere_nano": throw new Error("cohere_nano_unavailable");
+      case "cohere_nano": {
+        if (!this.speechWorker) throw new Error("cohere_nano_unavailable");
+        await this.speechWorker.warm();
+        break;
+      }
       case "whisper_cpp": inspectLocalModel(settings.whisperExecutable, settings.whisperModel, settings); break;
       case "gemini_live": this.store.key(); break;
       case "managed": if (!this.managed) throw new Error("managed_sign_in_required"); this.managed.ready(); break;
@@ -54,19 +60,28 @@ export class Voice {
     try {
       if (!(pcm instanceof ArrayBuffer)) throw new Error("invalid_audio");
       const bytes = new Uint8Array(pcm), audio = wav(bytes);
-      // Pre-model energy/silence gate: silence and non-speech audio must never
-      // reach the recognition model, which hallucinates plausible text on
-      // digital silence. Existing speech providers (whisper_cpp, gemini_live,
-      // managed) retain the previous benchmark-supported RMS floor of 0.003;
-      // Cohere Nano uses the tighter 0.002 floor in LocalSpeechWorker
-      // (docs/evaluation.md #Phase-112). This is an energy floor, not a full
-      // VAD: it does not reject every non-speech signal.
-      requireSpeechEnergy(bytes, 0.003);
       const settings = this.store.settings;
+      // Provider-aware pre-model energy/silence gate. Existing providers
+      // (whisper_cpp, gemini_live, managed) retain the 0.003 RMS floor;
+      // Cohere Nano uses the tighter 0.002 floor enforced inside
+      // LocalSpeechWorker.transcribe() before inference, so Voice must not
+      // apply a stricter 0.003 gate that would reject Cohere audio first.
+      // This is an energy floor, not a full VAD: it does not reject every
+      // non-speech signal.
+      requireSpeechEnergy(bytes, settings.speechProvider === "cohere_nano" ? 0.002 : 0.003);
       const liveResult = this.preview?.complete(bytes);
       let text: string;
       switch (settings.speechProvider) {
-        case "cohere_nano": throw new Error("cohere_nano_unavailable");
+        case "cohere_nano": {
+          if (!this.speechWorker) throw new Error("cohere_nano_unavailable");
+          // Commands always use Verbatim; Clean is an explicit dictation opt-in.
+          // The settings test and hands-free paths are command transcription,
+          // so resolveSpeechMode("command", ...) always returns "verbatim".
+          const style = resolveSpeechMode("command", settings.speechStyle);
+          const result = await this.speechWorker.transcribe(bytes, { language: settings.speechLanguage, style });
+          text = result.text;
+          break;
+        }
         case "whisper_cpp": text = await localTranscribe(audio, settings.whisperExecutable, settings.whisperModel, signal, settings); break;
         case "gemini_live": text = await (liveResult ?? cloudTranscribe(audio, this.store.key(), signal)); break;
         case "managed": text = await this.managedTranscribe(audio, signal); break;
