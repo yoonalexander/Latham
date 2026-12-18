@@ -82,7 +82,7 @@ export class LocalSpeechWorker {
   #initPromise: Promise<SpeechWorkerManager> | null = null;
   #initReject: ((error: Error) => void) | null = null;
   #disposed = false;
-  #cancelling = false;
+  #cancelPromise: Promise<{ rejected: number; killed: boolean }> | null = null;
   #turnCounter = 0;
   #generation = 0;
   #activeTurnId: string | null = null;
@@ -242,7 +242,7 @@ export class LocalSpeechWorker {
     if (this.state === "dead") throw new Error("worker_crashed");
     // Cancellation is pending: no fresh inference may start until the current
     // cancel() has fully completed and the worker is quiescent.
-    if (this.#cancelling) throw new Error("cancelled");
+    if (this.#cancelPromise) throw new Error("cancelled");
     // Capture generation before any await so a cancel() during pending
     // initialization or model loading is detected before inference starts.
     const generationBefore = this.#generation;
@@ -293,24 +293,31 @@ export class LocalSpeechWorker {
   // model load to complete.
   async cancel(reason = "cancelled"): Promise<{ rejected: number; killed: boolean }> {
     if (this.#disposed) return { rejected: 0, killed: false };
-    this.#generation += 1;
-    this.#activeTurnId = null;
-    this.#cancelling = true;
-    try {
-    // Reject any pending initialization so transcribe()/warm() settle
-    // promptly instead of waiting on an in-flight model load.
-    const initReject = this.#initReject;
-    if (initReject) {
-      this.#initReject = null;
-      initReject(new Error("cancelled"));
-    }
-    const manager = this.#manager;
-    if (!manager) return { rejected: 0, killed: false };
-    return await manager.cancel(reason);
-    } finally {
-      this.#cancelling = false;
-    }
+    // Single-flight cancellation: concurrent callers share the same
+    // cancellation operation so overlapping cancels cannot interleave or
+    // corrupt the active-turn state.
+    if (this.#cancelPromise) return this.#cancelPromise;
+    this.#cancelPromise = (async (): Promise<{ rejected: number; killed: boolean }> => {
+      this.#generation += 1;
+      this.#activeTurnId = null;
+      try {
+        // Reject any pending initialization so transcribe()/warm() settle
+        // promptly instead of waiting for a slow model load.
+        const initReject = this.#initReject;
+        if (initReject) {
+          this.#initReject = null;
+          initReject(new Error("cancelled"));
+        }
+        const manager = this.#manager;
+        if (!manager) return { rejected: 0, killed: false };
+        return await manager.cancel(reason);
+      } finally {
+        this.#cancelPromise = null;
+      }
+    })();
+    return this.#cancelPromise;
   }
+
 
   // Disposes the model. terminate: true ends the process; false keeps it.
   async unload(options: { terminate?: boolean } = {}): Promise<{ terminated: boolean }> {

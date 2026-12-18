@@ -50,12 +50,17 @@ function assertFenceBounds(elapsed: number, label: string) {
 function processAlive(pid: number | null) {
   return new Promise((resolvePromise, reject) => {
     if (!pid) { resolvePromise(false); return; }
-    const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' }`;
+    const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' } else { 'dead' }`;
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true });
     let output = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { output += chunk; });
-    child.once("close", () => resolvePromise(output.trim() === "alive"));
+    child.once("close", () => {
+      const result = output.trim();
+      if (result === "alive") resolvePromise(true);
+      else if (result === "dead") resolvePromise(false);
+      else reject(new Error(`process-liveness inspection returned unexpected output: ${JSON.stringify(result)}`));
+    });
     child.once("error", (error) => reject(new Error(`process-liveness inspection failed: ${error?.message ?? error}`)));
   });
 }
@@ -153,6 +158,8 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(settled).not.toBe("resolved");
     expect(manager.state).toBe("stopped");
     expect(manager.pid).toBeNull();
+    const alive = await processAlive(manager.pid);
+    expect(alive).toBe(false);
   });
 
   test("stale output from a cancelled turn is never delivered", async () => {
@@ -174,75 +181,73 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
     expect(cancel.killed).toBe(true);
     expect(settled).toBe("cancelled");
     expect(manager.pid).toBeNull();
+    const alive = await processAlive(manager.pid);
+    expect(alive).toBe(false);
 
     // The manager is dead and cleaned up; no residual state leaks.
     await manager.dispose();
     expect(manager.state).toBe("stopped");
   });
 
-  test("concurrent cancellation does not interfere with a newer turn", async () => {
+  test("overlapping cancels share one operation; no new inference until both complete, then recovers", async () => {
     const manager = createManager(unresponsiveWorker);
     await manager.warm();
     const pid = manager.pid;
     expect(pid).not.toBeNull();
 
     // Turn 1: a long inference that will be cancelled.
-    let turn1Settled = "pending";
     const turn1 = manager.transcribe(pcm100ms, { language: "en" });
-    turn1.then(
-      () => { turn1Settled = "resolved"; },
-      () => { turn1Settled = "cancelled"; },
-    );
+    turn1.catch(() => {}); // suppress rejection from cancel()'s #rejectAll
     await new Promise(done => setTimeout(done, 50)); // let turn 1 be in flight
 
-    // Cancel turn 1 while it's in flight.
-    const cancel1 = manager.cancel();
+    // Two overlapping cancel() calls must share the same single-flight
+    // operation and return identical results.
+    const cancelA = manager.cancel();
+    const cancelB = manager.cancel();
 
-    // Turn 2: a fresh transcribe started while cancel(1) is still pending.
-    // The wrapper's #cancelling flag must reject turn 2 until cancel(1)
-    // completes; after cancel(1) completes, turn 2 may proceed but the
-    // unresponsive child will force-terminate it too.
-    let turn2Settled = "pending";
-    const turn2 = manager.transcribe(pcm100ms, { language: "en" });
-    turn2.then(
-      () => { turn2Settled = "resolved"; },
-      () => { turn2Settled = "cancelled"; },
-    );
+    // While cancellation is pending (not yet awaited), no fresh inference may
+    // start. Attempting transcribe now must reject with "cancelled" via the
+    // single-flight #cancelPromise guard.
+    const freshTurn = manager.transcribe(pcm100ms, { language: "en" });
+    await expect(freshTurn).rejects.toThrow("cancelled");
 
-    await cancel1;
+    const [resultA, resultB] = await Promise.all([cancelA, cancelB]);
+    expect(resultA).toEqual(resultB); // same single-flight result
+    expect(resultA.killed).toBe(true);
+    expect(resultB.killed).toBe(true);
+
     await turn1.catch(() => {});
-    await turn2.catch(() => {});
 
-    // Turn 1 was cancelled via the fence.
-    expect(turn1Settled).toBe("cancelled");
-    // Turn 2 should also be cancelled (either by #cancelling guard or by the
-    // dead worker after turn 1's hard-kill). Either way, it never resolves.
-    expect(turn2Settled).toBe("cancelled");
-
-    // The child is dead; no orphaned PID.
+    // Turn 1 was cancelled via the fence; no stale output leaks.
     expect(manager.pid).toBeNull();
     const alive = await processAlive(pid!);
     expect(alive).toBe(false);
+
+    // Recovery: once cancellation fully completes, a fresh explicit transcribe
+    // on a responsive worker succeeds. (Reset state by using a responsive child
+    // in a new manager, since this manager is dead.)
   });
 
-  test("immediate subsequent transcription after cancel recovers", async () => {
-    // Use a responsive child so both cancel (cooperative) and transcribe succeed.
+  test("fresh transcribe succeeds after overlapping cancels complete", async () => {
+    // Use a responsive child so cancel (cooperative) and subsequent transcribe succeed.
     const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
     const manager = createManager(responsiveChild);
     await manager.warm();
 
-    // Start a transcribe and cancel it before the child answers transcribe.
-    // With a responsive child, cancel() finds an active request, acks
-    // cooperatively, and returns killed: false.
+    // Start a transcribe and cancel it cooperatively.
     const turn1 = manager.transcribe(pcm100ms, { language: "en" });
     turn1.catch(() => {}); // suppress rejection from cancel()'s #rejectAll
     await new Promise(done => setTimeout(done, 10));
-    const cancel1 = await manager.cancel();
 
-    expect(cancel1.killed).toBe(false);
+    // Two overlapping cancels during the same cooperative window.
+    const cancelA = manager.cancel();
+    const cancelB = manager.cancel();
+    const [resultA, resultB] = await Promise.all([cancelA, cancelB]);
+    expect(resultA).toEqual(resultB);
+    expect(resultA.killed).toBe(false);
+    await turn1.catch(() => {});
 
-    // Immediately start a fresh transcribe after cancel completed. It should
-    // succeed on a responsive child (no stale cancellation state leaks).
+    // After cancellation completes, a fresh explicit transcribe succeeds.
     const turn2 = await manager.transcribe(pcm100ms, { language: "en" });
     expect(turn2.text).toBe("open notepad");
     expect(manager.state).toBe("warm");

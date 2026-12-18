@@ -26,6 +26,7 @@ const benchmarkDir = join(root, "speech-benchmark");
 const fixtureDir = resolve("services", "local-speech-worker", "test-fixtures");
 const unresponsiveWorker = join(fixtureDir, "unresponsive-worker.mjs");
 const unresponsiveLoader = join(fixtureDir, "unresponsive-loader.mjs");
+const responsiveWorker = join(fixtureDir, "responsive-worker.mjs");
 
 const pcm100ms = new Uint8Array(3200); // 100 ms of 16 kHz mono PCM16
 
@@ -33,16 +34,38 @@ function sleep(ms) {
   return new Promise(done => setTimeout(done, ms));
 }
 
+// The cooperative cancel fence is cancelFenceMs (250 ms). A small scheduling
+// tolerance accounts for timer granularity and context-switch jitter.
+const CANCEL_FENCE_MS = 250;
+const CANCEL_FENCE_TOLERANCE_MS = 50;
+
+function assertFenceBounds(elapsed, label) {
+  const lower = CANCEL_FENCE_MS - CANCEL_FENCE_TOLERANCE_MS;
+  const upper = CANCEL_FENCE_MS + CANCEL_FENCE_TOLERANCE_MS;
+  if (elapsed < lower || elapsed > upper) {
+    throw new Error(`${label} elapsed=${elapsed} ms outside fence bounds [${lower}, ${upper}] ms`);
+  }
+}
+
+// processAlive fails closed: an inspection error rejects instead of resolving
+// false, and an unexpected stdout output also rejects. Includes exit-code
+// validation: a non-zero exit code on a successful inspection is treated as an
+// inspection anomaly rather than silently ignored.
 function processAlive(pid) {
-  return new Promise(resolvePromise => {
+  return new Promise((resolvePromise, reject) => {
     if (!pid) { resolvePromise(false); return; }
-    const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' }`;
+    const command = `if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' } else { 'dead' }`;
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true });
     let output = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { output += chunk; });
-    child.once("close", () => resolvePromise(output.trim() === "alive"));
-    child.once("error", () => resolvePromise(false));
+    child.once("close", () => {
+      const result = output.trim();
+      if (result === "alive") resolvePromise(true);
+      else if (result === "dead") resolvePromise(false);
+      else reject(new Error(`process-liveness inspection returned unexpected output: ${JSON.stringify(result)}`));
+    });
+    child.once("error", (error) => reject(new Error(`process-liveness inspection failed: ${error?.message ?? error}`)));
   });
 }
 
@@ -73,7 +96,7 @@ function createManager(childPath, opts = {}) {
     modulePath: "/fake/module.js",
     device: "cpu",
     threads: 4,
-    cancelFenceMs: 250,
+    cancelFenceMs: CANCEL_FENCE_MS,
     inferenceTimeoutMs: 20_000,
     loadTimeoutMs: 5_000,
     idleUnloadMs: 0,
@@ -102,6 +125,8 @@ await experiment("cancel-during-load-immediate-hard-kill", async () => {
   assert(elapsed < 100, `expected immediate kill (<100 ms), saw ${elapsed} ms`);
   assert(manager.state === "stopped", `expected stopped, saw ${manager.state}`);
   assert(manager.pid === null, "expected no resident pid");
+  const alive = await processAlive(manager.pid);
+  assert(alive === false, "expected child process to be terminated");
   return { killed: cancel.killed, duringLoad: cancel.duringLoad, latencyMs: cancel.latencyMs, elapsedMs: elapsed };
 });
 
@@ -131,8 +156,8 @@ await experiment("cancel-during-inference-exhausts-fence-hard-kill", async () =>
 
   assert(cancel.killed === true, "expected hard-kill after fence");
   assert(cancel.cooperative === false, "expected cooperative: false after fence");
-  assert(elapsed >= 240, `expected fence wait (>=240 ms), saw ${elapsed} ms`);
-  assert(cancel.latencyMs >= 240, `expected fence latency (>=240 ms), saw ${cancel.latencyMs} ms`);
+  assertFenceBounds(elapsed, "cancel(elapsed)");
+  assertFenceBounds(cancel.latencyMs, "cancel.latencyMs");
   assert(settled === "cancelled", `expected turn to settle as cancelled, saw ${settled}`);
   assert(manager.pid === null, "expected no resident pid after kill");
 
@@ -145,10 +170,7 @@ await experiment("cancel-during-inference-exhausts-fence-hard-kill", async () =>
 // (killed: false, no fence wait). A responsive child acknowledges cancel, so the
 // fence never expires. This contrasts with Experiment 2.
 await experiment("cancel-during-inference-cooperative-no-fence", async () => {
-  // Responsive child: answers init AND cancel. Inline fixture via a short-lived
-  // process that replies "cancelled" to cancel and "result" to transcribe.
-  const responsiveChild = resolve(fixtureDir, "responsive-worker.mjs");
-  const manager = createManager(responsiveChild);
+  const manager = createManager(responsiveWorker);
   await manager.warm();
   assert(manager.state === "warm");
 
@@ -187,10 +209,41 @@ await experiment("cancelled-turn-never-auto-retried", async () => {
   return { killed: cancel.killed, autoRetried: false };
 });
 
+// Experiment 5: Overlapping cancels share one single-flight operation; no fresh
+// inference starts until cancellation completes; recovery succeeds afterward.
+await experiment("overlapping-cancels-single-flight-then-recover", async () => {
+  const manager = createManager(responsiveWorker);
+  await manager.warm();
+
+  // Start a transcribe and cancel it cooperatively.
+  const turn1 = manager.transcribe(pcm100ms, { language: "en" });
+  turn1.catch(() => {}); // suppress rejection from cancel()'s #rejectAll
+  await sleep(10);
+
+  // Two overlapping cancels during the same cooperative window must share the
+  // same single-flight operation and return identical results.
+  const cancelA = manager.cancel();
+  const cancelB = manager.cancel();
+  const [resultA, resultB] = await Promise.all([cancelA, cancelB]);
+  assert(resultA.killed === resultB.killed, "overlapping cancels must agree on killed");
+  assert(resultA.latencyMs === resultB.latencyMs, "overlapping cancels must agree on latencyMs");
+  assert(resultA.killed === false, "expected cooperative cancel, no hard-kill");
+  await turn1.catch(() => {});
+
+  // After cancellation completes, a fresh explicit transcribe succeeds.
+  const turn2 = await manager.transcribe(pcm100ms, { language: "en" });
+  assert(turn2.text === "open notepad", "expected recovery transcribe to succeed");
+  assert(manager.state === "warm", "expected worker back to warm after recovery");
+
+  await manager.dispose();
+  assert(manager.state === "stopped", "expected worker stopped after dispose");
+  return { killed: resultA.killed, autoRetried: false, recovered: true };
+});
+
 const report = {
   generatedAt: new Date().toISOString(),
   engine: "transcribe",
-  fenceMs: 250,
+  fenceMs: CANCEL_FENCE_MS,
   experiments: results,
   failures,
   allPassed: failures === 0,

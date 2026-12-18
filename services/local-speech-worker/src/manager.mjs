@@ -57,6 +57,9 @@ export class LocalSpeechWorker {
   #lastError = null;
   #loads = 0;
   #warmPromise = null;
+  // Single-flight cancellation: concurrent cancel() calls share the same
+  // operation so overlapping cancels cannot corrupt active-turn/request state.
+  #cancelPromise = null;
 
   constructor(options = {}) {
     this.#options = { ...defaultOptions, ...options };
@@ -124,6 +127,9 @@ export class LocalSpeechWorker {
     // multi-megabyte frame that the worker has to parse and discard.
     if (pcm16.byteLength > MAX_PCM16_BYTES) throw new Error("audio_too_large");
     if (this.#state === States.dead) throw new Error("worker_crashed");
+    // Cancellation is pending: no fresh inference may start until the current
+    // cancel() has fully completed and the worker is quiescent.
+    if (this.#cancelPromise) throw new Error("cancelled");
     if (this.#state === States.stopped) await this.warm();
     if (this.#state !== States.warm) throw new Error("worker_not_ready");
     this.#clearIdleTimer();
@@ -154,48 +160,60 @@ export class LocalSpeechWorker {
   // The worker gets `cancelFenceMs` to stand down cooperatively, after which the
   // process is terminated.
   async cancel(reason = "cancelled") {
-    this.#generation += 1;
-    const activeTurn = this.#activeTurn;
-    const requestId = this.#activeRequestId;
-    this.#activeTurn = null;
-    this.#clearIdleTimer();
-    const rejected = this.#rejectAll(reason);
-    if (!this.#child || this.#state === States.stopped) {
-      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
-    }
-    // A native model load cannot be interrupted cooperatively, so cancelling
-    // during load ends the process rather than leaving a half-loaded model
-    // resident behind a request nobody is waiting for.
-    if (this.#state === States.loading) {
-      this.#hardKill(States.stopped);
-      return { rejected, killed: true, latencyMs: 0, turnId: activeTurn, duringLoad: true };
-    }
-    if (!requestId) {
-      if (this.#state === States.inferring) this.#state = States.warm;
-      return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
-    }
-    const t0 = Date.now();
-    const child = this.#child;
-    const ack = new Promise(resolveAck => { this.#cancelAck = { id: requestId, resolve: resolveAck }; });
-    try {
-      child.stdin.write(`${JSON.stringify({ t: "cancel", id: requestId })}\n`);
-    } catch {
-      this.#hardKill(States.dead);
-      return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn };
-    }
-    const cooperative = await Promise.race([
-      ack,
-      new Promise(done => { const timer = setTimeout(() => done(false), this.#options.cancelFenceMs); timer.unref?.(); })
-    ]);
-    this.#cancelAck = null;
-    if (cooperative) {
-      if (this.#state === States.inferring) this.#state = States.warm;
-      this.#armIdleTimer();
-      return { rejected, killed: false, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: true };
-    }
-    this.#hardKill(States.dead);
-    return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: false };
+    // Single-flight cancellation at the manager boundary: concurrent cancel()
+    // calls share the same operation so overlapping cancels cannot interleave
+    // or corrupt the active-turn/request state.
+    if (this.#cancelPromise) return this.#cancelPromise;
+    this.#cancelPromise = (async () => {
+      try {
+        this.#generation += 1;
+        const activeTurn = this.#activeTurn;
+        const requestId = this.#activeRequestId;
+        this.#activeTurn = null;
+        this.#clearIdleTimer();
+        const rejected = this.#rejectAll(reason);
+        if (!this.#child || this.#state === States.stopped) {
+          return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
+        }
+        // A native model load cannot be interrupted cooperatively, so
+        // cancelling during load ends the process rather than leaving a
+        // half-loaded model resident behind a request nobody is waiting for.
+        if (this.#state === States.loading) {
+          this.#hardKill(States.stopped);
+          return { rejected, killed: true, latencyMs: 0, turnId: activeTurn, duringLoad: true };
+        }
+        if (!requestId) {
+          if (this.#state === States.inferring) this.#state = States.warm;
+          return { rejected, killed: false, latencyMs: 0, turnId: activeTurn };
+        }
+        const t0 = Date.now();
+        const child = this.#child;
+        const ack = new Promise(resolveAck => { this.#cancelAck = { id: requestId, resolve: resolveAck }; });
+        try {
+          child.stdin.write(`${JSON.stringify({ t: "cancel", id: requestId })}\n`);
+        } catch {
+          this.#hardKill(States.dead);
+          return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn };
+        }
+        const cooperative = await Promise.race([
+          ack,
+          new Promise(done => { const timer = setTimeout(() => done(false), this.#options.cancelFenceMs); timer.unref?.(); })
+        ]);
+        this.#cancelAck = null;
+        if (cooperative) {
+          if (this.#state === States.inferring) this.#state = States.warm;
+          this.#armIdleTimer();
+          return { rejected, killed: false, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: true };
+        }
+        this.#hardKill(States.dead);
+        return { rejected, killed: true, latencyMs: Date.now() - t0, turnId: activeTurn, cooperative: false };
+      } finally {
+        this.#cancelPromise = null;
+      }
+    })();
+    return this.#cancelPromise;
   }
+
 
   // Disposes the model. `terminate: true` ends the process, reclaiming the Koffi
   // and DLL pages plus the Node heap. `terminate: false` disposes the model but

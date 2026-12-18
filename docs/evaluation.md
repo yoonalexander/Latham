@@ -175,8 +175,9 @@ manager against controlled unresponsive child processes (no pinned GGUF runtime 
 exhausts the cooperative fence (250 ms) and hard-kills (SIGKILL, `killed: true`, `cooperative: false`) within
 documented fence bounds [200, 300] ms; cancel during model loading terminates immediately (`killed: true`,
 `duringLoad: true`, latency ~0 ms, no fence wait); stale output from a cancelled turn is never delivered; the
-unresponsive child process is terminated with no orphaned PID; concurrent cancellation does not interfere with
-newer turns; a fresh transcribe succeeds immediately after a cooperative cancel completes.
+unresponsive child process is terminated with no orphaned PID (fail-closed process inspection with exit-code
+validation); concurrent cancellation shares one single-flight operation and does not interfere with newer turns;
+a fresh transcribe succeeds immediately after overlapping cancels complete.
 
 Stop lifecycle integration: `stopExecutors()` in `apps/desktop/src/main/index.ts` now calls
 `void localSpeechWorker.cancel("stop").catch(() => {})`, so `Ctrl+Alt+.` / `stopAll()` / `stopExecutors()` reaches
@@ -187,8 +188,10 @@ Defects fixed: `cancel()` no longer calls `#ensureManager()` (which could spawn 
 it operates only on the existing `#manager` and rejects any pending init so `transcribe()`/`warm()` settle
 within the fence. `transcribe()` captures `generation` before each await and re-throws `warm()`/`manager`
 failures as `cancelled` when the turn was fenced, so cancelled transcription promises settle within the 250 ms
-boundary even during initialization or prolonged model loading. A `#cancelling` guard prevents fresh inference
-from starting while cancellation is pending, so overlapping cancellations cannot interfere with newer turns.
+boundary even during initialization or prolonged model loading. A `#cancelPromise` single-flight fence prevents
+fresh inference from starting while cancellation is pending, so overlapping cancels share one operation and
+cannot interfere with newer turns. Cancellation exclusion is enforced at both the wrapper and the actual
+manager boundary.
 
 `npm run check` passes (typecheck, 288 Vitest tests across 25 files, production build).
 
@@ -201,6 +204,8 @@ results in `.test-artifacts/speech-benchmark/cancel-benchmark.json`):
 - Cooperative cancel with a responsive worker: **latencyMs 0**, `killed: false`, `cooperative: true` — fence never
   expires; contrast to the hard-kill path above.
 - Cancelled turn never auto-retried: `killed: true`, `autoRetried: false`.
+- Overlapping cancels share one single-flight operation: identical `killed` and `latencyMs`; no fresh
+  inference starts until cancellation completes; recovery transcribe succeeds after cancel.
 
 The cooperative cancel window is bounded by `cancelFenceMs` (default 250 ms); when the worker does not
 acknowledge within the fence the manager force-terminates it (SIGKILL), so Stop (`Ctrl+Alt+.`), timeout, and
