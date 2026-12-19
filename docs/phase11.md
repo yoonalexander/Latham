@@ -1,6 +1,6 @@
 # Phase 11 & Consumer-Ready Milestones Specification
 
-**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1–11.3.4 complete — reviewed (2026-12-17); WP 11.4.1–11.4.3 complete — reviewed; WP 11.4.4 implemented — awaiting review; WP 11.5–11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1–11.3.4` and `11.4.1–11.4.4`.
+**Status:** Proposed roadmap specification. **WP 11.1–11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1–11.3.4 complete — reviewed (2026-12-17); WP 11.4.1–11.4.4 complete — reviewed (technical lead approval of `e9fb2b6`, merged to `main` 2026-12-19); WP 11.5 is the next eligible work package and is not started; WP 11.6–11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1–11.3.4` and `11.4.1–11.4.4`.
 **Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.
 **Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented and reviewed one subtask at a time under [AGENTS.md](../AGENTS.md). Detailed requirements are owned here; [roadmap.md](../roadmap.md) owns sequence and status. Complete only the assigned subtask and stop for technical lead review.
@@ -153,7 +153,7 @@
 - **Parent acceptance criteria:** Warm speech-to-transcript runs through companion mouse PTT, `Ctrl+Alt+Space`, Settings test, and hands-free; Stop cancels mid-inference within the `<= 250 ms` fence target; worker crash leaves the app responsive and fails closed; `whisper.cpp` remains selectable in Advanced Settings.
 - **Required evidence:** Vitest sidecar lifecycle/cancellation/crash tests + Electron synthetic-audio PTT & hands-free tests.
 - **Known risks:** Native addon loading inside Electron ASAR (`asarUnpack` configuration required); Vulkan driver hangs requiring hard kill.
-- **Status:** `Not started`.
+- **Status:** `Complete — reviewed` (technical lead approval of `e9fb2b6`; merged to `main` 2026-12-19). All subtasks `11.4.1–11.4.4` are complete and reviewed. Outstanding acceptance limits are preserved: physical-microphone acceptance remains unclaimed, full native Electron acceptance remains incomplete (the five previously documented native foreground/scan failures remain deferred), live Gemini native checks remain unverified, clean dictation remains deferred until supported by an appropriate production path and verified runtime capability, and the 250 ms cancellation deadline is an engineering acceptance budget, not an unconditional hard real-time guarantee. See [evaluation](evaluation.md#phase-1144--voice-hands-free-and-settings-test-integration-evidence-2026-12-18).
 
 #### 11.4.1 — LocalSpeechWorker sidecar lifecycle
 
@@ -210,7 +210,7 @@
   - Do not implement the WP 11.5 ModelManager or full WP 11.7 settings redesign here; use the existing pinned/dev runtime path for tests.
 - **Acceptance criteria:** Electron synthetic-audio PTT, Settings test, and hands-free tests pass; cancellation and crash tests pass; `whisper.cpp` remains selectable; no cloud fallback occurs.
 - **Required evidence:** Vitest sidecar lifecycle/cancellation/crash tests + Electron synthetic-audio PTT & hands-free tests.
-- **Status:** `Implemented — awaiting review` (2026-12-18; production integration corrections and verification in current commit; see `docs/evaluation.md` #Phase-1144 and `docs/handoff.md`). Physical-microphone synthetic-audio Electron acceptance evidence remains unclaimed; only the technical lead authorizes `Complete — reviewed`.
+- **Status:** `Complete — reviewed` (approved at commit `e9fb2b6`; fast-forwarded to `main` 2026-12-19; post-merge `npm run check` passed). Physical-microphone acceptance remains unclaimed, full native Electron acceptance remains incomplete (the five documented native foreground/scan failures remain deferred), live Gemini native checks remain unverified, clean dictation remains deferred until supported by an appropriate production path and verified runtime capability, and the 250 ms cancellation deadline is an engineering acceptance budget, not an unconditional hard real-time guarantee. See `docs/evaluation.md` #Phase-1144.
 
 ### WP 11.5 — Model and Runtime Management
 - **Objective:** Implement `ModelManager` in Electron main to handle hardware checks, disk space validation, trusted manifest verification, resumable downloads, SHA-256 verification, atomic installs, repair, and removal.
@@ -220,7 +220,7 @@
 - **Acceptance criteria:** Unit/integration tests verify interrupted download resume, SHA-256 mismatch rejection/deletion, insufficient disk block, concurrent install prevention, arbitrary URL rejection, and Offline bundled detection without internet.
 - **Required evidence:** New `tests/security/model-manager.test.ts` + Electron isolated-dir lifecycle verification.
 - **Known risks:** Hugging Face 429 rate limits on shared IPs (mitigated by GitHub Releases primary/mirror + single-stream Range requests).
-- **Status:** `Not started`.
+- **Status:** `Not started` — **next eligible work package** (awaiting implementation authorization; WP 11.4 is complete — reviewed).
 
 ### WP 11.6 — Consumer Onboarding
 - **Objective:** Build the guided first-launch onboarding wizard (Screens 1–5 + optional Screen 6) per [docs/onboarding.md](onboarding.md).

@@ -1,6 +1,6 @@
 # Local Speech, Native Runtime & Model Management Specification
 
-**Status:** Feasibility, runtime and model selection evidenced (WP 11.1–11.2, 2026-12-12). **ModelManager, download/verify and the production speech provider remain unimplemented.**  
+**Status:** Feasibility, runtime and model selection evidenced (WP 11.1–11.2, 2026-12-12). WP 11.4 Cohere Nano speech integration complete — reviewed (`e9fb2b6`, merged 2026-12-19). **ModelManager and download/verify remain unimplemented; WP 11.5 is the next eligible work package.**  
 **Access & verification date:** December 11–12, 2026.  
 **Related documents:** [Phase 11 Roadmap](phase11.md), [Architecture](architecture.md), [Dependencies](dependencies.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 
