@@ -1,4 +1,5 @@
 export const fixtureSurface = "phase0-fixture" as const;
+export * from "./models";
 export type SessionStatus = "paused" | "ready" | "observing" | "acting" | "verifying" | "stopping" | "blocked" | "unverified" | "error";
 export type ActionKind = "insert_text" | "click" | "set_checked";
 export type Outcome = "verified_success" | "blocked" | "cancelled" | "failed" | "unverified";

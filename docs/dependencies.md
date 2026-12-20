@@ -154,9 +154,11 @@ Native runtime requirement discovered during install: the prebuilt DLLs link the
 
 `scripts/setup-local-speech-runtime.mjs --verify` re-checks every artifact without network access. The worker prototype lives in `services/local-speech-worker/`; its tests are `tests/security/local-speech-worker.test.ts`.
 
+**WP 11.5 ModelManager note (implemented — awaiting review, 2026-12-20).** No new package/model dependency was added to `package.json` or `package-lock.json`. `scripts/generate-model-manifest.mjs` embeds the pinned provenance above into `packages/contracts/src/model-manifest.generated.ts`; `ModelManager` downloads only the pinned Q5_K_M `.gguf` (exact `expectedBytes` and SHA-256, pinned Hugging Face revision + validated CDN redirects), never executables, DLLs, FFI addons, or JS packages. `scripts/package-preview.mjs` copies worker entrypoints plus the installed `transcribe-cpp`, `@transcribe-cpp/win32-x64-cpu-vulkan`, `koffi`, and `@koromix/koffi-win32-x64` files under `resources/native/speech/`; the FFI `koffi.node` SHA-256 is `b38e460328c9aa72a59efab312cde5cc39c16fa012b62f2e52376050d52a3ff1` (1,357,312 bytes). Offline bundled-model packaging is opt-in (`--include-bundled-model`) and absent from the default preview. Q5_K_M is the only managed model; Q4_K_M and Q8_0 remain benchmark provenance. Packaged runtime files are verified against their pinned sizes/hashes and npm metadata at runtime; the existing `.test-artifacts/` verification remains independent of production resolution.
+
 ## Researched Candidate Dependencies (Phase 11–12 Planned — NOT YET INSTALLED)
 
-The components below were researched against primary sources on **December 11, 2026** for planned Phase 11–12 work. **None of these packages, native binaries, or model weights are currently installed in `package.json`, `package-lock.json`, or packaged releases.**
+The components below were researched against primary sources on **December 11, 2026** for planned Phase 11–12 work. Except for the pinned local runtime/model artifacts recorded above (installed only under gitignored `.test-artifacts/` and copied into the unsigned preview's `resources/native/speech/`), **none of these packages, native binaries, or model weights are workspace dependencies in `package.json` or `package-lock.json`.** Offline bundled model weights are not included in the default preview archive.
 
 | Candidate Component | Inspected Version / Source | Declared License | Role & Distribution Obligations | Verification Required Before Adoption |
 |---|---|---|---|---|

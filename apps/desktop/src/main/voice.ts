@@ -45,7 +45,7 @@ function sameSpeechConfig(a: TurnSpeechConfig | null, b: TurnSpeechConfig): bool
 
 const managedErrors = ["managed_sign_in_required", "service_cancelled", "service_busy"];
 
-const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "cohere_nano_unavailable", "reasoning_provider_required", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response"]);
+const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "cohere_nano_unavailable", "reasoning_provider_required", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response", "model_missing", "model_corrupt", "model_bundled_corrupt", "model_checksum_mismatch", "model_size_mismatch", "model_download_failed", "model_download_timeout", "model_network_error", "model_disk_space_insufficient", "model_runtime_missing", "model_runtime_incompatible", "model_runtime_integrity_failed", "model_storage_unavailable", "model_busy", "model_cancelled", "model_unsupported_platform", "model_worker_unconfirmed"]);
 export class Voice {
   status: SetupState["voice"] = "idle";
   transcript = ""; error = ""; notice = "";

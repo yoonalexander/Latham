@@ -9,7 +9,9 @@ import { LocalFixtureExecutor } from "./fixture-executor";
 import { Storage } from "./storage";
 import { ProviderStore } from "./provider-store";
 import { Voice } from "./voice";
-import { LocalSpeechWorker } from "./local-speech-worker";
+import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
+import { ModelManager, ModelManagerError } from "./model-manager";
+import { registerModelIpc } from "./model-ipc";
 import { ChromeBridge, extensionId } from "./native-bridge";
 import { installHost, launchBrowser, browserPath } from "./host-install";
 import { browsers, parseBrowser, type BrowserId } from "../../../../packages/contracts/src/compatibility";
@@ -78,6 +80,7 @@ async function boot(): Promise<void> {
   });
   let voice: Voice;
   let localSpeechWorker: LocalSpeechWorker;
+  let modelManager: ModelManager | null = null;
   let speechPreview: SpeechPreview;
   let handsfree: Handsfree;
   let visual: VisualController;
@@ -125,14 +128,19 @@ async function boot(): Promise<void> {
   const providerStore = new ProviderStore(app.getPath("userData"), safeStorage);
   const speechActivation = new SpeechActivation(() => providerStore.settings.speechProvider);
   const shortcuts = new WorkflowShortcuts(app.getPath("userData"), safeStorage);
-  localSpeechWorker = new LocalSpeechWorker();
+  localSpeechWorker = new LocalSpeechWorker({
+    resolveSessionPaths: () => {
+      if (!modelManager) throw new ModelManagerError("model_storage_unavailable");
+      return modelManager.resolveSpeechPaths();
+    }
+  });
   const evaluation = new EvaluationStore(app.getPath("userData"));
   const managed = new ManagedClient(app.getPath("userData"), safeStorage, !app.isPackaged, () => setupSend());
   let workflow: WorkflowController;
   let browser: BrowserController;
   let desktop: DesktopController;
   let utteranceBinding: string | null = null;
-  const setupState = (): SetupState => ({ speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state });
+  const setupState = (): SetupState => ({ speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: modelManager?.currentStatus() ?? { id: "cohere-transcribe-2-nano-q5_k_m", state: "missing" as const, expectedBytes: 385788960 }, settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state });
   const setupSend = (): void => {
     if (quitting) return;
     if (voice && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("setup:state", setupState());
@@ -141,6 +149,33 @@ async function boot(): Promise<void> {
   speechPreview = new SpeechPreview(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
     partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
   voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker);
+  modelManager = new ModelManager({
+    packaged: app.isPackaged,
+    appRoot: resolve(__dirname, ".."),
+    ...(app.isPackaged ? { resourcesRoot: process.resourcesPath } : {}),
+    argv: process.argv,
+    env: process.env,
+    allowDevFallback: !app.isPackaged,
+    hooks: {
+      // Serialized mutation boundary: invalidate any pending activation,
+      // stop executors, cancel an active inference, then dispose the model in
+      // the existing worker without terminally shutting it down. If the worker
+      // cannot confirm disposal/exit, fail closed before any file mutation.
+      beforeMutation: async () => {
+        speechActivation.invalidate();
+        stopAll();
+        try {
+          await releaseSpeechWorkerForMutation(localSpeechWorker);
+        } catch (error) {
+          if (error instanceof ModelManagerError) throw error;
+          throw new ModelManagerError("model_worker_unconfirmed");
+        }
+      },
+      afterMutation: () => { setupSend(); },
+      onStatusChange: () => { setupSend(); }
+    }
+  });
+  await modelManager.initialize();
   const chrome = new ChromeBridge(providerStore, setupSend);
   browser = new BrowserController(chrome, providerStore, setupSend, managed);
   workflow = new WorkflowController(chrome, setupSend);
@@ -245,6 +280,9 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:begin", event => { guard(event); manual(); speechActivation.invalidate(); microphoneOwner = "settings"; utteranceBinding = desktop.bindingId ?? browser.bindingId; return voice.begin(); });
   ipcMain.on("setup:voice-frame", (event, id: unknown, sequence: unknown, pcm: unknown) => { try { guard(event); } catch { return; } if (microphoneOwner === "settings") voice.frame(id, sequence, pcm); });
   ipcMain.handle("setup:check-local-model", event => { guard(event); manual(); voice.checkLocalModel(); });
+  // Guarded WP 11.5 model IPC: validated sender, validated component-id input only,
+  // stable error IDs, and no paths, URLs or raw network errors in responses.
+  registerModelIpc(ipcMain, event => guard(event as IpcMainEvent | IpcMainInvokeEvent), () => modelManager);
   ipcMain.handle("setup:visual-permission", (event, value: unknown) => { guard(event); if (value === false) stopAll(); else manual(); visual.permission(value); });
   ipcMain.handle("setup:visual-find", (event, query: unknown) => { guard(event); manual(); browser.stop(); voice.cancel(); return visual.find(query); });
   ipcMain.handle("setup:visual-highlight", (event, id: unknown) => { guard(event); manual(); return visual.highlight(id); });
@@ -370,6 +408,7 @@ async function boot(): Promise<void> {
         : code === "prepare_editor" ? "Prepare Notepad in Settings first."
         : code === "computer_setup_required" ? idleNotice()
         : code === "cohere_nano_unavailable" ? "Local Cohere speech is unavailable. Check the installed local speech runtime in Settings."
+        : /^model_(missing|corrupt|bundled_corrupt|checksum_mismatch|size_mismatch|download_failed|download_timeout|network_error|disk_space_insufficient|runtime_missing|runtime_incompatible|runtime_integrity_failed|storage_unavailable|busy|cancelled|unsupported_platform|worker_unconfirmed)$/.test(code) ? "Local Cohere speech is unavailable. Install or repair the local model in Settings."
         : /local_asr|local_model|english_model/.test(code) ? "Connect Gemini in Settings, or configure local speech under Advanced settings."
         : /key/.test(code) ? "Connect Gemini in Settings to use your voice."
         : /managed/.test(code) ? "Sign in to managed AI or choose another speech provider in Settings."
@@ -451,6 +490,7 @@ async function boot(): Promise<void> {
       try {
         quitting = true;
         stopAll();
+        await modelManager?.cancelAndWait().catch(() => {});
         await localSpeechWorker?.shutdown();
         chrome.close();
         desktop.close();

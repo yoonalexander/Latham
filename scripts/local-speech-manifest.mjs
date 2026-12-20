@@ -43,7 +43,7 @@ export const runtime = {
   ],
   // Value-adds the binding pulls in that a shipped app must also carry.
   ffi: [
-    { name: "koffi.node", bytes: 1357312, owner: "@koromix/koffi-win32-x64" }
+    { name: "koffi.node", bytes: 1357312, sha256: "b38e460328c9aa72a59efab312cde5cc39c16fa012b62f2e52376050d52a3ff1", owner: "@koromix/koffi-win32-x64" }
   ]
 };
 

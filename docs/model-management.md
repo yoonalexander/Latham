@@ -1,7 +1,7 @@
 # Local Speech, Native Runtime & Model Management Specification
 
-**Status:** Feasibility, runtime and model selection evidenced (WP 11.1–11.2, 2026-12-12). WP 11.4 Cohere Nano speech integration complete — reviewed (`e9fb2b6`, merged 2026-12-19). **ModelManager and download/verify remain unimplemented; WP 11.5 is the next eligible work package.**  
-**Access & verification date:** December 11–12, 2026.  
+**Status:** Feasibility, runtime and model selection evidenced (WP 11.1–11.2, 2026-12-12). WP 11.4 Cohere Nano speech integration complete — reviewed (`e9fb2b6`, merged 2026-12-19). **WP 11.5 `ModelManager` implemented — awaiting review (2026-12-20): embedded pinned manifest, pinned Hugging Face Q5_K_M downloads with CDN redirect validation, resumable partials, streaming SHA-256/byte-size verification, atomic install, repair/removal, bundled-model detection, worker coordination, and guarded IPC. Q4_K_M/Q8_0 remain benchmark provenance entries, not user-selectable managed models.**
+**Access & verification date:** December 11–12, 2026.
 **Related documents:** [Phase 11 Roadmap](phase11.md), [Architecture](architecture.md), [Dependencies](dependencies.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 
 Pinned machine-readable provenance for everything below lives in [`scripts/local-speech-manifest.mjs`](../scripts/local-speech-manifest.mjs); `node scripts/setup-local-speech-runtime.mjs --verify` re-checks all 34 artifacts.
@@ -108,7 +108,7 @@ Runtime contract as actually used: `TranscribeModel.load(path, { device | backen
 
 **Clean-machine prerequisite:** the prebuilt DLLs link the Microsoft Visual C++ 2015–2022 x64 runtime (`vcruntime140.dll` ≥ 14.40 and `msvcp140.dll`). The installer must check for it and either bundle the redistributable or fail with actionable guidance; this is not optional on a fresh Windows image.
 
-**Setup and verification:** `node scripts/setup-local-speech-runtime.mjs` installs the pinned packages and models under `.test-artifacts/local-ai/` (gitignored) and writes `.test-artifacts/phase11-runtime-provenance.json`; adding `--verify` re-hashes all 34 artifacts without downloading. Production install locations are still the ModelManager paths in §4.2.
+**Setup and verification:** `node scripts/setup-local-speech-runtime.mjs` installs the pinned packages and models under `.test-artifacts/local-ai/` (gitignored) and writes `.test-artifacts/phase11-runtime-provenance.json`; adding `--verify` re-hashes all 34 artifacts without downloading. Packaged WP 11.5 production layouts resolve the bundled runtime, worker entrypoints, and FFI addon only under `resources/native/speech/`, and never fall back to `.test-artifacts/` or developer `node_modules`; downloaded Q5_K_M weights live under the `%LOCALAPPDATA%\Latham\` layout in section 4.2. Development/test mode retains explicit `.test-artifacts/local-ai/asr` resolution.
 
 ### 2.3 Persistent ASR Sidecar Lifecycle
 
@@ -167,24 +167,25 @@ Latham currently persists settings and DPAPI secrets in Electron `app.getPath("u
 
 %LOCALAPPDATA%\Latham\                # Heavy local AI assets (excluded from Roaming profile)
 ├── models\
-│   ├── cohere-transcribe-2-nano\
-│   │   └── cohere-transcribe-2.0-nano-Q5_K_M.gguf   # default; Q4_K_M fallback
-│   └── whisper\
-│       └── ggml-base.en.bin          # Optional fallback model
-├── downloads\                        # Partial `.part` files + staging during atomic install
-├── manifests\                        # Cached verified component manifest metadata
-└── cache\                            # Non-sensitive runtime preflight cache (no audio/text)
+│   └── cohere-transcribe-2-nano\
+│       └── cohere-transcribe-2.0-nano-Q5_K_M.gguf   # only managed model; Q4_K_M/Q8_0 are benchmark-only
+├── downloads\                        # `.part` files + `.part.json` identity metadata + `install.lock`
+├── manifests\                        # Reserved metadata directory (embedded manifest is authoritative)
+└── cache\                            # Verified-file identity cache (`model-verification.json`; no audio/text)
 
-<AppInstallDir>\resources\            # Read-only, installer-owned binaries & Offline bundled weights
-├── native\                           # Latham C# helpers + transcribe.cpp DLLs + Koffi
-└── bundled-models\                   # (Offline Edition only) Verified Cohere Nano GGUF + notices
+<AppInstallDir>\resources\            # Read-only packaged resources
+├── native\speech\worker\             # worker.mjs + manager.mjs (bundled entrypoints)
+├── native\speech\runtime\node_modules\  # transcribe-cpp, win32-x64-cpu-vulkan DLLs, koffi + koffi.node
+└── bundled-models\cohere-transcribe-2-nano\  # Offline Edition bundled Q5_K_M GGUF + notices (read-only)
 ```
 
-*(Note: When `LATHAM_TEST_DATA_DIR` is active in `--latham-test`, `ModelManager` redirects `%LOCALAPPDATA%\Latham\` inside the isolated test directory so tests never pollute real user storage.)*
+*(Note: When `LATHAM_TEST_DATA_DIR` is active in `--latham-test`, `ModelManager` redirects `%LOCALAPPDATA%\Latham\` inside the isolated test directory so tests never pollute real user storage. It never falls back to Roaming `%APPDATA%`; unavailable storage reports `model_storage_unavailable`.)*
 
 ### 4.3 Trusted Versioned Component Manifest
 
-**Security rule:** Never trust a SHA-256 checksum fetched from the same unauthenticated URL/mirror as the model weights. The component manifest MUST be **embedded in the signed/released application binary** (or verified against a pinned Ed25519 publisher public key already shipped in the app).
+**Security rule:** Never trust a SHA-256 checksum fetched from the same unauthenticated URL/mirror as the model weights. The component manifest is **embedded in the application at build time** and is never fetched, overridden, or edited at runtime. `scripts/generate-model-manifest.mjs` deterministically generates `packages/contracts/src/model-manifest.generated.ts` from the single source of truth `scripts/local-speech-manifest.mjs`; `--check` detects drift. `packages/contracts/src/models.ts` validates and deeply freezes the manifest at load, rejecting wrong OS/arch, pinned-source drift, non-Q5_K_M quantization, invalid/duplicate IDs or paths, unsafe relative paths (traversal, absolute/drive/UNC, ADS, control characters, Windows reserved names, trailing dots/spaces), invalid sizes (must be positive safe integers) or hashes (32-byte lowercase hex), and version/integrity mismatches. Future installer/application signing authenticates the bundle; no separate Ed25519 manifest-signature format is implemented.
+
+The generated manifest also pins the `runtime` (npm SRI entries for `transcribe-cpp@0.6.0`, `@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0`, `koffi@3.5.0`; 14 per-file runtime entries including `contract.json` and all DLLs; FFI `koffi.node`, 1,357,312 bytes, SHA-256 `b38e460328c9aa72a59efab312cde5cc39c16fa012b62f2e52376050d52a3ff1`, owned by `@koromix/koffi-win32-x64`) and one managed `asr-model` component, `cohere-transcribe-2-nano-q5_k_m`. Component entries additionally include `revision`, `sourceRepository`, `sourceFilename`, `convertedFrom`, `requiredRuntimeVersion` matching the manifest runtime, and `bundledRelativePath`. Only `Q5_K_M` is valid and managed; Q4_K_M and Q8_0 remain benchmark provenance entries, not user-selectable models.
 
 ```json
 {
@@ -200,40 +201,48 @@ Latham currently persists settings and DPAPI secrets in Electron `app.getPath("u
       "arch": "x64",
       "minRamMb": 4096,
       "requiresAvx2": true,
+      "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+      "sourceRepository": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf",
+      "sourceFilename": "cohere-transcribe-2.0-nano-Q5_K_M.gguf",
       "sources": [
         "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q5_K_M.gguf"
       ],
       "expectedBytes": 385788960,
       "sha256": "b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f",
       "license": "Apache-2.0",
+      "convertedFrom": "CohereLabs/cohere-transcribe-2.0-nano@f99c59783033a47d6258fc658ed64b6e5be9c2de",
       "requiredRuntimeVersion": "transcribe-cpp-0.6.0",
-      "installRelativePath": "models/cohere-transcribe-2-nano/cohere-transcribe-2.0-nano-Q5_K_M.gguf"
+      "installRelativePath": "models/cohere-transcribe-2-nano/cohere-transcribe-2.0-nano-Q5_K_M.gguf",
+      "bundledRelativePath": "bundled-models/cohere-transcribe-2-nano/cohere-transcribe-2.0-nano-Q5_K_M.gguf"
     }
   ]
 }
 ```
-These are the real, verified values — `sha256` and `expectedBytes` are exactly what `scripts/setup-local-speech-runtime.mjs --verify` checks on disk. Q4_K_M (`334,728,224 B`, SHA-256 `96685bb5…`) is the constrained-machine entry; Q8_0 (`527,797,280 B`, SHA-256 `2afb16bc…`) shipped no measurable accuracy gain over Q5_K_M in WP 11.2 and is therefore not the default.
+*(Component excerpt; the real generated entry lives in `packages/contracts/src/model-manifest.generated.ts` alongside the `runtime` provenance.)* These are the real, verified values — `sha256`, `expectedBytes`, and the pinned revision match `scripts/setup-local-speech-runtime.mjs --verify` on disk. Q4_K_M (`334,728,224 B`, SHA-256 `96685bb5…`) is the benchmarked constrained-machine candidate; Q8_0 (`527,797,280 B`, SHA-256 `2afb16bc…`) shipped no measurable accuracy gain over Q5_K_M in WP 11.2. No user-facing quantization choice or automatic fallback is implemented.
 
 ### 4.4 Download, Verification & Lifecycle Guarantees
 
-1. **Single-flight installation lock:** An in-process mutex + lockfile (`downloads/install.lock`) prevents concurrent conflicting downloads or partial deletes.
-2. **Pre-flight checks:** Verify OS/arch/CPU flags, `expectedBytes * 1.5` free disk space (for download + staging), and explicit user approval before opening any outbound HTTPS connection.
-3. **Strict URL allowlist:** Only HTTPS URLs matching the pinned manifest (`github.com`, `objects.githubusercontent.com`, `huggingface.co`, `cdn-lfs*.huggingface.co` via verified redirect rules). Arbitrary URLs from user input, websites, or AI models are unconditionally rejected.
-4. **Resumable bounded download:** Stream to `downloads/<id>.part` using HTTP `Range: bytes=<offset>-` when `Accept-Ranges: bytes` is supported. Track real bytes/sec and abort cleanly on user Cancel or app quit.
-5. **Cryptographic integrity check:** Compute streaming `SHA-256` over the completed `.part` file and compare constant-time against manifest `sha256` AND exact `expectedBytes`. On mismatch: **delete `.part` immediately**, log error code only, never install.
-6. **Safe extraction (if archived):** If an archive format is ever used, forbid path traversal (`..`, absolute paths, symlinks/junctions) and enforce uncompressed byte limits. Prefer single-file `.gguf` downloads to eliminate archive extraction attack surface entirely.
-7. **Atomic installation:** Move verified file (`fs.rename`) into `%LOCALAPPDATA%\Latham\models\...` only after checksum and runtime load preflight pass.
-8. **Repair & Removal:** Users can trigger **Verify / Repair** (re-hashes installed file against manifest; re-downloads if corrupted) or **Remove model** (stops ASR worker cleanly, deletes weight file, resets speech config state without deleting DPAPI keys or app blocks).
+1. **Authoritative manager and guarded IPC:** `apps/desktop/src/main/model-manager.ts` implements the single `ModelManager` owned by Electron main; `apps/desktop/src/main/model-ipc.ts` exposes only `setup:model-status`, `setup:model-install`, `setup:model-cancel`, `setup:model-repair`, and `setup:model-remove` through the existing sender guard. The renderer supplies only a component ID (never URLs, hashes, paths, runtime modules, executable definitions, or manifest overrides); unknown or unsupported IDs are rejected before filesystem/network work. Responses expose `ModelStatus`/cancel results and stable error IDs only — no absolute paths, signed CDN URLs, or raw network errors. `modelStatus` is read-only and offline (no download, repair, provider change, or directory creation); `SetupState.model` carries the current status, while onboarding/Settings UI redesign is out of scope for WP 11.5. A null manager reports `model_storage_unavailable` (cancel safely returns `{ cancelled: false }`).
+2. **Storage and preflight:** Heavy assets live under `%LOCALAPPDATA%\Latham\{models,downloads,manifests,cache}`. The isolated test root is used only when both `--latham-test` and `LATHAM_TEST_DATA_DIR` are present; otherwise storage requires an absolute `LOCALAPPDATA` and rejects when `APPDATA` resolves to the same path. There is no silent Roaming fallback; unavailable/invalid storage reports `failed` with `model_storage_unavailable`. Platform/arch must be Windows x64. Mutations verify runtime files/integrity/version compatibility and worker entrypoints, check canonical containment without string-prefix matching, and reject symlinks/junctions/reparse points along ancestors and destinations before mutation. Disk preflight runs before any network request on the destination volume and requires `ceil(remainingBytes * 1.5)` free space using validated partial progress; shortfall reports `model_disk_space_insufficient` transiently and never marks hardware/disk permanently unsupported. RAM/AVX2 remain advisory unless verified as hard requirements.
+3. **Pinned source and manual redirect validation:** Only the exact manifest URL (`https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/<40-hex-rev>/<file>.gguf`, HTTPS, no credentials/query/fragment/unexpected port) is requested. Redirects are handled manually (maximum 5) with exact CDN allowlist `cdn-lfs.huggingface.co` and `us.aws.cdn.hf.co`; loop detection, malformed locations, non-HTTPS targets, credentials, and unexpected ports are rejected before following. There are no GitHub release model assets, mirrors, or automatic fallback; signed/query-bearing CDN URLs are never logged or returned.
+4. **Resumable bounded download:** The client streams to `downloads/<componentId>.part` with `.part.json` binding component ID, revision, `expectedBytes`, and `sha256`. Resume sends HTTP `Range: bytes=<offset>-` with `Accept-Encoding: identity`; `206 Content-Range` start/total/end, declared length, and encoding are validated, a `200` restarts from zero, and `416`/inconsistent ranges are handled safely (restart once where appropriate). Streamed byte ceilings are enforced independently of `Content-Length` so oversized responses cannot pass. Bounded timeouts and classified retries apply; response bodies are cancelled and handles closed on abort. Explicit cancel, quit, or recoverable interruption preserves valid partial + metadata; invalid/oversized or metadata-mismatched partials are deleted.
+5. **Verification and atomic commit:** Streaming SHA-256 (bounded 1 MiB chunks) and exact final byte size are checked against the embedded manifest using constant-time digest comparison. Checksum/size mismatches delete the partial and never install; corrupt/oversized partials are removed. The verified file is reopened, identity-checked (size/mtime/ctime), `sync()`ed, closed, rechecked, and committed by same-volume atomic `rename` into `%LOCALAPPDATA%\Latham\models\...`; failures delete the partial rather than publishing unverified data. A verified installed model is never overwritten by an unverified file. Single-file `.gguf` only: no archive extraction surface exists.
+6. **Cancellation fencing:** Active work uses `AbortController`, an operation generation, and active-operation ownership. A final fence immediately before the atomic rename rejects stale superseded work. Cancel before commit rejects `model_cancelled` and preserves a valid complete/partial download for later resume; cancel after the commit point reports actual committed state (recomputing actual installed/missing state on fallback failures). Late completions cannot publish installed state or overwrite newer state. Quit cancels and waits, aborts in-flight requests, closes handles, preserves valid partials, releases ownership, and prevents late installation.
+7. **Single-flight lock:** Concurrent mutations share the single in-process slot or reject with `model_busy`; different attempts cannot run conflicting mutations. `downloads/install.lock` is created with atomic exclusive `wx` as a fixed 1024-byte padded JSON record containing owner token, PID/process start time, component/kind, and heartbeat. Release is owner-only. Live locks are respected; malformed, oversized, symlink, or non-file locks are rejected/handled conservatively. Stale recovery requires full stale age, checks PID-reuse/start-time evidence, quarantines and re-verifies before deletion, and cleanup cannot delete another operation's lock.
+8. **Worker coordination and runtime resolution:** `beforeMutation` invalidates pending speech activation, stops executors, and calls `releaseSpeechWorkerForMutation`, which requests/confirms cooperative unload (`unload({ terminate: false })`/cancel, confirms `loaded === false`, `waitForExit()`, and release without terminal `LocalSpeechWorker.shutdown()`). Unconfirmed termination fails closed with `model_worker_unconfirmed` before any file mutation. `resolveSpeechPaths()` runs at each speech-session boundary, rejects while a mutation is active (`model_busy`), and resolves only verified installed/bundled/dev paths plus pinned runtime paths, so a pending activation cannot revive a removed model and install→transcribe→remove→reinstall→transcribe works without restarting Latham. Packaged production uses only read-only `resources/native/speech/` resources and never `.test-artifacts` or developer `node_modules`; development/tests retain explicit `.test-artifacts/local-ai/asr` resolution.
+9. **Repair and removal semantics:** Repair verifies/reuses valid state and can resume a verified partial or re-download after corruption; corrupt installed files are replaced only by a verified file. Corrupt bundled models report an actionable local error (`model_bundled_corrupt`) without auto-download, fallback, or provider switching; bundled/missing removal rejects with `model_bundled_not_removable`/`model_missing` and never deletes bundled resources. Removing a downloaded model deletes only its installed file and associated partial/metadata while preserving selected speech provider, language, vocabulary, API credentials/DPAPI data, app blocks, and unrelated files; availability changes only. Post-commit local failures recompute actual state before rejecting.
+10. **Status, cache and limits:** `ModelState` covers `missing`, `verifying`, `installed`, `bundled`, `downloading`, `corrupt`, `failed`, `removing`, and `unsupported`; `ModelStatus` includes ID, state, expected bytes, optional source/progress, and stable error code (including `model_checksum_mismatch`, `model_size_mismatch`, `model_corrupt`, runtime, worker, disk, network, busy, cancelled, and IO classes). Status is read-only/offline and never reports unverified models ready. A verified-file identity cache (`cache/model-verification.json`, keyed by source/component/normalized path with size/mtime/ctime/SHA-256) avoids rehashing unchanged files, invalidates on file/identity/containment changes, rejects symlinked/out-of-root/invalid cache files, and writes via unique `wx` temp + sync/close + rename (latching off on failure). Status does not create storage/cache directories; when the cache directory already exists, a status read may refresh cached identities. Unsafe containment is reported conservatively as `corrupt`/`model_corrupt` or `failed`/`model_io_error`. Same-user-process limits: lock/cache/rename containment is best-effort against a hostile process running concurrently as the same Windows user; OS-level isolation between same-user processes is out of scope (see [Threat Model](threat-model.md)). No automatic downloads, cloud fallback, or provider rewrites occur.
 
 ---
 
 ## 5. Zero-Cost Model Distribution Strategy
 
-| Aspect | Primary: GitHub Releases (Model Asset Tag) | Mirror: Hugging Face Hub (Pinned Revision) | Analysis |
-|---|---|---|---|
-| **Cost** | $0 (requires public repo) | $0 (public Hub repository) | Meets $0 infrastructure constraint |
-| **File size limit** | 2 GB per file | > 50 GB (LFS/Xet) | Cohere Nano Q8_0 (~528 MB) fits well under 2 GB |
-| **Revision pinning** | Immutable release tag URL | Immutable 40-char Git commit SHA URL | Never use mutable `/resolve/main/` URLs |
-| **HTTP Range / Resume** | Supported via CDN | Supported (`Range` requests) | Supports interrupted download resume |
-| **Rate limits & risks** | Subject to GitHub abuse/bandwidth terms if massive viral scale occurs | Anonymous IP limit (~3,000 `/resolve/` reqs / 5 min / IP); shared NAT/corporate IPs can hit HTTP 429 | Single-connection download avoids multi-range 429 spikes; dual-source manifest provides automatic fallback if one host throttles |
-| **Provenance trust** | **Highest** if Latham converts & signs directly from `CohereLabs/cohere-transcribe-2.0-nano` | Community GGUFs (`cstr`, `handy-computer`) require conversion verification | **Rule:** Reproduce GGUF conversion from official Cohere safetensors in CI/build, verify WER parity against Python `transformers`, and pin exact SHA-256 |
+| Aspect | Current policy: Hugging Face Hub (Pinned Revision) | Analysis |
+|---|---|---|
+| **Primary source** | `handy-computer/cohere-transcribe-2.0-nano-gguf` at pinned commit `e964315c3683c5c767418452ccce0819f455ac11`, file `cohere-transcribe-2.0-nano-Q5_K_M.gguf` via `/resolve/<revision>/<file>` | Single managed Q5_K_M model (~386 MB); GitHub release model assets, mirrors, arbitrary repositories, mutable refs, and automatic fallback are rejected |
+| **Cost** | $0 (public Hub repository) | Meets $0 infrastructure constraint |
+| **Revision pinning** | Immutable 40-char Git commit URL enforced by manifest validation | Never use mutable `/resolve/main/` URLs |
+| **Redirect handling** | Manual, validated redirects to `cdn-lfs.huggingface.co` / `us.aws.cdn.hf.co` only (max 5, loop detection) | Host/credentials/port/scheme/location violations are rejected before following |
+| **HTTP Range / Resume** | Supported (`Range` requests, `Accept-Encoding: identity`) | Single-stream resume; 200 restarts from zero; 416/inconsistent ranges handled safely |
+| **Rate limits & risks** | Anonymous IP limit (~3,000 `/resolve/` reqs / 5 min / IP); shared NAT/corporate IPs can hit HTTP 429 | Single-stream download with bounded retries/backoff; no mirror or automatic fallback. 429/resource limits remain a residual risk. |
+| **Provenance trust** | Manifest pins repository, revision, filename, exact byte size, and SHA-256; conversion provenance recorded (`CohereLabs/cohere-transcribe-2.0-nano@f99c5978…`) | Reproduce GGUF conversion from official safetensors, verify WER parity, and pin exact size + SHA-256; manifest is generated deterministically and embedded at build time |

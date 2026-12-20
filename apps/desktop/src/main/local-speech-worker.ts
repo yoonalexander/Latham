@@ -19,6 +19,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { requireSpeechEnergy } from "../../../../packages/speech/src/providers";
+import type { ModelRuntimePaths } from "./model-manager";
 
 // protocol.mjs is untyped ESM; the bounds it exports are the single source of
 // truth for audio framing and are mirrored here for fast client-side rejection.
@@ -71,7 +72,7 @@ export interface SpeechWorkerManager {
   readonly pid: number | null;
   readonly loads: number;
   readonly lastError: string | null;
-  warm(): Promise<{ loadMs: number; reused?: boolean }>;
+  warm(overrides?: { modelPath?: string; modulePath?: string }): Promise<{ loadMs: number; reused?: boolean }>;
   transcribe(
     pcm: Uint8Array,
     options?: { language?: string; style?: string; timeoutMs?: number },
@@ -81,6 +82,7 @@ export interface SpeechWorkerManager {
   stats(): Promise<{ loaded: boolean }>;
   dispose(): Promise<void>;
   kill(): void;
+  waitForExit?(): Promise<{ exited: boolean; ms: number | null }>;
 }
 
 type ManagerConstructor = new (options: Record<string, unknown>) => SpeechWorkerManager;
@@ -100,8 +102,10 @@ export class LocalSpeechWorker {
   #turnCounter = 0;
   #generation = 0;
   #activeTurnId: string | null = null;
+  #resolveSessionPaths: (() => Promise<ModelRuntimePaths>) | null;
   readonly options: {
     workerPath: string;
+    managerPath: string;
     modelPath: string;
     modulePath: string;
     device: string;
@@ -115,6 +119,7 @@ export class LocalSpeechWorker {
   constructor(
     options: Partial<{
       workerPath: string;
+      managerPath: string;
       modelPath: string;
       modulePath: string;
       device: string;
@@ -123,14 +128,17 @@ export class LocalSpeechWorker {
       cancelFenceMs: number;
       inferenceTimeoutMs: number;
       loadTimeoutMs: number;
+      resolveSessionPaths: () => Promise<ModelRuntimePaths>;
     }> = {},
     managerFactory: (
       options: Record<string, unknown>,
     ) => Promise<SpeechWorkerManager> = LocalSpeechWorker.#createManager,
   ) {
     const root = repoRoot();
+    this.#resolveSessionPaths = options.resolveSessionPaths ?? null;
     this.options = {
       workerPath: options.workerPath ?? resolve(root, WORKER_SOURCE),
+      managerPath: options.managerPath ?? resolve(root, MANAGER_SOURCE),
       modelPath:
         options.modelPath ??
         resolve(root, ".test-artifacts", "local-ai", "asr", "models", "cohere-transcribe-2.0-nano-Q5_K_M.gguf"),
@@ -188,7 +196,7 @@ export class LocalSpeechWorker {
   // proceed. If disposal races initialization, the newly created manager is
   // disposed and initialization fails with worker_disposed instead of
   // resurrecting a worker after shutdown.
-  async #ensureManager(): Promise<SpeechWorkerManager> {
+  async #ensureManager(runtimePaths?: ModelRuntimePaths): Promise<SpeechWorkerManager> {
     if (this.#manager) return this.#manager;
     if (this.#initPromise) return this.#initPromise;
     let initResolve!: (manager: SpeechWorkerManager) => void;
@@ -201,7 +209,10 @@ export class LocalSpeechWorker {
     this.#initReject = initReject;
     void (async () => {
       try {
-        const manager = await this.#managerFactory(this.options);
+        const managerOptions = runtimePaths
+          ? { ...this.options, workerPath: runtimePaths.workerPath, managerPath: runtimePaths.managerPath }
+          : this.options;
+        const manager = await this.#managerFactory(managerOptions);
         if (this.#disposed) {
           await manager.dispose().catch(() => {});
           throw new Error("worker_disposed");
@@ -235,9 +246,28 @@ export class LocalSpeechWorker {
   // auto-retried.
   async warm(): Promise<{ loadMs: number; reused: boolean }> {
     if (this.#disposed) throw new Error("worker_disposed");
-    if (this.state === "warm") return { loadMs: 0, reused: true };
-    const manager = await this.#ensureManager();
-    const result = await manager.warm();
+    if (!this.#resolveSessionPaths && this.state === "warm") return { loadMs: 0, reused: true };
+    // Resolve the verified model/runtime at each session boundary when a
+    // ModelManager resolver is supplied. A missing/corrupt model or busy
+    // mutation fails here before any worker process is spawned.
+    const runtimePaths = this.#resolveSessionPaths ? await this.#resolveSessionPaths() : null;
+    if (this.#disposed) throw new Error("worker_disposed");
+    const manager = await this.#ensureManager(runtimePaths ?? undefined);
+    let result: { loadMs: number; reused?: boolean };
+    if (runtimePaths) {
+      try {
+        result = await manager.warm({ modelPath: runtimePaths.modelPath, modulePath: runtimePaths.modulePath });
+      } catch (error) {
+        // The installed model changed on disk while a previous model stayed
+        // resident. Dispose it cooperatively in the same worker process and
+        // load the newly resolved verified file; never fall back silently.
+        if ((error as Error).message !== "model_changed") throw error;
+        await manager.unload({ terminate: false });
+        result = await manager.warm({ modelPath: runtimePaths.modelPath, modulePath: runtimePaths.modulePath });
+      }
+    } else {
+      result = await manager.warm();
+    }
     return { loadMs: result.loadMs, reused: Boolean(result.reused) };
   }
 
@@ -354,18 +384,27 @@ export class LocalSpeechWorker {
   }
 
   // Disposes the model. terminate: true ends the process; false keeps it.
+  // Never creates a manager (and therefore never resolves/spawns a worker)
+  // just to unload: packaged production must not touch dev manager paths.
   async unload(options: { terminate?: boolean } = {}): Promise<{ terminated: boolean }> {
     if (this.#disposed) return { terminated: false };
-    const manager = await this.#ensureManager();
+    const manager = this.#manager;
     if (!manager) return { terminated: false };
     return manager.unload(options);
   }
 
   async stats(): Promise<{ loaded: boolean }> {
     if (this.#disposed) return { loaded: false };
-    const manager = await this.#ensureManager();
+    const manager = this.#manager;
     if (!manager) return { loaded: false };
     return manager.stats();
+  }
+
+  // Confirms whether the most recently hard-killed child actually exited.
+  async waitForExit(): Promise<{ exited: boolean; ms: number | null }> {
+    const manager = this.#manager;
+    if (!manager?.waitForExit) return { exited: true, ms: null };
+    return manager.waitForExit();
   }
 
   // Terminal and idempotent disposal. After dispose() the worker cannot be
@@ -418,10 +457,42 @@ export class LocalSpeechWorker {
   // ---- factory ----
 
   static async #createManager(options: Record<string, unknown>): Promise<SpeechWorkerManager> {
-    const managerPath = resolve(repoRoot(), MANAGER_SOURCE);
+    const managerPath = typeof options.managerPath === "string" && options.managerPath.length > 0
+      ? resolve(options.managerPath)
+      : resolve(repoRoot(), MANAGER_SOURCE);
     const module = (await import(pathToFileURL(managerPath).href)) as {
       LocalSpeechWorker: ManagerConstructor;
     };
     return new module.LocalSpeechWorker(options);
   }
+}
+
+// Mutation boundary for ModelManager install/repair/remove. Cancels any
+// in-flight inference, cooperatively unloads the model while keeping the child
+// process resident for the next warm, and fails closed unless the worker
+// confirms it is quiescent (and that any hard kill it issued actually exited).
+// Never used by routine transcription; terminal shutdown() remains reserved for
+// application quit/disposal.
+export async function releaseSpeechWorkerForMutation(worker: Pick<
+  LocalSpeechWorker,
+  "cancel" | "unload" | "waitForExit" | "loaded"
+>): Promise<void> {
+  let cancelled: SpeechCancelResult;
+  let unloaded: { terminated: boolean };
+  try {
+    cancelled = await worker.cancel("model_mutation");
+    unloaded = await worker.unload({ terminate: false });
+  } catch {
+    throw new Error("model_worker_unconfirmed");
+  }
+  if (cancelled.killed || unloaded.terminated) {
+    let exit: { exited: boolean; ms: number | null };
+    try {
+      exit = await worker.waitForExit();
+    } catch {
+      throw new Error("model_worker_unconfirmed");
+    }
+    if (!exit?.exited) throw new Error("model_worker_unconfirmed");
+  }
+  if (worker.loaded) throw new Error("model_worker_unconfirmed");
 }

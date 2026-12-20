@@ -71,6 +71,8 @@ export class LocalSpeechWorker {
   // Monotonic hard-kill exit confirmation for the most recently terminated
   // child process. Used by the cancellation benchmark; no OS authority surface.
   #lastHardKill = null;
+  #loadedModelPath = null;
+  #loadedModulePath = null;
 
   constructor(options = {}) {
     this.#options = { ...defaultOptions, ...options };
@@ -89,9 +91,16 @@ export class LocalSpeechWorker {
   get uptimeMs() { return this.#startedAt ? Date.now() - this.#startedAt : 0; }
   get warmSinceMs() { return this.#warmAt ? Date.now() - this.#warmAt : 0; }
 
-  // Spawns and loads the model. Idempotent while warm or loading.
-  async warm() {
-    if (this.#state === States.warm) return { loadMs: 0, reused: true, device: null };
+  // Spawns and loads the model. Idempotent while warm or loading. Optional
+  // `modelPath`/`modulePath` overrides let the main process bind a newly
+  // resolved model from the ModelManager without respawning the worker child.
+  async warm(overrides = {}) {
+    const modelPath = typeof overrides.modelPath === "string" ? resolve(overrides.modelPath) : this.#options.modelPath;
+    const modulePath = typeof overrides.modulePath === "string" ? resolve(overrides.modulePath) : this.#options.modulePath;
+    if (this.#state === States.warm) {
+      if (modelPath !== this.#loadedModelPath || modulePath !== this.#loadedModulePath) throw new Error("model_changed");
+      return { loadMs: 0, reused: true, device: null };
+    }
     if (this.#state === States.loading && this.#warmPromise) return this.#warmPromise;
     if (this.#state === States.dead) {
       this.#state = States.stopped;
@@ -102,13 +111,15 @@ export class LocalSpeechWorker {
     this.#state = States.loading;
     this.#warmPromise = this.#request({
       t: "init",
-      modelPath: this.#options.modelPath,
-      modulePath: this.#options.modulePath,
+      modelPath,
+      modulePath,
       device: this.#options.device,
       threads: this.#options.threads
     }, this.#options.loadTimeoutMs)
       .then(message => {
         this.#state = States.warm;
+        this.#loadedModelPath = modelPath;
+        this.#loadedModulePath = modulePath;
         this.#warmAt = Date.now();
         this.#loads += 1;
         this.#armIdleTimer();
@@ -118,9 +129,12 @@ export class LocalSpeechWorker {
         this.#lastError = error.message;
         // A cancellation is a state change the caller asked for, not a crash.
         // Any other load failure leaves the worker dead until warm() is retried.
+        // If cancellation already moved us out of loading (hard kill to
+        // stopped), the rejection that follows must not overwrite that state
+        // with dead.
         if (error.message === "cancelled") {
           if (this.#state === States.loading) this.#hardKill(States.stopped);
-        } else {
+        } else if (this.#state === States.loading) {
           this.#hardKill(States.dead);
         }
         throw error;
@@ -262,17 +276,16 @@ export class LocalSpeechWorker {
 
   // Disposes the model. `terminate: true` ends the process, reclaiming the Koffi
   // and DLL pages plus the Node heap. `terminate: false` disposes the model but
-  // keeps the process, so a later warm() reloads the GGUF without a respawn. The
-  // lifecycle experiment measures both; the default is configuration, not a
-  // premature decision.
+  // keeps the process, so a later warm() reloads the GGUF without a respawn.
   async unload({ terminate = this.#options.terminateOnIdleUnload } = {}) {
     this.#clearIdleTimer();
     if (!this.#child) { this.#state = States.stopped; return { terminated: false }; }
-    if (this.#state === States.stopped) { this.#hardKill(States.stopped); return { terminated: true }; }
     if (terminate) {
       this.#hardKill(States.stopped);
       return { terminated: true };
     }
+    // Already cooperatively unloaded: keep the resident process for the next warm.
+    if (this.#state === States.stopped) return { terminated: false };
     try {
       await this.#request({ t: "unload" }, 10_000);
     } catch {
@@ -281,6 +294,8 @@ export class LocalSpeechWorker {
     }
     // Cooperative disposal succeeded: the model is gone, the process stays.
     this.#state = States.stopped;
+    this.#loadedModelPath = null;
+    this.#loadedModulePath = null;
     this.#warmAt = 0;
     this.#rejectAll("worker_stopped");
     return { terminated: false };
@@ -348,6 +363,8 @@ export class LocalSpeechWorker {
   #hardKill(nextState) {
     const child = this.#child;
     this.#child = null;
+    this.#loadedModelPath = null;
+    this.#loadedModulePath = null;
     this.#generation += 1;
     this.#clearIdleTimer();
     this.#activeTurn = null;
@@ -372,7 +389,9 @@ export class LocalSpeechWorker {
       try { child.kill("SIGKILL"); } catch { /* already gone */ }
       return killedAt;
     } else {
-      this.#lastHardKill = { pid: null, exitPromise: Promise.resolve({ exited: true, ms: 0 }) };
+      // No child existed to kill: preserve the most recent real hard-kill exit
+      // confirmation rather than overwriting it with a synthetic success. A
+      // timeout followed by a failed unload must still report unconfirmed exit.
       return performance.now();
     }
   }

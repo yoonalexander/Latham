@@ -8,6 +8,7 @@ import type { VisualState, VisualRoute } from "./visual";
 import type { WorkflowState, WorkflowGoal, WorkflowShortcut } from "./workflow";
 import type { ManagedState } from "./managed";
 import type { BrowserId, Trial } from "./compatibility";
+import type { ModelStatus } from "./models";
 
 import { siteForPage } from "./sites";
 export { sites } from "./sites";
@@ -66,6 +67,7 @@ export type SetupState = {
   shortcutStorageAvailable: boolean;
   shortcutStorageLocked: boolean;
   localModel: string;
+  model: ModelStatus;
   settings: ProviderSettings; keyStored: boolean; vaultAvailable: boolean;
   voice: "idle" | "recording" | "transcribing" | "testing"; transcript: string; error: string; notice: string;
   chromeConnected: boolean; chromeActive: boolean; chromeFenceConfirmed: boolean; chromeNeedsReview: boolean; chromeResult: string; extensionId: string;
@@ -103,6 +105,11 @@ export interface SetupBridge {
   handsfreeFrame(id: string, sequence: number, pcm: ArrayBuffer): void;
   handsfreeFailure(id: string): Promise<void>;
   checkLocalModel(): Promise<void>;
+  modelStatus(componentId?: string): Promise<ModelStatus>;
+  modelInstall(componentId: string): Promise<ModelStatus>;
+  modelCancel(): Promise<{ cancelled: boolean }>;
+  modelRepair(componentId: string): Promise<ModelStatus>;
+  modelRemove(componentId: string): Promise<ModelStatus>;
   visualPermission(allowed: boolean): Promise<void>;
   visualFind(query: { text: string; route: VisualRoute; model: string }): Promise<void>;
   visualHighlight(id: string): Promise<void>;
