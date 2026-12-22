@@ -1,0 +1,30 @@
+# Application and native code plus executable tests. Build and evaluation
+# scripts, fixture implementations and prose are better read directly.
+docs/
+scripts/
+tests/fixtures/
+*.md
+*.json
+*.html
+*.css
+*.config.ts
+*.generated.*
+*.d.ts
+node_modules/
+dist/
+bin/
+obj/
+coverage/
+.test-artifacts/
+test-results/
+playwright-report/
+.npm-cache/
+.cache/
+.vs/
+graphify-out/
+.env*
+*.pem
+*.key
+*.pfx
+*credentials*
+*.secret.*

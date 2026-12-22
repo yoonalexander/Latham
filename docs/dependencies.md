@@ -1,5 +1,9 @@
 # Dependency provenance
 
+[Graphify](https://github.com/Graphify-Labs/graphify) (`graphifyy` 0.9.132,
+existing user-level uv tool) provides optional local AST navigation for coding
+agents. Its Codex skill and ignored graph stay outside application packages.
+
 Direct npm dependencies, resolved in package-lock.json. Versions and license
 labels below were read from the installed package manifests.
 

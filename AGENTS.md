@@ -46,6 +46,12 @@ Native integration tests require an interactive Windows desktop and run serially
 - Escalate architectural conflicts rather than silently overriding approved decisions.
 - Remain within the approved $0 additional budget.
 
+## Local code navigation
+
+Agents and subagents should prefer Graphify before broad searches for architecture, symbols, dependencies and change impact. Skip it for localized work. From this worktree's root, run `graphify update .` before first use, after branch switches or relevant edits (including uncommitted changes), and whenever freshness is uncertain. It checks the source manifest incrementally. Reuse unchanged results across queries and agents. Never copy graphs between worktrees. If off PATH, use `& "$HOME\.local\bin\graphify.exe"`.
+
+Prefer `graphify path A B` for traces. For discovery use `graphify query "symbol" --depth 1 --budget 500` (soft limit). Read only needed snippets and verify against source before editing. Fall back to targeted search for gaps, errors or cheaper lookups. Avoid loading graph.json or GRAPH_REPORT.md wholesale, semantic extraction, forced rebuilds and extra agents for discovery.
+
 ## Implementation lifecycle
 
 For every assigned task:
