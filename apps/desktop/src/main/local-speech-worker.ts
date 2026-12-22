@@ -101,6 +101,18 @@ export class LocalSpeechWorker {
   #cancelPromise: Promise<SpeechCancelResult> | null = null;
   #turnCounter = 0;
   #generation = 0;
+  // Lifecycle generation fences model-path resolution, manager initialization
+  // and warm-up against cancellation, disposal and model mutation. It is
+  // separate from the turn generation so ordinary turn fencing cannot make an
+  // unrelated pending initialization stale.
+  #lifecycleGeneration = 0;
+  // In-flight manager factory calls. Mutation waits for every pending
+  // initialization to settle (and stale managers to be disposed) before it
+  // allows a filesystem change.
+  #pendingInits = new Set<Promise<void>>();
+  // Exit confirmations for managers disposed while initialization was stale.
+  #pendingExitChecks: Array<Promise<{ exited: boolean; ms: number | null }>> = [];
+  #warmSerial = 0;
   #activeTurnId: string | null = null;
   #resolveSessionPaths: (() => Promise<ModelRuntimePaths>) | null;
   readonly options: {
@@ -193,10 +205,10 @@ export class LocalSpeechWorker {
   // Single-flight manager creation. Concurrent callers share one in-flight
   // initialization so a pending warm() can never spawn a duplicate worker.
   // Once settled, #initPromise is cleared so a later (re)initialization can
-  // proceed. If disposal races initialization, the newly created manager is
-  // disposed and initialization fails with worker_disposed instead of
-  // resurrecting a worker after shutdown.
-  async #ensureManager(runtimePaths?: ModelRuntimePaths): Promise<SpeechWorkerManager> {
+  // proceed. If disposal/cancellation/model mutation races initialization, the
+  // newly created manager is disposed and initialization fails closed instead
+  // of resurrecting a worker after shutdown or loading a removed model.
+  async #ensureManager(runtimePaths?: ModelRuntimePaths, lifecycle = this.#lifecycleGeneration): Promise<SpeechWorkerManager> {
     if (this.#manager) return this.#manager;
     if (this.#initPromise) return this.#initPromise;
     let initResolve!: (manager: SpeechWorkerManager) => void;
@@ -207,20 +219,23 @@ export class LocalSpeechWorker {
     });
     this.#initPromise = initPromise;
     this.#initReject = initReject;
-    void (async () => {
+    const task = (async () => {
       try {
         const managerOptions = runtimePaths
           ? { ...this.options, workerPath: runtimePaths.workerPath, managerPath: runtimePaths.managerPath }
           : this.options;
         const manager = await this.#managerFactory(managerOptions);
         if (this.#disposed) {
-          await manager.dispose().catch(() => {});
-          throw new Error("worker_disposed");
+          await this.#disposeStaleManager(manager);
+          initReject(new Error("worker_disposed"));
+          return;
         }
-        // If cancelled externally, do not adopt the new manager: dispose it
-        // and let the already-rejected initPromise propagate cancellation.
-        if (this.#initReject !== initReject) {
-          await manager.dispose().catch(() => {});
+        // Ownership fence: a cancel, unload or newer lifecycle invalidated this
+        // initialization. Dispose the stale manager before it can be adopted
+        // or spawn a worker against model files that may be removed next.
+        if (this.#initReject !== initReject || this.#lifecycleGeneration !== lifecycle) {
+          await this.#disposeStaleManager(manager);
+          initReject(new Error("cancelled"));
           return;
         }
         this.#manager = manager;
@@ -229,6 +244,8 @@ export class LocalSpeechWorker {
         initReject(error as Error);
       }
     })();
+    this.#pendingInits.add(task);
+    void task.finally(() => { this.#pendingInits.delete(task); });
     try {
       return await initPromise;
     } finally {
@@ -239,6 +256,64 @@ export class LocalSpeechWorker {
     }
   }
 
+  // Fails a pending initialization promptly and clears the single-flight slot
+  // so a later explicit activation can start a fresh manager. The underlying
+  // factory task remains tracked in #pendingInits so a stale manager is
+  // disposed before model mutation proceeds.
+  #rejectPendingInit(reason: string): void {
+    const initReject = this.#initReject;
+    this.#initReject = null;
+    this.#initPromise = null;
+    if (initReject) initReject(new Error(reason));
+  }
+
+  async #waitPendingInits(): Promise<void> {
+    while (this.#pendingInits.size > 0) {
+      await Promise.allSettled([...this.#pendingInits]);
+    }
+  }
+
+  // A manager created for an initialization that lost ownership must be
+  // disposed before model files can be mutated, and its process exit must be
+  // confirmed. A manager without waitForExit that had a process is unconfirmed
+  // (fail closed); a manager that never spawned a process has nothing to confirm.
+  async #disposeStaleManager(manager: SpeechWorkerManager): Promise<void> {
+    const hadProcess = manager.pid !== null;
+    let disposed = true;
+    try {
+      await manager.dispose();
+    } catch {
+      disposed = false;
+    }
+    if (!hadProcess) return;
+    if (!disposed || typeof manager.waitForExit !== "function") {
+      this.#pendingExitChecks.push(Promise.resolve({ exited: false, ms: null }));
+      return;
+    }
+    try {
+      const exit = await manager.waitForExit();
+      this.#pendingExitChecks.push(Promise.resolve(exit && exit.exited === true ? exit : { exited: false, ms: exit?.ms ?? null }));
+    } catch {
+      this.#pendingExitChecks.push(Promise.resolve({ exited: false, ms: null }));
+    }
+  }
+
+  // A warm-up that lost its lifecycle ownership may have loaded a model after
+  // a mutation began (for example a cooperative reload completing late). Only
+  // clean up when this is still the newest warm attempt for the same manager,
+  // so a newer activation's load is never unloaded by a stale one.
+  async #cleanupStaleWarm(manager: SpeechWorkerManager, serial: number, lifecycle: number): Promise<void> {
+    if (this.#disposed || this.#lifecycleGeneration === lifecycle) return;
+    if (this.#manager !== manager || this.#warmSerial !== serial) return;
+    try { await manager.unload({ terminate: true }); } catch { /* mutation boundary still fails closed */ }
+  }
+
+  #staleWarmError(error: unknown, lifecycle: number): Error {
+    if (this.#disposed) return new Error("worker_disposed");
+    if (this.#lifecycleGeneration !== lifecycle) return new Error("cancelled");
+    return error as Error;
+  }
+
   // Spawns and loads the model. Idempotent while warm or loading: concurrent
   // callers share the manager's own in-flight warm promise, and a warmed
   // worker is reused without reload. A dead worker is recovered by an
@@ -246,27 +321,52 @@ export class LocalSpeechWorker {
   // auto-retried.
   async warm(): Promise<{ loadMs: number; reused: boolean }> {
     if (this.#disposed) throw new Error("worker_disposed");
+    const lifecycle = this.#lifecycleGeneration;
+    const serial = ++this.#warmSerial;
     if (!this.#resolveSessionPaths && this.state === "warm") return { loadMs: 0, reused: true };
     // Resolve the verified model/runtime at each session boundary when a
     // ModelManager resolver is supplied. A missing/corrupt model or busy
-    // mutation fails here before any worker process is spawned.
+    // mutation fails here before any worker process is spawned. A mutation
+    // that begins while this resolution is pending invalidates the lifecycle:
+    // stale paths must never reach manager creation or warm-up.
     const runtimePaths = this.#resolveSessionPaths ? await this.#resolveSessionPaths() : null;
     if (this.#disposed) throw new Error("worker_disposed");
-    const manager = await this.#ensureManager(runtimePaths ?? undefined);
+    if (this.#lifecycleGeneration !== lifecycle) throw new Error("cancelled");
+    const manager = await this.#ensureManager(runtimePaths ?? undefined, lifecycle);
+    if (this.#disposed) throw new Error("worker_disposed");
+    if (this.#lifecycleGeneration !== lifecycle) {
+      await this.#cleanupStaleWarm(manager, serial, lifecycle);
+      throw new Error("cancelled");
+    }
     let result: { loadMs: number; reused?: boolean };
-    if (runtimePaths) {
-      try {
-        result = await manager.warm({ modelPath: runtimePaths.modelPath, modulePath: runtimePaths.modulePath });
-      } catch (error) {
-        // The installed model changed on disk while a previous model stayed
-        // resident. Dispose it cooperatively in the same worker process and
-        // load the newly resolved verified file; never fall back silently.
-        if ((error as Error).message !== "model_changed") throw error;
-        await manager.unload({ terminate: false });
-        result = await manager.warm({ modelPath: runtimePaths.modelPath, modulePath: runtimePaths.modulePath });
+    try {
+      if (runtimePaths) {
+        try {
+          result = await manager.warm({ modelPath: runtimePaths.modelPath, modulePath: runtimePaths.modulePath });
+        } catch (error) {
+          // The installed model changed on disk while a previous model stayed
+          // resident. Dispose it cooperatively in the same worker process and
+          // load the newly resolved verified file; never fall back silently.
+          if ((error as Error).message !== "model_changed") throw error;
+          if (this.#lifecycleGeneration !== lifecycle) throw new Error("cancelled");
+          await manager.unload({ terminate: false });
+          if (this.#lifecycleGeneration !== lifecycle) throw new Error("cancelled");
+          result = await manager.warm({ modelPath: runtimePaths.modelPath, modulePath: runtimePaths.modulePath });
+        }
+      } else {
+        result = await manager.warm();
       }
-    } else {
-      result = await manager.warm();
+    } catch (error) {
+      await this.#cleanupStaleWarm(manager, serial, lifecycle);
+      throw this.#staleWarmError(error, lifecycle);
+    }
+    if (this.#disposed) {
+      await this.#cleanupStaleWarm(manager, serial, lifecycle);
+      throw new Error("worker_disposed");
+    }
+    if (this.#lifecycleGeneration !== lifecycle) {
+      await this.#cleanupStaleWarm(manager, serial, lifecycle);
+      throw new Error("cancelled");
     }
     return { loadMs: result.loadMs, reused: Boolean(result.reused) };
   }
@@ -353,6 +453,12 @@ export class LocalSpeechWorker {
     // cancellation operation so overlapping cancels cannot interleave or
     // corrupt the active-turn state.
     if (this.#cancelPromise) {
+      // Even when sharing an in-flight cancel, model mutation must still fence
+      // pending initialization and model loads immediately.
+      if (reason === "model_mutation") {
+        this.#lifecycleGeneration += 1;
+        this.#rejectPendingInit("cancelled");
+      }
       return this.#cancelPromise;
     }
 
@@ -371,13 +477,14 @@ export class LocalSpeechWorker {
   async #performCancellation(reason: string): Promise<SpeechCancelResult> {
     this.#generation += 1;
     this.#activeTurnId = null;
+    // Model mutation is a lifecycle boundary: pending model-path resolution,
+    // manager creation and model loads must be invalidated so they can never
+    // resurrect or load a model whose files are about to change. Ordinary
+    // cancellation only rejects a pending initialization promptly.
+    if (reason === "model_mutation") this.#lifecycleGeneration += 1;
     // Reject any pending initialization so transcribe()/warm() settle
     // promptly instead of waiting for a slow model load.
-    const initReject = this.#initReject;
-    if (initReject) {
-      this.#initReject = null;
-      initReject(new Error("cancelled"));
-    }
+    if (this.#initReject) this.#rejectPendingInit("cancelled");
     const manager = this.#manager;
     if (!manager) return { rejected: 0, killed: false };
     return await manager.cancel(reason);
@@ -386,11 +493,22 @@ export class LocalSpeechWorker {
   // Disposes the model. terminate: true ends the process; false keeps it.
   // Never creates a manager (and therefore never resolves/spawns a worker)
   // just to unload: packaged production must not touch dev manager paths.
+  // With terminate: true every pending initialization is invalidated and
+  // awaited so a stale manager cannot spawn a worker before model files change.
   async unload(options: { terminate?: boolean } = {}): Promise<{ terminated: boolean }> {
     if (this.#disposed) return { terminated: false };
+    if (options.terminate) {
+      this.#lifecycleGeneration += 1;
+      this.#rejectPendingInit("cancelled");
+    }
     const manager = this.#manager;
-    if (!manager) return { terminated: false };
-    return manager.unload(options);
+    if (!manager) {
+      if (options.terminate) await this.#waitPendingInits();
+      return { terminated: false };
+    }
+    const result = await manager.unload(options);
+    if (options.terminate) await this.#waitPendingInits();
+    return result;
   }
 
   async stats(): Promise<{ loaded: boolean }> {
@@ -400,11 +518,33 @@ export class LocalSpeechWorker {
     return manager.stats();
   }
 
-  // Confirms whether the most recently hard-killed child actually exited.
+  // Confirms that no worker process remains: settles pending initialization
+  // (disposing stale managers first), then asks the manager whether its most
+  // recent hard-killed child actually exited. A manager without waitForExit
+  // or a false/absent confirmation fails closed. No manager after pending
+  // initialization settled means there is no process to confirm.
   async waitForExit(): Promise<{ exited: boolean; ms: number | null }> {
+    await this.#waitPendingInits();
+    let confirmed = true;
+    let ms: number | null = null;
+    for (const check of this.#pendingExitChecks.splice(0)) {
+      let result: { exited: boolean; ms: number | null };
+      try { result = await check; } catch { result = { exited: false, ms: null }; }
+      if (!result || result.exited !== true) confirmed = false;
+      if (result?.ms !== null && result?.ms !== undefined) ms = ms === null ? result.ms : Math.max(ms, result.ms);
+    }
     const manager = this.#manager;
-    if (!manager?.waitForExit) return { exited: true, ms: null };
-    return manager.waitForExit();
+    if (!manager) return { exited: confirmed, ms };
+    if (typeof manager.waitForExit !== "function") return { exited: false, ms };
+    let result: { exited: boolean; ms: number | null };
+    try {
+      result = await manager.waitForExit();
+    } catch {
+      return { exited: false, ms };
+    }
+    if (!result || result.exited !== true) return { exited: false, ms };
+    if (result.ms !== null && result.ms !== undefined) ms = ms === null ? result.ms : Math.max(ms, result.ms);
+    return { exited: confirmed, ms };
   }
 
   // Terminal and idempotent disposal. After dispose() the worker cannot be
@@ -415,12 +555,15 @@ export class LocalSpeechWorker {
   async dispose(): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#initPromise = null;
+    this.#lifecycleGeneration += 1;
     this.#generation += 1;
     this.#activeTurnId = null;
     const manager = this.#manager;
     this.#manager = null;
     if (manager) await manager.dispose().catch(() => {});
+    // Bounded disposal: do not wait for a slow manager factory. A pending
+    // factory completion observes #disposed and disposes its manager instead
+    // of adopting it (see #ensureManager).
   }
 
   // Bounded shutdown for application quit. Cancels any in-flight turn
@@ -434,7 +577,7 @@ export class LocalSpeechWorker {
   async shutdown(options: { shutdownTimeoutMs?: number } = {}): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#initPromise = null;
+    this.#lifecycleGeneration += 1;
     this.#generation += 1;
     this.#activeTurnId = null;
     const manager = this.#manager;
@@ -450,7 +593,10 @@ export class LocalSpeechWorker {
     }
     await manager.dispose().catch(() => {});
     // shutdownTimeoutMs is a documented upper bound the caller may enforce;
-    // the hard kill above makes cleanup deterministic and fast.
+    // the hard kill above makes cleanup deterministic and fast. Pending
+    // manager initialization is failed closed by the #disposed fence in
+    // #ensureManager (the stale manager is disposed, never adopted) without
+    // waiting on a slow factory.
     void options.shutdownTimeoutMs;
   }
 
@@ -477,22 +623,14 @@ export async function releaseSpeechWorkerForMutation(worker: Pick<
   LocalSpeechWorker,
   "cancel" | "unload" | "waitForExit" | "loaded"
 >): Promise<void> {
-  let cancelled: SpeechCancelResult;
-  let unloaded: { terminated: boolean };
+  let exit: { exited: boolean; ms: number | null };
   try {
-    cancelled = await worker.cancel("model_mutation");
-    unloaded = await worker.unload({ terminate: false });
+    await worker.cancel("model_mutation");
+    await worker.unload({ terminate: true });
+    exit = await worker.waitForExit();
   } catch {
     throw new Error("model_worker_unconfirmed");
   }
-  if (cancelled.killed || unloaded.terminated) {
-    let exit: { exited: boolean; ms: number | null };
-    try {
-      exit = await worker.waitForExit();
-    } catch {
-      throw new Error("model_worker_unconfirmed");
-    }
-    if (!exit?.exited) throw new Error("model_worker_unconfirmed");
-  }
+  if (!exit || exit.exited !== true) throw new Error("model_worker_unconfirmed");
   if (worker.loaded) throw new Error("model_worker_unconfirmed");
 }

@@ -73,6 +73,10 @@ export class LocalSpeechWorker {
   #lastHardKill = null;
   #loadedModelPath = null;
   #loadedModulePath = null;
+  // Monotonic warm ownership. Every hard kill/cancellation/unload invalidates
+  // the in-flight load so a late `ready` frame can never resurrect a model
+  // path or state after the model files were removed or replaced.
+  #warmToken = 0;
 
   constructor(options = {}) {
     this.#options = { ...defaultOptions, ...options };
@@ -108,8 +112,11 @@ export class LocalSpeechWorker {
       this.#warmPromise = null;
     }
     this.#spawn();
+    const child = this.#child;
+    const token = ++this.#warmToken;
+    const generation = this.#generation;
     this.#state = States.loading;
-    this.#warmPromise = this.#request({
+    const warmPromise = this.#request({
       t: "init",
       modelPath,
       modulePath,
@@ -117,6 +124,12 @@ export class LocalSpeechWorker {
       threads: this.#options.threads
     }, this.#options.loadTimeoutMs)
       .then(message => {
+        // Ownership fence: a cancel, hard kill, unload or newer warm owns the
+        // lifecycle now. A stale completion must never set loaded paths/state,
+        // increment loads, arm an idle timer, or report success to the caller.
+        if (generation !== this.#generation || this.#child !== child || token !== this.#warmToken || this.#state !== States.loading) {
+          throw new Error("cancelled");
+        }
         this.#state = States.warm;
         this.#loadedModelPath = modelPath;
         this.#loadedModulePath = modulePath;
@@ -126,6 +139,10 @@ export class LocalSpeechWorker {
         return { loadMs: message.loadMs, device: message.device, modelBytes: message.modelBytes, reused: false };
       })
       .catch(error => {
+        // A stale load rejection must not overwrite the newer lifecycle state.
+        if (generation !== this.#generation || this.#child !== child || token !== this.#warmToken) {
+          throw error;
+        }
         this.#lastError = error.message;
         // A cancellation is a state change the caller asked for, not a crash.
         // Any other load failure leaves the worker dead until warm() is retried.
@@ -139,7 +156,8 @@ export class LocalSpeechWorker {
         }
         throw error;
       });
-    return this.#warmPromise;
+    this.#warmPromise = warmPromise;
+    return warmPromise;
   }
 
   // One bounded utterance. Rejects with `cancelled` and can never resolve later
@@ -279,10 +297,34 @@ export class LocalSpeechWorker {
   // keeps the process, so a later warm() reloads the GGUF without a respawn.
   async unload({ terminate = this.#options.terminateOnIdleUnload } = {}) {
     this.#clearIdleTimer();
-    if (!this.#child) { this.#state = States.stopped; return { terminated: false }; }
     if (terminate) {
-      this.#hardKill(States.stopped);
-      return { terminated: true };
+      // Model mutation boundary: an existing worker process is terminated and
+      // its exit is confirmed separately through waitForExit(). Even when no
+      // child exists, clear every residual loaded path so a later warm cannot
+      // reuse a removed/replaced model.
+      if (this.#child) {
+        this.#hardKill(States.stopped);
+        return { terminated: true };
+      }
+      this.#warmToken += 1;
+      this.#generation += 1;
+      this.#state = States.stopped;
+      this.#loadedModelPath = null;
+      this.#loadedModulePath = null;
+      this.#warmAt = 0;
+      this.#warmPromise = null;
+      this.#activeTurn = null;
+      this.#activeRequestId = null;
+      this.#cancelAck = null;
+      this.#rejectAll("worker_stopped");
+      return { terminated: false };
+    }
+    if (!this.#child) {
+      this.#state = States.stopped;
+      this.#loadedModelPath = null;
+      this.#loadedModulePath = null;
+      this.#warmAt = 0;
+      return { terminated: false };
     }
     // Already cooperatively unloaded: keep the resident process for the next warm.
     if (this.#state === States.stopped) return { terminated: false };
@@ -314,12 +356,16 @@ export class LocalSpeechWorker {
     return { loaded: message.loaded, rss: message.rss, heapUsed: message.heapUsed, device: message.device, loadMs: message.loadMs, state: this.#state };
   }
 
-  // Monotonic confirmation that the most recently hard-killed child process
-  // actually exited. Resolves { exited: false, ms: null } when no hard kill
-  // has occurred; the wait itself is bounded (5 s) so callers cannot hang.
+  // Confirms that the most recently hard-killed child process actually
+  // exited. A kill is still pending until its exit event fires; once a new
+  // child is spawned the previous confirmation no longer applies. With no
+  // kill pending the answer reflects whether any child process still exists,
+  // so a caller can distinguish quiescence (no process) from an alive worker.
+  // Resolves { exited: false, ms: null } when a still-alive or never-killed
+  // child exists; the wait itself is bounded (5 s) so callers cannot hang.
   async waitForExit() {
     const last = this.#lastHardKill;
-    if (!last) return { exited: false, ms: null };
+    if (!last) return { exited: this.#child === null, ms: null };
     return last.exitPromise;
   }
 
@@ -366,6 +412,8 @@ export class LocalSpeechWorker {
     this.#loadedModelPath = null;
     this.#loadedModulePath = null;
     this.#generation += 1;
+    this.#warmToken += 1;
+    this.#warmPromise = null;
     this.#clearIdleTimer();
     this.#activeTurn = null;
     this.#activeRequestId = null;
@@ -424,6 +472,7 @@ export class LocalSpeechWorker {
       }
     });
     this.#child = child;
+    this.#lastHardKill = null;
     this.#startedAt = Date.now();
   }
 

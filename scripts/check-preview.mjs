@@ -81,6 +81,7 @@ try {
   await wait(async () => { const state = await desk.evaluate(() => window.setup.state()); return state.chromeConnected && state.chromeFenceConfirmed; });
   await desk.evaluate(() => window.setup.chromeResume()); await desk.evaluate(() => window.setup.chromeRun("new tab"));
   assert.equal((await desk.evaluate(() => window.setup.state())).chromeResult, "Verified browser result");
+  await desk.getByRole("button", { name: "Advanced settings", exact: true }).click();
   const handsfreeId = await desk.evaluate(() => window.setup.startHandsfree({ target: "chrome", wake: true }));
   for (let sequence = 0; sequence < 16; sequence++) { await desk.evaluate(({ id, sequence }) => window.setup.handsfreeFrame(id, sequence, new ArrayBuffer(4096)), { id: handsfreeId, sequence }); await new Promise(resolve => setTimeout(resolve, 128)); }
   assert.equal((await desk.evaluate(() => window.setup.state())).handsfree.phase, "armed");

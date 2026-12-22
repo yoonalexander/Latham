@@ -84,7 +84,7 @@ export class Voice {
     catch (error) { this.localModel = `Model unavailable: ${(error as Error).message}. Check the saved model/runtime and language.`; }
     this.changed();
   }
-  cancel(notify = true, clearPreview = true): void {
+  cancel(notify = true, clearPreview = true, cancelInferenceWorker = true): void {
     clearTimeout(this.recordingTimer);
     const inference = this.activeInference;
     this.activeInference = undefined;
@@ -100,8 +100,10 @@ export class Voice {
     this.activeTurnConfig = null;
     // Only an in-flight Cohere inference owns a worker cancellation request.
     // A plain idle recording reset (begin() calls cancel() to reinitialize
-    // state) must not cancel a warm worker.
-    if (inference?.provider === "cohere_nano") this.cancelWorker();
+    // state) must not cancel a warm worker. Model mutation suppresses this
+    // fire-and-forget cancel because releaseSpeechWorkerForMutation owns the
+    // serialized cancel/unload/exit-confirmation boundary.
+    if (cancelInferenceWorker && inference?.provider === "cohere_nano") this.cancelWorker();
   }
   private cancelWorker(): void {
     const worker = this.speechWorker;

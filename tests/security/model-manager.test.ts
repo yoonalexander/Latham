@@ -869,7 +869,7 @@ describe("WP 11.5 ModelManager download, verification, lifecycle and safety", ()
     expect(await readdir(outsideModels)).toEqual([]);
   });
 
-  test("cooperative worker mutation keeps the process resident across remove/reinstall and transcription", async () => {
+  test("terminating worker mutation exits the resident worker before deletion and recreates it without restart", async () => {
     const fixture = await buildFixture();
     await installReloadWorker(fixture.resources);
     let manager!: ModelManager;
@@ -905,17 +905,22 @@ describe("WP 11.5 ModelManager download, verification, lifecycle and safety", ()
       expect(pid).not.toBeNull();
       expect(wrapper.loaded).toBe(true);
 
+      // Model mutation terminates the resident worker and confirms exit before
+      // any installed file is removed: the old process is gone at return.
       expect(await manager.remove(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "missing" });
       expect(wrapper.loaded).toBe(false);
       expect(wrapper.state).toBe("stopped");
-      expect(wrapper.pid).toBe(pid);
+      expect(wrapper.pid).toBeNull();
+      expect(await processAlive(pid!)).toBe(false);
       await expect(manager.resolveSpeechPaths()).rejects.toMatchObject({ code: "model_missing" });
       await expect(wrapper.transcribe(pcm)).rejects.toMatchObject({ message: "model_missing" });
 
+      // Reinstall loads a fresh worker process without restarting Latham.
       expect(await manager.install(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "installed" });
       const second = await wrapper.transcribe(pcm);
       expect(second.text).toContain("cohere-transcribe-2.0-nano-Q5_K_M.gguf");
-      expect(wrapper.pid).toBe(pid);
+      expect(wrapper.pid).not.toBeNull();
+      expect(wrapper.pid).not.toBe(pid);
       expect(wrapper.loads).toBe(2);
       expect(beforeMutations).toBe(3);
       expect(afterMutations).toBe(3);
@@ -956,7 +961,7 @@ describe("WP 11.5 ModelManager download, verification, lifecycle and safety", ()
     }
   });
 
-  test("releaseSpeechWorkerForMutation fails closed unless cancel, unload and exit are confirmed", async () => {
+  test("releaseSpeechWorkerForMutation fails closed unless cancel, terminate-unload and exit are confirmed", async () => {
     const calls: string[] = [];
     const base = () => ({
       loaded: false,
@@ -965,7 +970,7 @@ describe("WP 11.5 ModelManager download, verification, lifecycle and safety", ()
       waitForExit: async () => { calls.push("wait"); return { exited: true, ms: 1 }; }
     });
     await expect(releaseSpeechWorkerForMutation(base())).resolves.toBeUndefined();
-    expect(calls).toEqual(["cancel:model_mutation", "unload:false"]);
+    expect(calls).toEqual(["cancel:model_mutation", "unload:true", "wait"]);
 
     calls.length = 0;
     await expect(releaseSpeechWorkerForMutation({ ...base(), loaded: true })).rejects.toThrow("model_worker_unconfirmed");
@@ -973,12 +978,16 @@ describe("WP 11.5 ModelManager download, verification, lifecycle and safety", ()
     calls.length = 0;
     const killed = { ...base(), cancel: async () => { calls.push("cancel"); return { rejected: 1, killed: true }; }, waitForExit: async () => { calls.push("wait"); return { exited: false, ms: 10 }; } };
     await expect(releaseSpeechWorkerForMutation(killed)).rejects.toThrow("model_worker_unconfirmed");
-    expect(calls).toEqual(["cancel", "unload:false", "wait"]);
+    expect(calls).toEqual(["cancel", "unload:true", "wait"]);
 
     calls.length = 0;
     const waited = { ...base(), cancel: async () => { calls.push("cancel"); return { rejected: 1, killed: true }; }, waitForExit: async () => { calls.push("wait"); return { exited: true, ms: 5 }; } };
     await expect(releaseSpeechWorkerForMutation(waited)).resolves.toBeUndefined();
-    expect(calls).toEqual(["cancel", "unload:false", "wait"]);
+    expect(calls).toEqual(["cancel", "unload:true", "wait"]);
+
+    // Missing waitForExit must fail closed even when unload reports no termination.
+    const missingWait = { loaded: false, cancel: async () => ({ rejected: 0, killed: false }), unload: async () => ({ terminated: false }) };
+    await expect(releaseSpeechWorkerForMutation(missingWait as never)).rejects.toThrow("model_worker_unconfirmed");
 
     const cancelThrows = { ...base(), cancel: async () => { throw new Error("cancel_failed"); } };
     await expect(releaseSpeechWorkerForMutation(cancelThrows)).rejects.toThrow("model_worker_unconfirmed");
@@ -990,6 +999,15 @@ describe("WP 11.5 ModelManager download, verification, lifecycle and safety", ()
     await expect(releaseSpeechWorkerForMutation(terminatedWaitThrows)).rejects.toThrow("model_worker_unconfirmed");
   });
 });
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function encodeLockRecord(overrides: Record<string, unknown> = {}): string {
   const now = Date.now();

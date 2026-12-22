@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { join, resolve } from "node:path";
 import { parseSettings, parseBounds, type DesktopState } from "@latham/contracts";
+import type { ModelStatus } from "../../../../packages/contracts/src/models";
 import { Controller } from "@latham/core";
 import { LocalFixtureExecutor } from "./fixture-executor";
 import { Storage } from "./storage";
@@ -36,6 +37,7 @@ import { finishSettingsTranscription } from "./settings-transcription";
 import { ControlHold, watchControl } from "./control-hold";
 import { Computer, WindowsComputer, computerDecision } from "./computer";
 import { SpeechPreview, createLiveSpeech } from "./speech-preview";
+import { StartupGate, setupModelStatus } from "./startup-gate";
 
 protocol.registerSchemesAsPrivileged([{ scheme: "latham", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 app.setName("Latham");
@@ -81,6 +83,12 @@ async function boot(): Promise<void> {
   let voice: Voice;
   let localSpeechWorker: LocalSpeechWorker;
   let modelManager: ModelManager | null = null;
+  let initialModelStatus: ModelStatus | null = null;
+  // Controllers referenced by setupState() are constructed before this gate is
+  // marked ready; callbacks fired during ModelManager.initialize() cannot touch
+  // uninitialized controllers. See StartupGate.
+  const startupGate = new StartupGate();
+  let mutationStopping = false;
   let speechPreview: SpeechPreview;
   let handsfree: Handsfree;
   let visual: VisualController;
@@ -140,42 +148,27 @@ async function boot(): Promise<void> {
   let browser: BrowserController;
   let desktop: DesktopController;
   let utteranceBinding: string | null = null;
-  const setupState = (): SetupState => ({ speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: modelManager?.currentStatus() ?? { id: "cohere-transcribe-2-nano-q5_k_m", state: "missing" as const, expectedBytes: 385788960 }, settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state });
+  const setupState = (): SetupState => {
+    if (!startupGate.ready) throw new Error("controllers_not_ready");
+    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
+  };
   const setupSend = (): void => {
     if (quitting) return;
-    if (voice && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("setup:state", setupState());
+    // No dispatch until every controller setupState() reads exists. Callbacks
+    // fired while boot() is still constructing controllers (including
+    // ModelManager status updates during initialize()) are dropped safely and
+    // the final state is emitted explicitly once initialization completes.
+    const stateToSend = startupGate.whenReady(setupState);
+    if (!stateToSend) return;
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("setup:state", stateToSend);
     companion?.send();
   };
   speechPreview = new SpeechPreview(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
     partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
   voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker);
-  modelManager = new ModelManager({
-    packaged: app.isPackaged,
-    appRoot: resolve(__dirname, ".."),
-    ...(app.isPackaged ? { resourcesRoot: process.resourcesPath } : {}),
-    argv: process.argv,
-    env: process.env,
-    allowDevFallback: !app.isPackaged,
-    hooks: {
-      // Serialized mutation boundary: invalidate any pending activation,
-      // stop executors, cancel an active inference, then dispose the model in
-      // the existing worker without terminally shutting it down. If the worker
-      // cannot confirm disposal/exit, fail closed before any file mutation.
-      beforeMutation: async () => {
-        speechActivation.invalidate();
-        stopAll();
-        try {
-          await releaseSpeechWorkerForMutation(localSpeechWorker);
-        } catch (error) {
-          if (error instanceof ModelManagerError) throw error;
-          throw new ModelManagerError("model_worker_unconfirmed");
-        }
-      },
-      afterMutation: () => { setupSend(); },
-      onStatusChange: () => { setupSend(); }
-    }
-  });
-  await modelManager.initialize();
+  // Every controller referenced by setupState() is constructed before the
+  // startup gate is marked ready and before ModelManager.initialize() emits
+  // status callbacks. Constructors are side-effect safe (listeners are lazy).
   const chrome = new ChromeBridge(providerStore, setupSend);
   browser = new BrowserController(chrome, providerStore, setupSend, managed);
   workflow = new WorkflowController(chrome, setupSend);
@@ -186,11 +179,19 @@ async function boot(): Promise<void> {
   chrome.onRevoke = origins => origins.forEach(origin => computer.blockOrigin(origin));
   desktop.onInvalidate = () => { if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "desktop") handsfree.end("Editor binding changed. Microphone off; prepare the editor again."); };
   chrome.onInvalidate = () => { workflow.cancel("workflow_interrupted"); visual?.stop(); browser.stop(); if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "chrome") handsfree.end("Chrome context changed. Microphone off; inspect Chrome before restarting."); };
-  await chrome.start();
   const hostDirectory = join(app.getPath("userData"), "native");
   const selectedHostDirectory = () => join(hostDirectory, providerStore.browser);
   chrome.writeConfig(selectedHostDirectory());
-  const stopExecutors = (preserveSpeech = false): void => { const finalSpeech = preserveSpeech && speechPreview.state.status === "final" ? speechPreview.state.text : ""; speechActivation.invalidate(); controlHold?.event("cancel"); microphoneOwner = null; void computer.stop(true); managed.stop(); workflow.cancel(); visual?.stop(); controller.stop(); voice.cancel(); void localSpeechWorker.cancel("stop").catch(() => {}); chrome.pause(); desktop.pause(); if (finalSpeech) speechPreview.final(finalSpeech); };
+  const stopExecutors = (preserveSpeech = false): void => {
+    const finalSpeech = preserveSpeech && speechPreview.state.status === "final" ? speechPreview.state.text : "";
+    speechActivation.invalidate(); controlHold?.event("cancel"); microphoneOwner = null; void computer.stop(true); managed.stop(); workflow.cancel(); visual?.stop(); controller.stop();
+    // During model mutation the serialized releaseSpeechWorkerForMutation()
+    // owns cancellation; overlapping fire-and-forget "stop" cancels would race
+    // the mutation's cancel("model_mutation") and unload/exit confirmation.
+    if (mutationStopping) voice.cancel(false, true, false); else voice.cancel();
+    if (!mutationStopping) void localSpeechWorker.cancel("stop").catch(() => {});
+    chrome.pause(); desktop.pause(); if (finalSpeech) speechPreview.final(finalSpeech);
+  };
   handsfree = new Handsfree(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe")), {
     available: target => target === "computer" ? computer.ready || (computer.active && computer.state.allowed && computer.state.fenceConfirmed) : target === "chrome" ? chrome.connected && chrome.active && !chrome.needsReview : desktop.state.active && desktop.state.bound && !desktop.state.needsReview,
     transcribe: async pcm => { utteranceBinding = desktop.bindingId ?? browser.bindingId; const id = voice.begin(false); await voice.finish(id, pcm); if (voice.error || !voice.transcript) throw new Error("handsfree_transcription_failed"); return voice.transcript; },
@@ -205,6 +206,40 @@ async function boot(): Promise<void> {
   });
   visual = new VisualController(chrome, (image, signal) => imageOcr(join(__dirname, "native/Latham.ImageOcr.exe"), image, signal), () => providerStore.key(), setupSend);
   const stopAll = (): void => { if (handsfree.active) handsfree.end(); else stopExecutors(); };
+  modelManager = new ModelManager({
+    packaged: app.isPackaged,
+    appRoot: resolve(__dirname, ".."),
+    ...(app.isPackaged ? { resourcesRoot: process.resourcesPath } : {}),
+    argv: process.argv,
+    env: process.env,
+    allowDevFallback: !app.isPackaged,
+    hooks: {
+      // Serialized mutation boundary: invalidate any pending activation, stop
+      // executors (without racing speech cancellation), then fence/cancel the
+      // worker, terminate it, confirm exit, and fail closed before any file
+      // mutation. Terminal shutdown() remains reserved for app quit.
+      beforeMutation: async () => {
+        speechActivation.invalidate();
+        mutationStopping = true;
+        try { stopAll(); } finally { mutationStopping = false; }
+        try {
+          await releaseSpeechWorkerForMutation(localSpeechWorker);
+        } catch (error) {
+          if (error instanceof ModelManagerError) throw error;
+          throw new ModelManagerError("model_worker_unconfirmed");
+        }
+      },
+      afterMutation: () => { setupSend(); },
+      onStatusChange: () => { setupSend(); }
+    }
+  });
+  // Readiness boundary: all controllers exist, so callbacks during
+  // initialize() are safe. The initialize() result is the availability shown
+  // in SetupState and is emitted explicitly once initialization finishes.
+  startupGate.markReady();
+  initialModelStatus = await modelManager.initialize();
+  setupSend();
+  await chrome.start();
   const recoverWindow = (): void => {
     if (win.isDestroyed() || quitting) return;
     const areas = workAreas(), bounds = fitWindow(win.getBounds(), areas);
