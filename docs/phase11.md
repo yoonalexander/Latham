@@ -230,7 +230,7 @@
 - **Acceptance criteria:** Playwright Electron E2E tests verify Standard download flow (mocked local HTTP server), Offline skip-download flow, Cloud flow, error recovery (disk full / hash mismatch / bad key / denied mic), and returning-user direct companion launch.
 - **Required evidence:** `tests/e2e/onboarding.spec.ts` passing + inspected screenshots across 100%/150% DPI and `680x520` viewport.
 - **Known risks:** First-launch Settings window show/focus race (must preserve existing `setup:ready` + `showInactive()`/`focus()` fix).
-- **Status:** `In progress — 11.6.1 implemented, awaiting review` (onboarding contracts, validated atomic `onboarding.json` store, gating/resume/legacy migration derivation, and safe `SetupState.onboarding`; focused tests in `tests/security/onboarding.test.ts`). WP 11.6.2+ onboarding UI and integration are not authorized/started. WP 11.5 is complete — reviewed at `ef5f381`, merged to `main` 2026-12-23.
+- **Status:** `In progress — 11.6.1 implemented (R1 fail-closed migration persistence), awaiting review` (onboarding contracts, validated atomic `onboarding.json` store, gating/resume/legacy migration derivation, and safe `SetupState.onboarding`; migration eligibility retains the onboarding gate until the completion marker is persisted; focused tests in `tests/security/onboarding.test.ts`). WP 11.6.2+ onboarding UI and integration are not authorized/started. WP 11.5 is complete — reviewed at `ef5f381`, merged to `main` 2026-12-23.
 
 ### WP 11.7 — Simplified and Advanced Settings
 - **Objective:** Reorganize Settings into clean consumer-facing **General** controls and power-user **Advanced settings**, with live data-destination privacy indicators.

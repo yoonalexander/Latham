@@ -154,8 +154,10 @@ export function resolveOnboarding(
   if (!marker || marker.status === "not_started") {
     if (!inputs.agreementAccepted) return { state: safeState(persistenceError, persistenceError.length > 0), migration: null };
     if (inputs.speechReady) {
-      const migration = completedMigration();
-      return { state: stateFromMarker(migration, persistenceError), migration };
+      // A proposed migration is eligibility, not persisted completion. Keep
+      // the onboarding gate active until OnboardingStore successfully writes
+      // the completion marker; failures remain retryable.
+      return { state: inProgress("voice", true, persistenceError), migration: completedMigration() };
     }
     return { state: inProgress("voice", true, persistenceError), migration: null };
   }

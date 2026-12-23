@@ -83,13 +83,15 @@ export class OnboardingStore {
     if (this.markerUnusable) return;
     const resolution = resolveOnboarding(this.marker, inputs, { persistenceError: this.error, markerUnusable: false });
     if (!resolution.migration) return;
+    const next = resolution.migration;
     try {
-      this.write(resolution.migration);
+      this.write(next);
     } catch (error) {
+      // Keep any previous in-memory marker unchanged until persistence succeeds.
       this.error = "onboarding_persist_failed";
       return;
     }
-    this.marker = resolution.migration;
+    this.marker = next;
     this.error = "";
   }
 

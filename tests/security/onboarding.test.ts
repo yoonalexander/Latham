@@ -129,17 +129,18 @@ describe("onboarding gating, resume, and legacy derivation", () => {
     expect(resolveOnboarding(null, inputs(false, true)).migration).toBeNull();
   });
 
-  test("legacy accepted users with ready speech migrate silently to completed", () => {
+  test("eligible legacy migration retains the onboarding gate until the marker is persisted", () => {
     const resolved = resolveOnboarding(null, inputs(true, true));
     expect(resolved.state).toEqual({
-      status: "completed",
-      step: "complete",
-      outcome: "completed",
+      status: "in_progress",
+      step: "voice",
+      outcome: null,
       agreementAcknowledged: true,
-      gate: "companion",
+      gate: "onboarding",
       persistenceError: "",
       recoveryRequired: false
     });
+    expect(resolved.state.status).not.toBe("completed");
     expect(resolved.migration).toEqual(completedMarker("completed"));
     expect(parseOnboardingMarker(resolved.migration)).toEqual(resolved.migration);
   });
@@ -224,7 +225,7 @@ describe("onboarding gating, resume, and legacy derivation", () => {
       });
     }
     const notStartedLegacy = resolveOnboarding(freshMarker(), inputs(true, true));
-    expect(notStartedLegacy.state.gate).toBe("companion");
+    expect(notStartedLegacy.state).toMatchObject({ status: "in_progress", step: "voice", gate: "onboarding", outcome: null });
     expect(notStartedLegacy.migration).toEqual(completedMarker("completed"));
     expect(resolveOnboarding(freshMarker(), inputs(true, false)).state.step).toBe("voice");
   });
@@ -247,13 +248,15 @@ describe("onboarding gating, resume, and legacy derivation", () => {
     }
   });
 
-  test("non-fatal persistence errors stay recoverable without falsely clearing derived state", () => {
+  test("eligible migration with a persistence error retains the onboarding gate", () => {
     const resolved = resolveOnboarding(null, inputs(true, true), { persistenceError: "onboarding_persist_failed" });
-    expect(resolved.state).toMatchObject({
-      status: "completed",
-      step: "complete",
-      outcome: "completed",
-      gate: "companion",
+    expect(resolved.migration).toEqual(completedMarker("completed"));
+    expect(resolved.state).toEqual({
+      status: "in_progress",
+      step: "voice",
+      outcome: null,
+      agreementAcknowledged: true,
+      gate: "onboarding",
       persistenceError: "onboarding_persist_failed",
       recoveryRequired: true
     });
@@ -387,6 +390,7 @@ describe("onboarding store persistence and migration", () => {
     writeFileSync(join(path, "computer.json"), computer);
     writeFileSync(join(path, "provider-key.bin"), Buffer.from([9, 8, 7]));
     const store = new OnboardingStore(path);
+    expect(store.state(inputs(true, true))).toMatchObject({ status: "in_progress", gate: "onboarding" });
     store.refreshLegacy(inputs(true, true));
     expect(store.state(inputs(true, true))).toEqual({
       status: "completed",
@@ -423,6 +427,26 @@ describe("onboarding store persistence and migration", () => {
     expect(store.state(inputs(false, false)).status).toBe("not_started");
   });
 
+  test("previously persisted completion markers remain valid and unlock the companion gate", () => {
+    for (const outcome of ["completed", "voice_later"] as const) {
+      const path = directory();
+      const raw = JSON.stringify(completedMarker(outcome)) + "\n";
+      writeFileSync(join(path, "onboarding.json"), raw);
+      const store = new OnboardingStore(path);
+      expect(store.state(inputs(true, false))).toEqual({
+        status: "completed",
+        step: "complete",
+        outcome,
+        agreementAcknowledged: true,
+        gate: "companion",
+        persistenceError: "",
+        recoveryRequired: false
+      });
+      expect(store.state(inputs(false, false))).toMatchObject({ status: "not_started", step: "welcome", gate: "onboarding" });
+      expect(readText(path)).toBe(raw);
+    }
+  });
+
   test("completion markers missing live agreement resume setup without rewriting the marker", () => {
     const path = directory();
     const raw = JSON.stringify(completedMarker("voice_later")) + "\n";
@@ -450,8 +474,11 @@ describe("onboarding store persistence and migration", () => {
     expect(existsSync(join(path, "onboarding.json"))).toBe(false);
     expect(readText(path, "providers.json")).toBe("{\"legacy\":true}");
     expect(store.state(inputs(true, true))).toMatchObject({
-      status: "completed",
-      gate: "companion",
+      status: "in_progress",
+      step: "voice",
+      outcome: null,
+      agreementAcknowledged: true,
+      gate: "onboarding",
       persistenceError: "onboarding_persist_failed",
       recoveryRequired: true
     });
@@ -460,7 +487,15 @@ describe("onboarding store persistence and migration", () => {
     expect(store.persistenceError).toBe("");
     expect(JSON.parse(readText(path))).toEqual(completedMarker("completed"));
     expect(readText(path, "providers.json")).toBe("{\"legacy\":true}");
-    expect(store.state(inputs(true, true))).toMatchObject({ status: "completed", gate: "companion", recoveryRequired: false });
+    expect(store.state(inputs(true, true))).toEqual({
+      status: "completed",
+      step: "complete",
+      outcome: "completed",
+      agreementAcknowledged: true,
+      gate: "companion",
+      persistenceError: "",
+      recoveryRequired: false
+    });
   });
 
   test("persistence, migration, and state derivation make no network calls", () => {
