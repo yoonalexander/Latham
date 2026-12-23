@@ -73,12 +73,12 @@ export const generatedModelManifest: ModelManifest = ${JSON.stringify(manifest, 
 export async function writeModelManifest({ check = false } = {}) {
   const source = renderModelManifestSource();
   if (check) {
-    const existing = await readFile(modelManifestOutput, "utf8");
+    const existing = (await readFile(modelManifestOutput, "utf8")).replace(/\r\n/g, "\n");
     if (existing !== source) throw new Error("model_manifest_out_of_date");
     return;
   }
   let existing = null;
-  try { existing = await readFile(modelManifestOutput, "utf8"); } catch { /* first generation */ }
+  try { existing = (await readFile(modelManifestOutput, "utf8")).replace(/\r\n/g, "\n"); } catch { /* first generation */ }
   if (existing !== source) await writeFile(modelManifestOutput, source);
 }
 
