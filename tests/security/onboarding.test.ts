@@ -224,10 +224,27 @@ describe("onboarding gating, resume, and legacy derivation", () => {
         gate: "onboarding"
       });
     }
-    const notStartedLegacy = resolveOnboarding(freshMarker(), inputs(true, true));
-    expect(notStartedLegacy.state).toMatchObject({ status: "in_progress", step: "voice", gate: "onboarding", outcome: null });
-    expect(notStartedLegacy.migration).toEqual(completedMarker("completed"));
-    expect(resolveOnboarding(freshMarker(), inputs(true, false)).state.step).toBe("voice");
+    const explicitNotStarted = resolveOnboarding(freshMarker(), inputs(true, true));
+    expect(explicitNotStarted.state).toEqual({
+      status: "not_started",
+      step: "welcome",
+      outcome: null,
+      agreementAcknowledged: false,
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+    expect(explicitNotStarted.migration).toBeNull();
+    expect(resolveOnboarding(freshMarker(), inputs(true, false)).state.step).toBe("welcome");
+  });
+
+  test("explicit in-progress markers with ready speech are never migrated to completion", () => {
+    for (const step of ["welcome", "voice", "preparing", "microphone", "ready", "intelligent-control"] as const) {
+      const marker = inProgressMarker(step);
+      const resolved = resolveOnboarding(marker, inputs(true, true));
+      expect(resolved.migration).toBeNull();
+      expect(resolved.state).toMatchObject({ status: "in_progress", step, outcome: null, gate: "onboarding" });
+    }
   });
 
   test("corrupt or future markers are never treated as completed even with legacy agreement", () => {
@@ -264,7 +281,7 @@ describe("onboarding gating, resume, and legacy derivation", () => {
 });
 
 describe("onboarding store persistence and migration", () => {
-  test("fresh store exposes only the safe SetupState projection and creates no files on read", () => {
+  test("fresh store exposes only the safe SetupState projection and repeated reads create no files", () => {
     const path = directory();
     const store = new OnboardingStore(path);
     const state: SetupState["onboarding"] = store.state(inputs(false, false));
@@ -286,6 +303,18 @@ describe("onboarding store persistence and migration", () => {
       "status",
       "step"
     ]);
+    // Repeated reads, even with legacy-eligible inputs, must remain side-effect
+    // free: migration requires the explicit refreshLegacy operation.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(store.state(inputs(true, true))).toMatchObject({
+        status: "in_progress",
+        step: "voice",
+        outcome: null,
+        agreementAcknowledged: true,
+        gate: "onboarding"
+      });
+    }
+    expect(store.persistenceError).toBe("");
     expect(existsSync(join(path, "onboarding.json"))).toBe(false);
     expect(readdirSync(path)).toEqual([]);
   });
@@ -408,12 +437,12 @@ describe("onboarding store persistence and migration", () => {
     expect(readdirSync(path).sort()).toEqual(["computer.json", "onboarding.json", "provider-key.bin", "providers.json"]);
   });
 
-  test("legacy accepted users without ready speech resume at provider choice without writing a marker", () => {
+  test("initially ineligible legacy users persist progress and cannot silently complete when speech becomes ready", () => {
     const path = directory();
     writeFileSync(join(path, "providers.json"), "{\"version\":3}");
     const store = new OnboardingStore(path);
     store.refreshLegacy(inputs(true, false));
-    expect(existsSync(join(path, "onboarding.json"))).toBe(false);
+    expect(JSON.parse(readText(path))).toEqual(inProgressMarker("voice"));
     expect(readText(path, "providers.json")).toBe("{\"version\":3}");
     expect(store.state(inputs(true, false))).toEqual({
       status: "in_progress",
@@ -424,7 +453,64 @@ describe("onboarding store persistence and migration", () => {
       persistenceError: "",
       recoveryRequired: false
     });
-    expect(store.state(inputs(false, false)).status).toBe("not_started");
+    // Provider configuration arrives later and the app restarts with speech
+    // ready. The explicit progress marker must keep onboarding active.
+    const restarted = new OnboardingStore(path);
+    restarted.refreshLegacy(inputs(true, true));
+    expect(restarted.state(inputs(true, true))).toEqual({
+      status: "in_progress",
+      step: "voice",
+      outcome: null,
+      agreementAcknowledged: true,
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+    expect(JSON.parse(readText(path))).toEqual(inProgressMarker("voice"));
+    expect(readText(path, "providers.json")).toBe("{\"version\":3}");
+  });
+
+  test("fresh installs persist not_started on startup so later acceptance and speech readiness never auto-complete", () => {
+    const path = directory();
+    const store = new OnboardingStore(path);
+    store.refreshLegacy(inputs(false, false));
+    expect(JSON.parse(readText(path))).toEqual(freshMarker());
+    const restarted = new OnboardingStore(path);
+    restarted.refreshLegacy(inputs(true, true));
+    expect(restarted.state(inputs(true, true))).toEqual({
+      status: "not_started",
+      step: "welcome",
+      outcome: null,
+      agreementAcknowledged: false,
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+    expect(JSON.parse(readText(path))).toEqual(freshMarker());
+  });
+
+  test("explicit in-progress markers with ready speech stay byte-for-byte unchanged on reads and startup", () => {
+    for (const step of ["welcome", "voice", "preparing", "microphone", "ready", "intelligent-control"] as const) {
+      const path = directory();
+      const marker = inProgressMarker(step);
+      const raw = "{\n  " + JSON.stringify(marker).slice(1, -1).replaceAll(",", ",\n  ") + "\n}\n";
+      writeFileSync(join(path, "onboarding.json"), raw);
+      const store = new OnboardingStore(path);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(store.state(inputs(true, true))).toMatchObject({
+          status: "in_progress",
+          step,
+          outcome: null,
+          agreementAcknowledged: true,
+          gate: "onboarding",
+          persistenceError: "",
+          recoveryRequired: false
+        });
+      }
+      store.refreshLegacy(inputs(true, true));
+      expect(readText(path)).toBe(raw);
+      expect(existsSync(join(path, "onboarding.json.tmp"))).toBe(false);
+    }
   });
 
   test("previously persisted completion markers remain valid and unlock the companion gate", () => {
@@ -443,7 +529,17 @@ describe("onboarding store persistence and migration", () => {
         recoveryRequired: false
       });
       expect(store.state(inputs(false, false))).toMatchObject({ status: "not_started", step: "welcome", gate: "onboarding" });
+      store.refreshLegacy(inputs(true, true));
       expect(readText(path)).toBe(raw);
+      expect(store.state(inputs(true, true))).toEqual({
+        status: "completed",
+        step: "complete",
+        outcome,
+        agreementAcknowledged: true,
+        gate: "companion",
+        persistenceError: "",
+        recoveryRequired: false
+      });
     }
   });
 

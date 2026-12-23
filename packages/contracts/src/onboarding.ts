@@ -149,9 +149,10 @@ export function resolveOnboarding(
   // Corrupt, malformed, or future markers are never treated as completed and
   // never trigger a silent legacy rewrite. The caller leaves the file intact.
   if (options.markerUnusable) return { state: safeState(persistenceError || "onboarding_corrupt", true), migration: null };
-  // A marker that has not started carries no progress; derive it with the same
-  // legacy/fresh rules as an absent marker.
-  if (!marker || marker.status === "not_started") {
+  // Only an absent marker can qualify for silent legacy migration. Explicit
+  // not_started or in_progress markers represent onboarding that already began
+  // and are never silently migrated to completion.
+  if (!marker) {
     if (!inputs.agreementAccepted) return { state: safeState(persistenceError, persistenceError.length > 0), migration: null };
     if (inputs.speechReady) {
       // A proposed migration is eligibility, not persisted completion. Keep
@@ -161,6 +162,7 @@ export function resolveOnboarding(
     }
     return { state: inProgress("voice", true, persistenceError), migration: null };
   }
+  if (marker.status === "not_started") return { state: stateFromMarker(marker, persistenceError), migration: null };
   // A completion marker is only honored while both the stored acknowledgement
   // and the live accepted agreement still exist. Missing agreement resumes
   // setup safely without trusting the marker.

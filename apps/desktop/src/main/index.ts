@@ -268,6 +268,8 @@ async function boot(): Promise<void> {
   // in SetupState and is emitted explicitly once initialization finishes.
   startupGate.markReady();
   initialModelStatus = await modelManager.initialize();
+  // Explicit startup legacy migration only; ordinary SetupState reads stay
+  // side-effect free and never persist or complete onboarding on their own.
   onboardingStore.refreshLegacy(onboardingInputs());
   setupSend();
   await chrome.start();

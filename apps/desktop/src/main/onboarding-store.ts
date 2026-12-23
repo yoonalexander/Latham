@@ -3,11 +3,13 @@
 // Only `onboarding.json` and its `.tmp` sibling are ever written. Corrupt,
 // malformed, oversized, or future-version markers stay byte-for-byte untouched,
 // expose a stable safe error, lock writes, and are never treated as completed.
-// Legacy migration writes only a validated completed marker and never modifies
+// Legacy migration writes only validated markers (completed for eligible
+// absent markers, explicit progress for ineligible ones) and never modifies
 // provider settings, credentials, permissions, or unrelated files.
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  onboardingVersion,
   parseOnboardingMarker,
   resolveOnboarding,
   type OnboardingErrorCode,
@@ -17,6 +19,20 @@ import {
 } from "../../../../packages/contracts/src/onboarding";
 
 const maximumMarkerBytes = 4096;
+const freshOnboardingMarker = (): OnboardingMarker => ({
+  version: onboardingVersion,
+  status: "not_started",
+  step: "welcome",
+  outcome: null,
+  consent: { agreementAcknowledged: false }
+});
+const voiceChoiceMarker = (): OnboardingMarker => ({
+  version: onboardingVersion,
+  status: "in_progress",
+  step: "voice",
+  outcome: null,
+  consent: { agreementAcknowledged: true }
+});
 
 export class OnboardingStore {
   private marker: OnboardingMarker | null = null;
@@ -76,14 +92,18 @@ export class OnboardingStore {
     return next;
   }
 
-  // Persist the silent legacy completion marker when both the accepted
-  // agreement and usable speech are already present. All other transitions
-  // remain derived-only until later onboarding UI actions explicitly save them.
+  // Explicit startup lifecycle operation. An absent marker is the only legacy
+  // migration candidate: eligible users persist a completed marker; ineligible
+  // users persist an explicit not_started/progress marker so later provider
+  // readiness or agreement changes cannot silently migrate them on a restart.
+  // Existing markers (including not_started, in_progress, and completed) are
+  // never rewritten, and the in-memory marker changes only after persistence
+  // succeeds so failures remain safely retryable.
   refreshLegacy(inputs: OnboardingInputs): void {
     if (this.markerUnusable) return;
     const resolution = resolveOnboarding(this.marker, inputs, { persistenceError: this.error, markerUnusable: false });
-    if (!resolution.migration) return;
-    const next = resolution.migration;
+    if (!resolution.migration && this.marker) return;
+    const next = resolution.migration ?? (inputs.agreementAccepted ? voiceChoiceMarker() : freshOnboardingMarker());
     try {
       this.write(next);
     } catch (error) {
