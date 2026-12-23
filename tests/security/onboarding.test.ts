@@ -13,6 +13,30 @@ import {
 import type { SetupState } from "../../packages/contracts/src/setup";
 import { OnboardingStore } from "../../apps/desktop/src/main/onboarding-store";
 
+type FsModule = typeof import("node:fs");
+type OpenHook = (actual: FsModule, path: string, flags: string) => number;
+type ReadHook = (actual: FsModule, fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) => number;
+type CloseHook = (actual: FsModule, fd: number) => void;
+const fsHooks = vi.hoisted(() => ({
+  openSync: null as OpenHook | null,
+  readSync: null as ReadHook | null,
+  closeSync: null as CloseHook | null
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<FsModule>();
+  return {
+    ...actual,
+    openSync: (path: string, flags: string) =>
+      fsHooks.openSync ? fsHooks.openSync(actual, path, flags) : actual.openSync(path, flags),
+    readSync: (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) =>
+      fsHooks.readSync
+        ? fsHooks.readSync(actual, fd, buffer, offset, length, position)
+        : actual.readSync(fd, buffer, offset, length, position),
+    closeSync: (fd: number) =>
+      fsHooks.closeSync ? fsHooks.closeSync(actual, fd) : actual.closeSync(fd)
+  };
+});
+
 const directories: string[] = [];
 const directory = (): string => {
   const path = mkdtempSync(join(tmpdir(), "latham-onboarding-"));
@@ -23,6 +47,9 @@ const readText = (path: string, name = "onboarding.json"): string => readFileSyn
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  fsHooks.openSync = null;
+  fsHooks.readSync = null;
+  fsHooks.closeSync = null;
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
@@ -701,6 +728,149 @@ describe("onboarding store persistence and migration", () => {
       gate: "onboarding",
       persistenceError: "",
       recoveryRequired: false
+    });
+  });
+
+  test("valid markers at the exact size limit load correctly through short reads", () => {
+    const path = directory();
+    const marker = inProgressMarker("microphone");
+    const compact = JSON.stringify(marker);
+    const raw = compact + " ".repeat(4096 - Buffer.byteLength(compact));
+    expect(Buffer.byteLength(raw)).toBe(4096);
+    writeFileSync(join(path, "onboarding.json"), raw);
+    fsHooks.readSync = (actual, fd, buffer, offset, length, position) =>
+      actual.readSync(fd, buffer, offset, Math.min(length, 3), position);
+    const store = new OnboardingStore(path);
+    expect(store.persistenceError).toBe("");
+    expect(store.state(inputs(true, true))).toMatchObject({
+      status: "in_progress",
+      step: "microphone",
+      outcome: null,
+      gate: "onboarding"
+    });
+    expect(readText(path)).toBe(raw);
+  });
+
+  test("markers one byte over the limit are rejected as corrupt and left unchanged", () => {
+    const path = directory();
+    const compact = JSON.stringify(completedMarker());
+    const raw = compact + " ".repeat(4097 - Buffer.byteLength(compact));
+    expect(Buffer.byteLength(raw)).toBe(4097);
+    writeFileSync(join(path, "onboarding.json"), raw);
+    const store = new OnboardingStore(path);
+    expect(store.persistenceError).toBe("onboarding_corrupt");
+    expect(store.state(inputs(true, true))).toEqual({
+      status: "not_started",
+      step: "welcome",
+      outcome: null,
+      agreementAcknowledged: false,
+      gate: "onboarding",
+      persistenceError: "onboarding_corrupt",
+      recoveryRequired: true
+    });
+    expect(readText(path)).toBe(raw);
+    expect(() => store.save(completedMarker())).toThrow("onboarding_corrupt");
+    expect(() => store.refreshLegacy(inputs(true, true))).not.toThrow();
+    expect(readText(path)).toBe(raw);
+    expect(existsSync(join(path, "onboarding.json.tmp"))).toBe(false);
+  });
+
+  test("marker loading enforces the 4097-byte bounded read instead of reading the whole file", () => {
+    const path = directory();
+    const raw = "x".repeat(20000);
+    writeFileSync(join(path, "onboarding.json"), raw);
+    const requested: number[] = [];
+    let bytesRead = 0;
+    fsHooks.readSync = (actual, fd, buffer, offset, length, position) => {
+      requested.push(length);
+      const count = actual.readSync(fd, buffer, offset, length, position);
+      bytesRead += count;
+      return count;
+    };
+    const store = new OnboardingStore(path);
+    expect(store.persistenceError).toBe("onboarding_corrupt");
+    expect(requested).toEqual([4097]);
+    expect(bytesRead).toBe(4097);
+    expect(readText(path)).toBe(raw);
+  });
+
+  test("missing markers are distinct from unreadable markers", () => {
+    const missingPath = directory();
+    const missing = new OnboardingStore(missingPath);
+    expect(missing.persistenceError).toBe("");
+    expect(missing.state(inputs(false, false))).toMatchObject({
+      status: "not_started",
+      step: "welcome",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+    expect(existsSync(join(missingPath, "onboarding.json"))).toBe(false);
+
+    const unreadablePath = directory();
+    const markerPath = join(unreadablePath, "onboarding.json");
+    const raw = JSON.stringify(completedMarker("voice_later")) + "\n";
+    writeFileSync(markerPath, raw);
+    fsHooks.openSync = (_actual, path) => {
+      if (path === markerPath) throw Object.assign(new Error("injected_unreadable"), { code: "EACCES" });
+      throw Object.assign(new Error("unexpected_open"), { code: "EIO" });
+    };
+    const unreadable = new OnboardingStore(unreadablePath);
+    expect(unreadable.persistenceError).toBe("onboarding_corrupt");
+    expect(unreadable.state(inputs(true, true))).toEqual({
+      status: "not_started",
+      step: "welcome",
+      outcome: null,
+      agreementAcknowledged: false,
+      gate: "onboarding",
+      persistenceError: "onboarding_corrupt",
+      recoveryRequired: true
+    });
+    expect(readText(unreadablePath)).toBe(raw);
+    expect(() => unreadable.save(completedMarker())).toThrow("onboarding_corrupt");
+    expect(() => unreadable.refreshLegacy(inputs(true, true))).not.toThrow();
+    expect(readText(unreadablePath)).toBe(raw);
+    expect(existsSync(join(unreadablePath, "onboarding.json.tmp"))).toBe(false);
+  });
+
+  test("read failures always close the opened descriptor and preserve marker contents", () => {
+    const path = directory();
+    const markerPath = join(path, "onboarding.json");
+    const raw = JSON.stringify(completedMarker()) + "\n";
+    writeFileSync(markerPath, raw);
+    let opened = 0;
+    let closed = 0;
+    let openedFd: number | null = null;
+    let closedFd: number | null = null;
+    fsHooks.openSync = (actual, filePath, flags) => {
+      const fd = actual.openSync(filePath, flags);
+      if (filePath === markerPath) {
+        opened += 1;
+        openedFd = fd;
+      }
+      return fd;
+    };
+    fsHooks.readSync = () => {
+      throw Object.assign(new Error("injected_read_failure"), { code: "EIO" });
+    };
+    fsHooks.closeSync = (actual, fd) => {
+      if (fd === openedFd) {
+        closed += 1;
+        closedFd = fd;
+      }
+      actual.closeSync(fd);
+    };
+    const store = new OnboardingStore(path);
+    expect(opened).toBe(1);
+    expect(closed).toBe(1);
+    expect(closedFd).toBe(openedFd);
+    expect(store.persistenceError).toBe("onboarding_corrupt");
+    expect(readText(path)).toBe(raw);
+    expect(store.state(inputs(true, true))).toMatchObject({
+      status: "not_started",
+      step: "welcome",
+      gate: "onboarding",
+      persistenceError: "onboarding_corrupt",
+      recoveryRequired: true
     });
   });
 

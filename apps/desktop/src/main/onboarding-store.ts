@@ -6,7 +6,7 @@
 // Legacy migration writes only validated markers (completed for eligible
 // absent markers, explicit progress for ineligible ones) and never modifies
 // provider settings, credentials, permissions, or unrelated files.
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   onboardingVersion,
@@ -19,6 +19,12 @@ import {
 } from "../../../../packages/contracts/src/onboarding";
 
 const maximumMarkerBytes = 4096;
+const markerReadBufferBytes = maximumMarkerBytes + 1;
+
+function isMissingFile(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
 const freshOnboardingMarker = (): OnboardingMarker => ({
   version: onboardingVersion,
   status: "not_started",
@@ -55,9 +61,9 @@ export class OnboardingStore {
   }
 
   private load(): void {
-    if (!existsSync(this.path)) return;
     try {
-      const bytes = readFileSync(this.path);
+      const bytes = this.readMarker();
+      if (!bytes) return;
       if (bytes.length === 0 || bytes.length > maximumMarkerBytes) throw new Error("invalid_onboarding");
       let value: unknown;
       try { value = JSON.parse(bytes.toString("utf8")); } catch { throw new Error("invalid_onboarding"); }
@@ -75,6 +81,28 @@ export class OnboardingStore {
       this.error = error instanceof Error && error.message === "unsupported_onboarding_version"
         ? "onboarding_version_unsupported"
         : "onboarding_corrupt";
+    }
+  }
+
+  private readMarker(): Buffer | null {
+    let fd: number;
+    try {
+      fd = openSync(this.path, "r");
+    } catch (error) {
+      if (isMissingFile(error)) return null;
+      throw error;
+    }
+    try {
+      const bytes = Buffer.allocUnsafe(markerReadBufferBytes);
+      let total = 0;
+      while (total < bytes.length) {
+        const count = readSync(fd, bytes, total, bytes.length - total, total);
+        if (count === 0) break;
+        total += count;
+      }
+      return bytes.subarray(0, total);
+    } finally {
+      closeSync(fd);
     }
   }
 
