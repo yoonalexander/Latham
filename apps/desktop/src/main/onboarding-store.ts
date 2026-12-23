@@ -1,13 +1,15 @@
 // Validated, atomic onboarding marker persistence (WP 11.6.1).
 //
-// Only `onboarding.json` and its `.tmp` sibling are ever written. Corrupt,
+// Only `onboarding.json` and operation-owned uniquely named exclusive temporary
+// files in the same directory are ever written. Corrupt,
 // malformed, oversized, or future-version markers stay byte-for-byte untouched,
 // expose a stable safe error, lock writes, and are never treated as completed.
 // Legacy migration writes only validated markers (completed for eligible
 // absent markers, explicit progress for ineligible ones) and never modifies
 // provider settings, credentials, permissions, or unrelated files.
-import { closeSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   onboardingVersion,
   parseOnboardingMarker,
@@ -20,9 +22,11 @@ import {
 
 const maximumMarkerBytes = 4096;
 const markerReadBufferBytes = maximumMarkerBytes + 1;
+const maximumTempFileAttempts = 8;
+let tempFileSequence = 0;
 
-function isMissingFile(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 const freshOnboardingMarker = (): OnboardingMarker => ({
@@ -89,7 +93,7 @@ export class OnboardingStore {
     try {
       fd = openSync(this.path, "r");
     } catch (error) {
-      if (isMissingFile(error)) return null;
+      if (hasErrorCode(error, "ENOENT")) return null;
       throw error;
     }
     try {
@@ -172,13 +176,53 @@ export class OnboardingStore {
     this.error = "";
   }
 
+  private createTempFile(): { fd: number; path: string } {
+    const directory = dirname(this.path);
+    for (let attempt = 0; attempt < maximumTempFileAttempts; attempt += 1) {
+      tempFileSequence += 1;
+      const path = join(
+        directory,
+        `onboarding.json.${process.pid}.${tempFileSequence}.${randomBytes(6).toString("hex")}.tmp`
+      );
+      try {
+        // Exclusive creation in the destination directory; never overwrite or
+        // unlink a pre-existing file when a collision occurs.
+        const fd = openSync(path, "wx", 0o600);
+        return { fd, path };
+      } catch (error) {
+        if (hasErrorCode(error, "EEXIST")) continue;
+        throw error;
+      }
+    }
+    throw new Error("onboarding_temp_collision");
+  }
+
   private write(marker: OnboardingMarker): void {
-    const temp = this.path + ".tmp";
+    const temp = this.createTempFile();
+    let fd: number | null = temp.fd;
+    let renamed = false;
     try {
-      writeFileSync(temp, JSON.stringify(marker) + "\n", { mode: 0o600 });
-      renameSync(temp, this.path);
+      try {
+        const bytes = Buffer.from(JSON.stringify(marker) + "\n", "utf8");
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = writeSync(fd, bytes, offset, bytes.length - offset);
+          if (count <= 0) throw new Error("onboarding_write_incomplete");
+          offset += count;
+        }
+      } finally {
+        if (fd !== null) {
+          const openFd = fd;
+          fd = null;
+          closeSync(openFd);
+        }
+      }
+      renameSync(temp.path, this.path);
+      renamed = true;
     } catch (error) {
-      try { unlinkSync(temp); } catch {}
+      if (!renamed) {
+        try { unlinkSync(temp.path); } catch {}
+      }
       throw error;
     }
   }

@@ -1,9 +1,9 @@
 // WP 11.6.1: onboarding contracts, strict marker validation, atomic
 // persistence, gating/resume derivation, and legacy-user migration.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   onboardingVersion,
   parseOnboardingMarker,
@@ -14,24 +14,36 @@ import type { SetupState } from "../../packages/contracts/src/setup";
 import { OnboardingStore } from "../../apps/desktop/src/main/onboarding-store";
 
 type FsModule = typeof import("node:fs");
-type OpenHook = (actual: FsModule, path: string, flags: string) => number;
+type OpenHook = (actual: FsModule, path: string, flags: string, mode?: number) => number;
 type ReadHook = (actual: FsModule, fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) => number;
+type WriteHook = (actual: FsModule, fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) => number;
+type RenameHook = (actual: FsModule, oldPath: string, newPath: string) => void;
 type CloseHook = (actual: FsModule, fd: number) => void;
 const fsHooks = vi.hoisted(() => ({
   openSync: null as OpenHook | null,
   readSync: null as ReadHook | null,
+  writeSync: null as WriteHook | null,
+  renameSync: null as RenameHook | null,
   closeSync: null as CloseHook | null
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<FsModule>();
   return {
     ...actual,
-    openSync: (path: string, flags: string) =>
-      fsHooks.openSync ? fsHooks.openSync(actual, path, flags) : actual.openSync(path, flags),
+    openSync: (path: string, flags: string, mode?: number) => {
+      if (fsHooks.openSync) return fsHooks.openSync(actual, path, flags, mode);
+      return mode === undefined ? actual.openSync(path, flags) : actual.openSync(path, flags, mode);
+    },
     readSync: (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) =>
       fsHooks.readSync
         ? fsHooks.readSync(actual, fd, buffer, offset, length, position)
         : actual.readSync(fd, buffer, offset, length, position),
+    writeSync: (fd: number, buffer: NodeJS.ArrayBufferView, offset: number, length: number, position: number | null) =>
+      fsHooks.writeSync
+        ? fsHooks.writeSync(actual, fd, buffer, offset, length, position)
+        : actual.writeSync(fd, buffer, offset, length, position),
+    renameSync: (oldPath: string, newPath: string) =>
+      fsHooks.renameSync ? fsHooks.renameSync(actual, oldPath, newPath) : actual.renameSync(oldPath, newPath),
     closeSync: (fd: number) =>
       fsHooks.closeSync ? fsHooks.closeSync(actual, fd) : actual.closeSync(fd)
   };
@@ -44,11 +56,19 @@ const directory = (): string => {
   return path;
 };
 const readText = (path: string, name = "onboarding.json"): string => readFileSync(join(path, name), "utf8");
+const blockTemporaryFileCreation = (): void => {
+  fsHooks.openSync = (actual, path, flags, mode) => {
+    if (flags === "wx") throw Object.assign(new Error("injected_persist_failure"), { code: "EIO" });
+    return mode === undefined ? actual.openSync(path, flags) : actual.openSync(path, flags, mode);
+  };
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
   fsHooks.openSync = null;
   fsHooks.readSync = null;
+  fsHooks.writeSync = null;
+  fsHooks.renameSync = null;
   fsHooks.closeSync = null;
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
 });
@@ -418,8 +438,7 @@ describe("onboarding store persistence and migration", () => {
     const first = inProgressMarker("voice");
     store.save(first);
     const original = readText(path);
-    const blocker = join(path, "onboarding.json.tmp");
-    mkdirSync(blocker);
+    blockTemporaryFileCreation();
     expect(() => store.save(inProgressMarker("microphone"))).toThrow("onboarding_persist_failed");
     expect(store.persistenceError).toBe("onboarding_persist_failed");
     expect(readText(path)).toBe(original);
@@ -429,7 +448,7 @@ describe("onboarding store persistence and migration", () => {
       persistenceError: "onboarding_persist_failed",
       recoveryRequired: true
     });
-    rmSync(blocker, { recursive: true, force: true });
+    fsHooks.openSync = null;
     const next = inProgressMarker("microphone");
     expect(store.save(next)).toEqual(next);
     expect(store.persistenceError).toBe("");
@@ -589,9 +608,8 @@ describe("onboarding store persistence and migration", () => {
   test("legacy migration persistence failure is recoverable without touching legacy files", () => {
     const path = directory();
     writeFileSync(join(path, "providers.json"), "{\"legacy\":true}");
-    const blocker = join(path, "onboarding.json.tmp");
-    mkdirSync(blocker);
     const store = new OnboardingStore(path);
+    blockTemporaryFileCreation();
     expect(() => store.refreshLegacy(inputs(true, true))).not.toThrow();
     expect(store.persistenceError).toBe("onboarding_persist_failed");
     expect(existsSync(join(path, "onboarding.json"))).toBe(false);
@@ -605,7 +623,7 @@ describe("onboarding store persistence and migration", () => {
       persistenceError: "onboarding_persist_failed",
       recoveryRequired: true
     });
-    rmSync(blocker, { recursive: true, force: true });
+    fsHooks.openSync = null;
     store.refreshLegacy(inputs(true, true));
     expect(store.persistenceError).toBe("");
     expect(JSON.parse(readText(path))).toEqual(completedMarker("completed"));
@@ -623,9 +641,8 @@ describe("onboarding store persistence and migration", () => {
 
   test("failed initial fresh marker persistence cannot upgrade to completion after agreement and speech become ready", () => {
     const path = directory();
-    const blocker = join(path, "onboarding.json.tmp");
-    mkdirSync(blocker);
     const store = new OnboardingStore(path);
+    blockTemporaryFileCreation();
     store.refreshLegacy(inputs(false, false));
     expect(store.persistenceError).toBe("onboarding_persist_failed");
     expect(existsSync(join(path, "onboarding.json"))).toBe(false);
@@ -638,7 +655,7 @@ describe("onboarding store persistence and migration", () => {
       recoveryRequired: true
     });
     expect(existsSync(join(path, "onboarding.json"))).toBe(false);
-    rmSync(blocker, { recursive: true, force: true });
+    fsHooks.openSync = null;
     store.refreshLegacy(inputs(true, true));
     expect(store.persistenceError).toBe("");
     expect(JSON.parse(readText(path))).toEqual(freshMarker());
@@ -655,9 +672,8 @@ describe("onboarding store persistence and migration", () => {
 
   test("failed initial voice-choice marker persistence cannot upgrade to completion when speech becomes ready", () => {
     const path = directory();
-    const blocker = join(path, "onboarding.json.tmp");
-    mkdirSync(blocker);
     const store = new OnboardingStore(path);
+    blockTemporaryFileCreation();
     store.refreshLegacy(inputs(true, false));
     expect(store.persistenceError).toBe("onboarding_persist_failed");
     expect(existsSync(join(path, "onboarding.json"))).toBe(false);
@@ -669,7 +685,7 @@ describe("onboarding store persistence and migration", () => {
       persistenceError: "onboarding_persist_failed",
       recoveryRequired: true
     });
-    rmSync(blocker, { recursive: true, force: true });
+    fsHooks.openSync = null;
     store.refreshLegacy(inputs(true, true));
     expect(store.persistenceError).toBe("");
     expect(JSON.parse(readText(path))).toEqual(inProgressMarker("voice"));
@@ -686,16 +702,15 @@ describe("onboarding store persistence and migration", () => {
 
   test("live agreement revocation before retry prevents silent legacy completion", () => {
     const path = directory();
-    const blocker = join(path, "onboarding.json.tmp");
-    mkdirSync(blocker);
     const store = new OnboardingStore(path);
+    blockTemporaryFileCreation();
     store.refreshLegacy(inputs(true, true));
     expect(store.persistenceError).toBe("onboarding_persist_failed");
     // Revocation while persistence is still blocked downgrades the retained
     // classification for the lifetime of this store.
     store.refreshLegacy(inputs(false, true));
     expect(store.persistenceError).toBe("onboarding_persist_failed");
-    rmSync(blocker, { recursive: true, force: true });
+    fsHooks.openSync = null;
     // Re-accepting agreement later cannot upgrade the retry to completion.
     store.refreshLegacy(inputs(true, true));
     expect(store.persistenceError).toBe("");
@@ -713,12 +728,11 @@ describe("onboarding store persistence and migration", () => {
 
   test("lost speech readiness before retry downgrades eligible legacy migration to voice choice", () => {
     const path = directory();
-    const blocker = join(path, "onboarding.json.tmp");
-    mkdirSync(blocker);
     const store = new OnboardingStore(path);
+    blockTemporaryFileCreation();
     store.refreshLegacy(inputs(true, true));
     expect(store.persistenceError).toBe("onboarding_persist_failed");
-    rmSync(blocker, { recursive: true, force: true });
+    fsHooks.openSync = null;
     store.refreshLegacy(inputs(true, false));
     expect(store.persistenceError).toBe("");
     expect(JSON.parse(readText(path))).toEqual(inProgressMarker("voice"));
@@ -872,6 +886,146 @@ describe("onboarding store persistence and migration", () => {
       persistenceError: "onboarding_corrupt",
       recoveryRequired: true
     });
+  });
+
+  test("pre-existing temporary file is never overwritten or deleted", () => {
+    const path = directory();
+    writeFileSync(join(path, "onboarding.json.tmp"), "pre-existing temp data");
+    const store = new OnboardingStore(path);
+    const marker = inProgressMarker("microphone");
+    expect(store.save(marker)).toEqual(marker);
+    expect(readText(path, "onboarding.json.tmp")).toBe("pre-existing temp data");
+    expect(JSON.parse(readText(path))).toEqual(marker);
+    expect(readdirSync(path).sort()).toEqual(["onboarding.json", "onboarding.json.tmp"]);
+  });
+
+  test("exclusive temp creation retries with a unique name on collision and applies restrictive mode", () => {
+    const path = directory();
+    const attempted: string[] = [];
+    const modes: Array<number | undefined> = [];
+    fsHooks.openSync = (actual, filePath, flags, mode) => {
+      if (flags === "wx") {
+        attempted.push(filePath);
+        modes.push(mode);
+        if (attempted.length === 1) {
+          writeFileSync(filePath, "collision-owner");
+          throw Object.assign(new Error("injected_collision"), { code: "EEXIST" });
+        }
+      }
+      return mode === undefined ? actual.openSync(filePath, flags) : actual.openSync(filePath, flags, mode);
+    };
+    const store = new OnboardingStore(path);
+    const marker = inProgressMarker("voice");
+    expect(store.save(marker)).toEqual(marker);
+    expect(attempted).toHaveLength(2);
+    expect(attempted[0]).not.toBe(attempted[1]);
+    expect(attempted.every(candidate => candidate.startsWith(path))).toBe(true);
+    expect(modes).toEqual([0o600, 0o600]);
+    expect(readText(path)).toBe(JSON.stringify(marker) + "\n");
+    const collisionName = basename(attempted[0]!);
+    expect(readText(path, collisionName)).toBe("collision-owner");
+    expect(readdirSync(path).sort()).toEqual(["onboarding.json", collisionName].sort());
+  });
+
+  test("repeated temp collisions fail safely within the bounded retry limit", () => {
+    const path = directory();
+    writeFileSync(join(path, "onboarding.json.tmp"), "existing temp");
+    const attempted: string[] = [];
+    fsHooks.openSync = (actual, filePath, flags, mode) => {
+      if (flags === "wx") {
+        attempted.push(filePath);
+        throw Object.assign(new Error("injected_collision"), { code: "EEXIST" });
+      }
+      return mode === undefined ? actual.openSync(filePath, flags) : actual.openSync(filePath, flags, mode);
+    };
+    const store = new OnboardingStore(path);
+    expect(() => store.save(inProgressMarker("voice"))).toThrow("onboarding_persist_failed");
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    expect(attempted.length).toBeGreaterThan(1);
+    expect(attempted.length).toBeLessThanOrEqual(8);
+    expect(new Set(attempted).size).toBe(attempted.length);
+    expect(readText(path, "onboarding.json.tmp")).toBe("existing temp");
+    expect(readdirSync(path)).toEqual(["onboarding.json.tmp"]);
+  });
+
+  test("write failure cleans only the owned temp file, preserves the marker, and closes the descriptor", () => {
+    const path = directory();
+    const store = new OnboardingStore(path);
+    store.save(inProgressMarker("voice"));
+    const originalRaw = readText(path);
+    writeFileSync(join(path, "onboarding.json.tmp"), "keep temp");
+    const tempPaths: string[] = [];
+    let ownedFd: number | null = null;
+    let closeCount = 0;
+    fsHooks.openSync = (actual, filePath, flags, mode) => {
+      const fd = mode === undefined ? actual.openSync(filePath, flags) : actual.openSync(filePath, flags, mode);
+      if (flags === "wx") {
+        tempPaths.push(filePath);
+        ownedFd = fd;
+      }
+      return fd;
+    };
+    fsHooks.writeSync = () => {
+      throw Object.assign(new Error("injected_write_failure"), { code: "ENOSPC" });
+    };
+    fsHooks.closeSync = (actual, fd) => {
+      if (fd === ownedFd) closeCount += 1;
+      actual.closeSync(fd);
+    };
+    expect(() => store.save(inProgressMarker("microphone"))).toThrow("onboarding_persist_failed");
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    expect(tempPaths).toHaveLength(1);
+    expect(closeCount).toBe(1);
+    expect(existsSync(tempPaths[0]!)).toBe(false);
+    expect(readText(path)).toBe(originalRaw);
+    expect(readText(path, "onboarding.json.tmp")).toBe("keep temp");
+    expect(readdirSync(path).sort()).toEqual(["onboarding.json", "onboarding.json.tmp"]);
+  });
+
+  test("rename failure cleans only the owned temp file and preserves markers and unrelated files", () => {
+    const path = directory();
+    writeFileSync(join(path, "providers.json"), "{\"provider\":true}");
+    writeFileSync(join(path, "computer.json"), "{\"permissions\":true}");
+    writeFileSync(join(path, "provider-key.bin"), Buffer.from([4, 5, 6]));
+    const store = new OnboardingStore(path);
+    store.save(inProgressMarker("voice"));
+    const originalRaw = readText(path);
+    writeFileSync(join(path, "onboarding.json.tmp"), "preexisting temp");
+    const tempPaths: string[] = [];
+    let ownedFd: number | null = null;
+    let closeCount = 0;
+    fsHooks.openSync = (actual, filePath, flags, mode) => {
+      const fd = mode === undefined ? actual.openSync(filePath, flags) : actual.openSync(filePath, flags, mode);
+      if (flags === "wx") {
+        tempPaths.push(filePath);
+        ownedFd = fd;
+      }
+      return fd;
+    };
+    fsHooks.closeSync = (actual, fd) => {
+      if (fd === ownedFd) closeCount += 1;
+      actual.closeSync(fd);
+    };
+    fsHooks.renameSync = () => {
+      throw Object.assign(new Error("injected_rename_failure"), { code: "EIO" });
+    };
+    expect(() => store.save(inProgressMarker("microphone"))).toThrow("onboarding_persist_failed");
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    expect(tempPaths).toHaveLength(1);
+    expect(closeCount).toBe(1);
+    expect(existsSync(tempPaths[0]!)).toBe(false);
+    expect(readText(path)).toBe(originalRaw);
+    expect(readText(path, "onboarding.json.tmp")).toBe("preexisting temp");
+    expect(readText(path, "providers.json")).toBe("{\"provider\":true}");
+    expect(readText(path, "computer.json")).toBe("{\"permissions\":true}");
+    expect(readFileSync(join(path, "provider-key.bin"))).toEqual(Buffer.from([4, 5, 6]));
+    expect(readdirSync(path).sort()).toEqual([
+      "computer.json",
+      "onboarding.json",
+      "onboarding.json.tmp",
+      "provider-key.bin",
+      "providers.json"
+    ]);
   });
 
   test("persistence, migration, and state derivation make no network calls", () => {
