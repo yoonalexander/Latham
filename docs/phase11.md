@@ -1,6 +1,6 @@
 # Phase 11 & Consumer-Ready Milestones Specification
 
-**Status:** Proposed roadmap specification. **WP 11.1-11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1-11.3.4 complete - reviewed (2026-12-17); WP 11.4.1-11.4.4 complete - reviewed (technical lead approval of `e9fb2b6`, merged to `main` 2026-12-19); WP 11.5 complete - reviewed (technical lead approval of `ef5f381`, merged to `main` 2026-12-23); WP 11.6 is the next eligible work package and is not started; WP 11.7-11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1-11.3.4` and `11.4.1-11.4.4`.
+**Status:** Proposed roadmap specification. **WP 11.1-11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1-11.3.4 complete - reviewed (2026-12-17); WP 11.4.1-11.4.4 complete - reviewed (technical lead approval of `e9fb2b6`, merged to `main` 2026-12-19); WP 11.5 complete - reviewed (technical lead approval of `ef5f381`, merged to `main` 2026-12-23); WP 11.6.1 implemented, awaiting review; WP 11.6.2+ and WP 11.7-11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1-11.3.4` and `11.4.1-11.4.4`.
 **Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.
 **Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented and reviewed one subtask at a time under [AGENTS.md](../AGENTS.md). Detailed requirements are owned here; [roadmap.md](../roadmap.md) owns sequence and status. Complete only the assigned subtask and stop for technical lead review.
@@ -230,7 +230,7 @@
 - **Acceptance criteria:** Playwright Electron E2E tests verify Standard download flow (mocked local HTTP server), Offline skip-download flow, Cloud flow, error recovery (disk full / hash mismatch / bad key / denied mic), and returning-user direct companion launch.
 - **Required evidence:** `tests/e2e/onboarding.spec.ts` passing + inspected screenshots across 100%/150% DPI and `680x520` viewport.
 - **Known risks:** First-launch Settings window show/focus race (must preserve existing `setup:ready` + `showInactive()`/`focus()` fix).
-- **Status:** `Not started` — **next eligible work package** (awaiting implementation authorization; WP 11.5 is complete — reviewed at `ef5f381`, merged to `main` 2026-12-23).
+- **Status:** `In progress — 11.6.1 implemented, awaiting review` (onboarding contracts, validated atomic `onboarding.json` store, gating/resume/legacy migration derivation, and safe `SetupState.onboarding`; focused tests in `tests/security/onboarding.test.ts`). WP 11.6.2+ onboarding UI and integration are not authorized/started. WP 11.5 is complete — reviewed at `ef5f381`, merged to `main` 2026-12-23.
 
 ### WP 11.7 — Simplified and Advanced Settings
 - **Objective:** Reorganize Settings into clean consumer-facing **General** controls and power-user **Advanced settings**, with live data-destination privacy indicators.

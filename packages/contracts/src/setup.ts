@@ -9,6 +9,7 @@ import type { WorkflowState, WorkflowGoal, WorkflowShortcut } from "./workflow";
 import type { ManagedState } from "./managed";
 import type { BrowserId, Trial } from "./compatibility";
 import type { ModelStatus } from "./models";
+import type { OnboardingState } from "./onboarding";
 
 import { siteForPage } from "./sites";
 export { sites } from "./sites";
@@ -68,6 +69,7 @@ export type SetupState = {
   shortcutStorageLocked: boolean;
   localModel: string;
   model: ModelStatus;
+  onboarding: OnboardingState;
   settings: ProviderSettings; keyStored: boolean; vaultAvailable: boolean;
   voice: "idle" | "recording" | "transcribing" | "testing"; transcript: string; error: string; notice: string;
   chromeConnected: boolean; chromeActive: boolean; chromeFenceConfirmed: boolean; chromeNeedsReview: boolean; chromeResult: string; extensionId: string;

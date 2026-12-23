@@ -9,7 +9,9 @@ import { Controller } from "@latham/core";
 import { LocalFixtureExecutor } from "./fixture-executor";
 import { Storage } from "./storage";
 import { ProviderStore } from "./provider-store";
+import { OnboardingStore } from "./onboarding-store";
 import { Voice } from "./voice";
+import { inspectLocalModel } from "../../../../packages/speech/src/providers";
 import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
 import { ModelManager, ModelManagerError } from "./model-manager";
 import { registerModelIpc } from "./model-ipc";
@@ -32,6 +34,7 @@ import { ManagedClient } from "./managed-client";
 import { Companion } from "./companion";
 import type { CompanionState } from "../../../../packages/contracts/src/companion";
 import { parseHandsfreeConfig, type HandsfreeTarget } from "../../../../packages/contracts/src/handsfree";
+import type { OnboardingInputs } from "../../../../packages/contracts/src/onboarding";
 import { SpeechActivation, activateSpeech, type ActivationHooks } from "./speech-activation";
 import { finishSettingsTranscription } from "./settings-transcription";
 import { ControlHold, watchControl } from "./control-hold";
@@ -134,6 +137,7 @@ async function boot(): Promise<void> {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== "latham://app/index.html") throw new Error("forbidden_sender");
   };
   const providerStore = new ProviderStore(app.getPath("userData"), safeStorage);
+  const onboardingStore = new OnboardingStore(app.getPath("userData"));
   const speechActivation = new SpeechActivation(() => providerStore.settings.speechProvider);
   const shortcuts = new WorkflowShortcuts(app.getPath("userData"), safeStorage);
   localSpeechWorker = new LocalSpeechWorker({
@@ -148,9 +152,35 @@ async function boot(): Promise<void> {
   let browser: BrowserController;
   let desktop: DesktopController;
   let utteranceBinding: string | null = null;
+  // Conservative, offline speech readiness used only for onboarding state
+  // derivation/migration. It never installs models, contacts a provider, or
+  // changes provider settings/permissions.
+  const onboardingSpeechReady = (): boolean => {
+    const settings = providerStore.settings;
+    try {
+      switch (settings.speechProvider) {
+        case "cohere_nano": {
+          const status = setupModelStatus(modelManager, initialModelStatus);
+          return status.state === "installed" || status.state === "bundled";
+        }
+        case "whisper_cpp":
+          inspectLocalModel(settings.whisperExecutable, settings.whisperModel, settings);
+          return true;
+        case "gemini_live":
+          providerStore.key();
+          return true;
+        case "managed":
+          return managed.state.signedIn && managed.state.expires > Date.now();
+      }
+    } catch { return false; }
+  };
+  const onboardingInputs = (): OnboardingInputs => ({
+    agreementAccepted: computer.state.agreementAccepted,
+    speechReady: onboardingSpeechReady()
+  });
   const setupState = (): SetupState => {
     if (!startupGate.ready) throw new Error("controllers_not_ready");
-    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
+    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), onboarding: onboardingStore.state(onboardingInputs()), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
   };
   const setupSend = (): void => {
     if (quitting) return;
@@ -238,6 +268,7 @@ async function boot(): Promise<void> {
   // in SetupState and is emitted explicitly once initialization finishes.
   startupGate.markReady();
   initialModelStatus = await modelManager.initialize();
+  onboardingStore.refreshLegacy(onboardingInputs());
   setupSend();
   await chrome.start();
   const recoverWindow = (): void => {
