@@ -45,6 +45,9 @@ const defaultOptions = {
   loadTimeoutMs: 60_000,
   idleUnloadMs: 5 * 60_000,
   terminateOnIdleUnload: true,
+  // Maximum wait per killed child for a positive exit confirmation before
+  // waitForExit() reports it as still unresolved (the record is retained).
+  exitWaitMs: 5_000,
   execPath: process.execPath
 };
 
@@ -68,9 +71,12 @@ export class LocalSpeechWorker {
   // Single-flight cancellation: concurrent cancel() calls share the same
   // operation so overlapping cancels cannot corrupt active-turn/request state.
   #cancelPromise = null;
-  // Monotonic hard-kill exit confirmation for the most recently terminated
-  // child process. Used by the cancellation benchmark; no OS authority surface.
-  #lastHardKill = null;
+  // Persistent hard-kill exit confirmations. Each hard-killed child stays
+  // tracked by its ChildProcess identity (never by reusable PID alone) until
+  // its own positive exit is observed. Spawning a new child, killing a second
+  // child, repeated unloads, or recovery after cancellation never discards an
+  // earlier unresolved record. Removed only after `exited === true`.
+  #pendingExitChecks = [];
   #loadedModelPath = null;
   #loadedModulePath = null;
   // Monotonic warm ownership. Every hard kill/cancellation/unload invalidates
@@ -356,17 +362,45 @@ export class LocalSpeechWorker {
     return { loaded: message.loaded, rss: message.rss, heapUsed: message.heapUsed, device: message.device, loadMs: message.loadMs, state: this.#state };
   }
 
-  // Confirms that the most recently hard-killed child process actually
-  // exited. A kill is still pending until its exit event fires; once a new
-  // child is spawned the previous confirmation no longer applies. With no
-  // kill pending the answer reflects whether any child process still exists,
-  // so a caller can distinguish quiescence (no process) from an alive worker.
-  // Resolves { exited: false, ms: null } when a still-alive or never-killed
-  // child exists; the wait itself is bounded (5 s) so callers cannot hang.
+  // Confirms that every hard-killed child process actually exited. Each kill
+  // record is retained across new spawns, later kills, unloads and recovery
+  // until that exact child positively exits (bounded 5 s wait per record, then
+  // stable unconfirmed until a later check sees the child's exit). With no
+  // pending kill the answer reflects whether a current child still exists, so
+  // a caller can distinguish quiescence (no process) from an alive worker.
+  // Resolves { exited: false, ms: null } when a still-alive or unresolved
+  // killed child exists; the wait itself is bounded so callers cannot hang.
   async waitForExit() {
-    const last = this.#lastHardKill;
-    if (!last) return { exited: this.#child === null, ms: null };
-    return last.exitPromise;
+    let confirmed = true;
+    let ms = null;
+    for (const record of [...this.#pendingExitChecks]) {
+      let result = this.#exitRecordConfirmed(record)
+        ? { exited: true, ms: record.exitMs ?? 0 }
+        : null;
+      if (!result) {
+        try {
+          result = await record.promise;
+        } catch {
+          result = { exited: false, ms: null };
+        }
+        if (result?.exited === true) {
+          record.exited = true;
+          if (typeof result.ms === "number") record.exitMs = result.ms;
+        } else if (this.#exitRecordConfirmed(record)) {
+          // The child exited after the bounded wait but before this re-check.
+          result = { exited: true, ms: record.exitMs ?? 0 };
+        }
+      }
+      if (typeof result?.ms === "number") ms = ms === null ? result.ms : Math.max(ms, result.ms);
+      if (result?.exited === true) {
+        const index = this.#pendingExitChecks.indexOf(record);
+        if (index >= 0) this.#pendingExitChecks.splice(index, 1);
+      } else {
+        confirmed = false;
+      }
+    }
+    if (this.#child !== null) confirmed = false;
+    return { exited: confirmed, ms };
   }
 
   async dispose() {
@@ -406,6 +440,46 @@ export class LocalSpeechWorker {
     };
   }
 
+  // Tracks one hard-killed child until positive exit. The record retains the
+  // ChildProcess reference so a reused PID cannot be mistaken for this child.
+  #exitRecordConfirmed(record) {
+    if (record.exited) return true;
+    if (record.child.exitCode !== null || record.child.signalCode !== null) {
+      record.exited = true;
+      if (record.exitMs === null) record.exitMs = performance.now() - record.killedAt;
+    }
+    return record.exited;
+  }
+
+  #recordHardKillExit(child, killedAt) {
+    const record = {
+      pid: child.pid ?? null,
+      child,
+      killedAt,
+      exited: child.exitCode !== null || child.signalCode !== null,
+      exitMs: null,
+      promise: null,
+    };
+    if (record.exited) record.exitMs = 0;
+    record.promise = new Promise(resolveExit => {
+      if (record.exited) {
+        resolveExit({ exited: true, ms: 0 });
+        return;
+      }
+      const timer = setTimeout(() => {
+        resolveExit({ exited: false, ms: performance.now() - killedAt });
+      }, this.#options.exitWaitMs);
+      timer.unref?.();
+      child.once("exit", () => {
+        clearTimeout(timer);
+        this.#exitRecordConfirmed(record);
+        resolveExit({ exited: true, ms: record.exitMs ?? performance.now() - killedAt });
+      });
+    });
+    this.#pendingExitChecks.push(record);
+    return record;
+  }
+
   #hardKill(nextState) {
     const child = this.#child;
     this.#child = null;
@@ -424,22 +498,13 @@ export class LocalSpeechWorker {
       // Timestamp taken immediately at SIGKILL issuance: both the cancellation
       // initiation mark and confirmed-exit latency are measured from here.
       const killedAt = performance.now();
-      const exitPromise = new Promise(resolveExit => {
-        if (child.exitCode !== null || child.signalCode !== null) { resolveExit({ exited: true, ms: 0 }); return; }
-        const timer = setTimeout(() => resolveExit({ exited: false, ms: performance.now() - killedAt }), 5_000);
-        timer.unref?.();
-        child.once("exit", () => {
-          clearTimeout(timer);
-          resolveExit({ exited: true, ms: performance.now() - killedAt });
-        });
-      });
-      this.#lastHardKill = { pid: child.pid ?? null, exitPromise };
+      this.#recordHardKillExit(child, killedAt);
       try { child.kill("SIGKILL"); } catch { /* already gone */ }
       return killedAt;
     } else {
-      // No child existed to kill: preserve the most recent real hard-kill exit
-      // confirmation rather than overwriting it with a synthetic success. A
-      // timeout followed by a failed unload must still report unconfirmed exit.
+      // No child existed to kill: preserve every prior hard-kill exit record
+      // (confirmed or unresolved) rather than replacing it with a synthetic
+      // success. A timeout followed by a failed unload must still be unconfirmed.
       return performance.now();
     }
   }
@@ -472,7 +537,8 @@ export class LocalSpeechWorker {
       }
     });
     this.#child = child;
-    this.#lastHardKill = null;
+    // Never clear #pendingExitChecks here: an older killed child that has not
+    // positively exited remains unresolved even while a new child runs.
     this.#startedAt = Date.now();
   }
 

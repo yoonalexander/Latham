@@ -93,6 +93,16 @@ export interface SpeechTranscribeResult {
   turnId: string;
 }
 
+// An unresolved stale-manager process exit. The stale manager reference is
+// retained so each later mutation attempt re-checks the actual process/manager
+// confirmation instead of a consumed boolean or a current wrapper PID. A
+// record is removed only after a positive `exited === true` confirmation;
+// missing capability, false or rejected confirmation keeps failing closed on
+// every retry.
+interface PendingWorkerExit {
+  manager: SpeechWorkerManager;
+}
+
 export class LocalSpeechWorker {
   #manager: SpeechWorkerManager | null = null;
   #initPromise: Promise<SpeechWorkerManager> | null = null;
@@ -110,8 +120,10 @@ export class LocalSpeechWorker {
   // initialization to settle (and stale managers to be disposed) before it
   // allows a filesystem change.
   #pendingInits = new Set<Promise<void>>();
-  // Exit confirmations for managers disposed while initialization was stale.
-  #pendingExitChecks: Array<Promise<{ exited: boolean; ms: number | null }>> = [];
+  // Unresolved exit confirmations for stale managers disposed while
+  // initialization was stale. Records retain the manager reference until a
+  // positive exit confirmation; unresolved checks are never consumed/dropped.
+  #pendingExitChecks: PendingWorkerExit[] = [];
   #warmSerial = 0;
   #activeTurnId: string | null = null;
   #resolveSessionPaths: (() => Promise<ModelRuntimePaths>) | null;
@@ -275,26 +287,36 @@ export class LocalSpeechWorker {
 
   // A manager created for an initialization that lost ownership must be
   // disposed before model files can be mutated, and its process exit must be
-  // confirmed. A manager without waitForExit that had a process is unconfirmed
-  // (fail closed); a manager that never spawned a process has nothing to confirm.
+  // confirmed before mutation proceeds. The stale manager reference becomes a
+  // persistent pending-exit record: it is removed only after waitForExit()
+  // later observes a positive `exited === true`. A manager that never spawned
+  // a process has nothing to confirm; a failed disposal or missing
+  // waitForExit capability remains unconfirmable on every retry.
   async #disposeStaleManager(manager: SpeechWorkerManager): Promise<void> {
     const hadProcess = manager.pid !== null;
-    let disposed = true;
     try {
       await manager.dispose();
     } catch {
-      disposed = false;
+      // The unresolved exit record below still fails closed until a later
+      // waitForExit() positively confirms exit.
     }
     if (!hadProcess) return;
-    if (!disposed || typeof manager.waitForExit !== "function") {
-      this.#pendingExitChecks.push(Promise.resolve({ exited: false, ms: null }));
-      return;
+    this.#pendingExitChecks.push({ manager });
+  }
+
+  // Re-checks one retained stale-manager exit record without consuming it.
+  // Only a positive `exited === true` result confirms exit; a missing
+  // capability, false result, or rejection fails closed and keeps the record.
+  async #checkPendingWorkerExit(record: PendingWorkerExit): Promise<{ exited: boolean; ms: number | null }> {
+    if (typeof record.manager.waitForExit !== "function") {
+      return { exited: false, ms: null };
     }
     try {
-      const exit = await manager.waitForExit();
-      this.#pendingExitChecks.push(Promise.resolve(exit && exit.exited === true ? exit : { exited: false, ms: exit?.ms ?? null }));
+      const result = await record.manager.waitForExit();
+      if (!result || result.exited !== true) return { exited: false, ms: result?.ms ?? null };
+      return { exited: true, ms: result.ms ?? null };
     } catch {
-      this.#pendingExitChecks.push(Promise.resolve({ exited: false, ms: null }));
+      return { exited: false, ms: null };
     }
   }
 
@@ -519,19 +541,29 @@ export class LocalSpeechWorker {
   }
 
   // Confirms that no worker process remains: settles pending initialization
-  // (disposing stale managers first), then asks the manager whether its most
-  // recent hard-killed child actually exited. A manager without waitForExit
-  // or a false/absent confirmation fails closed. No manager after pending
-  // initialization settled means there is no process to confirm.
+  // (retaining stale managers for exit checks), re-checks every retained
+  // stale-manager exit record until positively confirmed, then asks the
+  // current manager whether its most recent hard-killed child actually exited.
+  // Unresolved records are never consumed: repeated attempts keep failing
+  // closed until `exited === true`. A manager without waitForExit or a
+  // false/rejected confirmation fails closed. No manager after pending
+  // initialization settled means there is no current process to confirm.
   async waitForExit(): Promise<{ exited: boolean; ms: number | null }> {
     await this.#waitPendingInits();
     let confirmed = true;
     let ms: number | null = null;
-    for (const check of this.#pendingExitChecks.splice(0)) {
-      let result: { exited: boolean; ms: number | null };
-      try { result = await check; } catch { result = { exited: false, ms: null }; }
-      if (!result || result.exited !== true) confirmed = false;
-      if (result?.ms !== null && result?.ms !== undefined) ms = ms === null ? result.ms : Math.max(ms, result.ms);
+    const confirmedRecords = new Set<PendingWorkerExit>();
+    for (const record of [...this.#pendingExitChecks]) {
+      const result = await this.#checkPendingWorkerExit(record);
+      if (result.exited === true) {
+        confirmedRecords.add(record);
+      } else {
+        confirmed = false;
+      }
+      if (typeof result.ms === "number") ms = ms === null ? result.ms : Math.max(ms, result.ms);
+    }
+    if (confirmedRecords.size > 0) {
+      this.#pendingExitChecks = this.#pendingExitChecks.filter(record => !confirmedRecords.has(record));
     }
     const manager = this.#manager;
     if (!manager) return { exited: confirmed, ms };
@@ -543,7 +575,7 @@ export class LocalSpeechWorker {
       return { exited: false, ms };
     }
     if (!result || result.exited !== true) return { exited: false, ms };
-    if (result.ms !== null && result.ms !== undefined) ms = ms === null ? result.ms : Math.max(ms, result.ms);
+    if (typeof result.ms === "number") ms = ms === null ? result.ms : Math.max(ms, result.ms);
     return { exited: confirmed, ms };
   }
 

@@ -53,18 +53,22 @@ class ControlledManager implements SpeechWorkerManager {
   disposeCalls = 0;
   transcribeCalls = 0;
   killCalls = 0;
+  exitCalls = 0;
   warmStarted = deferred();
   transcribeStarted = deferred();
   disposeStarted = deferred();
   warmGate: Deferred | null = null;
   transcribeGate: Deferred | null = null;
   disposeGate: Deferred | null = null;
+  exitGate: Deferred | null = null;
   cancelError: Error | null = null;
   disposeError: Error | null = null;
   exitOverride: ExitResult | null = null;
   exitError: Error | null = null;
   ignoreInvalidation = false;
   waitForExit = async (): Promise<ExitResult> => {
+    this.exitCalls += 1;
+    if (this.exitGate) await this.exitGate.promise;
     if (this.exitError) throw this.exitError;
     if (this.exitOverride) return this.exitOverride;
     return this.#lastExit ?? { exited: this.pid === null, ms: null };
@@ -697,5 +701,206 @@ describe("WP 11.5 F3 confirmed exit before mutation", () => {
     Reflect.deleteProperty(managers[0]!, "waitForExit");
     await expect(releaseSpeechWorkerForMutation(wrapper)).rejects.toThrow("model_worker_unconfirmed");
     expect(await wrapper.waitForExit()).toEqual({ exited: false, ms: null });
+  });
+});
+
+type StaleManagerScenario = {
+  fixture: Fixture;
+  factoryGate: Deferred;
+  calls: () => number;
+  managers: ControlledManager[];
+  wrapper: LocalSpeechWorker;
+  manager: ModelManager;
+  warming: ReturnType<typeof tracked>;
+  fetchCalls: () => number;
+};
+
+// Builds a real installed model fixture plus a wrapper whose pending activation
+// is paused inside the manager factory. The factory-created manager has a
+// process PID and can be configured to hold, reject, or later confirm exit.
+async function staleManagerScenario(): Promise<StaleManagerScenario> {
+  const fixture = await installedFixture();
+  const factoryGate = deferred();
+  const { factory, calls, managers } = controlledFactory(undefined, factoryGate);
+  let manager!: ModelManager;
+  let fetchCalls = 0;
+  const wrapper = new LocalSpeechWorker({
+    resolveSessionPaths: () => manager.resolveSpeechPaths()
+  }, factory);
+  manager = managerFor(fixture, {
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return responseFor(fixture.modelBytes, {
+        status: 200,
+        headers: { "content-length": String(fixture.modelBytes.byteLength), "content-encoding": "identity" }
+      });
+    },
+    hooks: {
+      beforeMutation: mutationHookRelease(wrapper),
+      afterMutation: () => {}
+    }
+  }).manager;
+
+  const warming = tracked(wrapper.warm());
+  await until(() => calls() > 0 && managers.length > 0, "stale manager factory construction");
+  return { fixture, factoryGate, calls, managers, wrapper, manager, warming, fetchCalls: () => fetchCalls };
+}
+
+describe("WP 11.5 final worker exit confirmation closure", () => {
+  test("unresolved stale-worker exit persists across repeated actual remove/repair attempts until positively confirmed", async () => {
+    const scenario = await staleManagerScenario();
+    const { fixture, manager, wrapper, managers, calls, factoryGate } = scenario;
+    const stale = managers[0]!;
+    const exitGate = deferred();
+    stale.exitGate = exitGate;
+    stale.exitOverride = { exited: false, ms: null };
+
+    // First actual ModelManager removal starts; its beforeMutation boundary
+    // cancels the pending activation and waits for the stale manager disposal.
+    const firstRemove = tracked(manager.remove(MANAGED_MODEL_COMPONENT_ID));
+    await until(() => scenario.warming.settled, "pending warm rejection");
+    expect(String(scenario.warming.error)).toContain("cancelled");
+    expect(firstRemove.settled).toBe(false);
+    factoryGate.resolve();
+    await until(() => stale.exitCalls > 0, "stale exit confirmation probe");
+    expect(firstRemove.settled).toBe(false);
+    expect(existsSync(installPath(fixture))).toBe(true);
+
+    // Deferred confirmation resolves false: removal fails closed.
+    exitGate.resolve();
+    await expect(firstRemove.promise).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(existsSync(installPath(fixture))).toBe(true);
+    expect(await readFile(installPath(fixture))).toEqual(fixture.modelBytes);
+    expect(await manager.status()).toMatchObject({ state: "installed" });
+    const exitCallsAfterFirst = stale.exitCalls;
+
+    // Repeated removal retry must re-check the retained stale manager and fail
+    // again while exit remains unconfirmed; model must remain unchanged.
+    await expect(manager.remove(MANAGED_MODEL_COMPONENT_ID)).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(stale.exitCalls).toBeGreaterThan(exitCallsAfterFirst);
+    expect(existsSync(installPath(fixture))).toBe(true);
+    expect(await readFile(installPath(fixture))).toEqual(fixture.modelBytes);
+    expect(await manager.status()).toMatchObject({ state: "installed" });
+
+    // Repair of a corrupt model is also blocked while the old exit remains
+    // unconfirmed: no download starts and the bytes remain untouched.
+    await writeFile(installPath(fixture), Buffer.alloc(fixture.modelBytes.byteLength, 0));
+    const corrupt = await readFile(installPath(fixture));
+    await expect(manager.repair(MANAGED_MODEL_COMPONENT_ID)).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(await readFile(installPath(fixture))).toEqual(corrupt);
+    expect(scenario.fetchCalls()).toBe(0);
+
+    // Only a positive exit confirmation clears the retained record and
+    // unblocks repair; repair downloads the verified fixture bytes.
+    stale.exitOverride = { exited: true, ms: 7 };
+    expect(await manager.repair(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "installed", source: "downloaded" });
+    expect(scenario.fetchCalls()).toBe(1);
+    expect(await readFile(installPath(fixture))).toEqual(fixture.modelBytes);
+    expect(await wrapper.waitForExit()).toMatchObject({ exited: true });
+
+    // Removal now succeeds and the cleared record stays cleared.
+    expect(await manager.remove(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "missing" });
+    expect(existsSync(installPath(fixture))).toBe(false);
+    expect(await wrapper.waitForExit()).toMatchObject({ exited: true });
+
+    // Normal reinstall and fresh transcription work without restarting.
+    expect(await manager.install(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "installed" });
+    expect(scenario.fetchCalls()).toBe(2);
+    expect(await wrapper.warm()).toMatchObject({ reused: false });
+    expect(calls()).toBe(2);
+    expect(managers).toHaveLength(2);
+    expect(wrapper.loaded).toBe(true);
+    await expect(wrapper.transcribe(pcm())).resolves.toMatchObject({ text: "controlled transcript" });
+  });
+
+  test("rejected stale-worker exit confirmation is retained across retries until positive", async () => {
+    const scenario = await staleManagerScenario();
+    const { fixture, manager, wrapper, managers, factoryGate } = scenario;
+    const stale = managers[0]!;
+    const exitGate = deferred();
+    stale.exitGate = exitGate;
+
+    const firstRemove = tracked(manager.remove(MANAGED_MODEL_COMPONENT_ID));
+    await until(() => scenario.warming.settled, "pending warm rejection");
+    factoryGate.resolve();
+    await until(() => stale.exitCalls > 0, "stale exit probe start");
+    expect(firstRemove.settled).toBe(false);
+    exitGate.reject(new Error("exit_probe_rejected"));
+    await expect(firstRemove.promise).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(existsSync(installPath(fixture))).toBe(true);
+
+    // Direct wrapper probe and another mutation retry still observe rejection.
+    expect(await wrapper.waitForExit()).toEqual({ exited: false, ms: null });
+    await expect(manager.remove(MANAGED_MODEL_COMPONENT_ID)).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(existsSync(installPath(fixture))).toBe(true);
+    expect(await readFile(installPath(fixture))).toEqual(fixture.modelBytes);
+    expect(stale.exitCalls).toBeGreaterThanOrEqual(3);
+
+    stale.exitGate = null;
+    stale.exitOverride = { exited: true, ms: 4 };
+    expect(await manager.remove(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "missing" });
+    expect(existsSync(installPath(fixture))).toBe(false);
+    expect(await wrapper.waitForExit()).toMatchObject({ exited: true });
+  });
+
+  test("missing stale-worker waitForExit capability cannot be bypassed by retry", async () => {
+    const scenario = await staleManagerScenario();
+    const { fixture, manager, wrapper, managers, factoryGate } = scenario;
+    const stale = managers[0]!;
+    Reflect.deleteProperty(stale, "waitForExit");
+    expect(typeof stale.waitForExit).toBe("undefined");
+
+    const firstRemove = tracked(manager.remove(MANAGED_MODEL_COMPONENT_ID));
+    await until(() => scenario.warming.settled, "pending warm rejection");
+    factoryGate.resolve();
+    await expect(firstRemove.promise).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(existsSync(installPath(fixture))).toBe(true);
+    expect(await wrapper.waitForExit()).toEqual({ exited: false, ms: null });
+
+    await expect(manager.remove(MANAGED_MODEL_COMPONENT_ID)).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(existsSync(installPath(fixture))).toBe(true);
+    expect(await readFile(installPath(fixture))).toEqual(fixture.modelBytes);
+    expect(await manager.status()).toMatchObject({ state: "installed" });
+  });
+
+  test("a newer manager's confirmed exit cannot conceal an older unresolved stale-worker exit", async () => {
+    const scenario = await staleManagerScenario();
+    const { fixture, manager, wrapper, managers, calls, factoryGate } = scenario;
+    const stale = managers[0]!;
+    stale.exitOverride = { exited: false, ms: null };
+
+    const firstRemove = tracked(manager.remove(MANAGED_MODEL_COMPONENT_ID));
+    await until(() => scenario.warming.settled, "pending warm rejection");
+    factoryGate.resolve();
+    await expect(firstRemove.promise).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(existsSync(installPath(fixture))).toBe(true);
+    const staleExitCalls = stale.exitCalls;
+
+    // A new activation constructs and warms a newer manager with its own PID.
+    expect(await wrapper.warm()).toMatchObject({ reused: false });
+    expect(calls()).toBe(2);
+    expect(managers).toHaveLength(2);
+    const newer = managers[1]!;
+    expect(newer.pid).not.toBeNull();
+    expect(wrapper.pid).toBe(newer.pid);
+    expect(wrapper.loaded).toBe(true);
+
+    // Removal terminates and confirms the newer manager's exit, but the older
+    // stale manager still reports exited:false: a disappeared current PID and a
+    // newer manager's success must not overwrite earlier unresolved evidence.
+    await expect(manager.remove(MANAGED_MODEL_COMPONENT_ID)).rejects.toMatchObject({ code: "model_worker_unconfirmed" });
+    expect(newer.pid).toBeNull();
+    expect(newer.unloadOptions).toEqual([{ terminate: true }]);
+    expect(newer.exitCalls).toBeGreaterThan(0);
+    expect(stale.exitCalls).toBeGreaterThan(staleExitCalls);
+    expect(wrapper.pid).toBeNull();
+    expect(wrapper.loaded).toBe(false);
+    expect(await readFile(installPath(fixture))).toEqual(fixture.modelBytes);
+    expect(await manager.status()).toMatchObject({ state: "installed" });
+
+    // Positive confirmation of the older exit unblocks removal.
+    stale.exitOverride = { exited: true, ms: 9 };
+    expect(await manager.remove(MANAGED_MODEL_COMPONENT_ID)).toMatchObject({ state: "missing" });
+    expect(existsSync(installPath(fixture))).toBe(false);
   });
 });

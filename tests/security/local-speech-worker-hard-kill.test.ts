@@ -14,7 +14,7 @@
 //   unresponsive-loader.mjs — never answers anything (stuck in "loading")
 
 import { describe, test, expect, afterEach } from "vitest";
-import { spawn } from "node:child_process";
+import { spawn, ChildProcess } from "node:child_process";
 import { resolve } from "node:path";
 
 // The actual sidecar manager (not the wrapper), so we test the real fence.
@@ -460,6 +460,59 @@ describe("LocalSpeechWorker forced termination (WP 11.4.2)", () => {
 
       await manager.dispose();
       expect(manager.state).toBe("stopped");
+    }
+  });
+
+  test("unresolved hard-kill exit survives a new child spawn and a second kill until the old child exits", async () => {
+    const exitWaitMs = 150;
+    const manager = createManager(unresponsiveWorker, { exitWaitMs });
+    const originalKill = ChildProcess.prototype.kill;
+    const pids: number[] = [];
+    let suppressKill = true;
+    ChildProcess.prototype.kill = function patchedKill(signal?: NodeJS.Signals | number): boolean {
+      if (suppressKill) return false;
+      return originalKill.call(this, signal);
+    };
+    try {
+      await manager.warm();
+      const firstPid = manager.pid;
+      expect(firstPid).not.toBeNull();
+      pids.push(firstPid!);
+
+      // Kill issuance is suppressed, so the bounded wait times out unresolved.
+      manager.kill();
+      expect(await manager.waitForExit()).toMatchObject({ exited: false });
+
+      // Spawn a new child and later hard-kill it (second kill). Its quick
+      // confirmed exit must not hide the older still-unresolved child.
+      suppressKill = false;
+      await manager.warm();
+      const secondPid = manager.pid;
+      expect(secondPid).not.toBeNull();
+      expect(secondPid).not.toBe(firstPid);
+      pids.push(secondPid!);
+      await manager.dispose();
+      await manager.dispose(); // repeated unload preserves pending records
+      const afterSecondKill = await manager.waitForExit();
+      expect(afterSecondKill.exited).toBe(false);
+
+      // Once the original killed child actually exits, its retained record is
+      // positively confirmed and cleared.
+      process.kill(firstPid!, "SIGKILL");
+      let confirmed = false;
+      for (let attempt = 0; attempt < 100 && !confirmed; attempt += 1) {
+        confirmed = (await manager.waitForExit()).exited;
+        if (!confirmed) await new Promise(resolveNext => setTimeout(resolveNext, 10));
+      }
+      expect(confirmed).toBe(true);
+      expect(await manager.waitForExit()).toMatchObject({ exited: true });
+    } finally {
+      ChildProcess.prototype.kill = originalKill;
+      suppressKill = false;
+      for (const pid of pids) {
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+      await manager.dispose().catch(() => {});
     }
   });
 
