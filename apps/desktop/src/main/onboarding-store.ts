@@ -36,6 +36,14 @@ const voiceChoiceMarker = (): OnboardingMarker => ({
 
 export class OnboardingStore {
   private marker: OnboardingMarker | null = null;
+  // Initial absent-marker migration classification, retained for the lifetime
+  // of the store even when the first disk write fails. An "eligible"
+  // classification is still re-checked against live inputs on retry and is
+  // downgraded for this store once prerequisites are no longer met. This is
+  // in-memory only: after a failed write, a process restart cannot distinguish
+  // an initially ineligible user from an eligible legacy user using existing
+  // mutable provider/agreement state, so cross-restart guarantees do not hold.
+  private pendingLegacy: "eligible" | OnboardingMarker | null = null;
   private error: OnboardingErrorCode | "" = "";
   private markerUnusable = false;
   private readonly path: string;
@@ -98,16 +106,37 @@ export class OnboardingStore {
   // readiness or agreement changes cannot silently migrate them on a restart.
   // Existing markers (including not_started, in_progress, and completed) are
   // never rewritten, and the in-memory marker changes only after persistence
-  // succeeds so failures remain safely retryable.
+  // succeeds so failures remain safely retryable. The initial classification
+  // is retained in memory across failed writes so an initially ineligible user
+  // cannot be upgraded to silent completion on a later retry.
   refreshLegacy(inputs: OnboardingInputs): void {
-    if (this.markerUnusable) return;
-    const resolution = resolveOnboarding(this.marker, inputs, { persistenceError: this.error, markerUnusable: false });
-    if (!resolution.migration && this.marker) return;
-    const next = resolution.migration ?? (inputs.agreementAccepted ? voiceChoiceMarker() : freshOnboardingMarker());
+    if (this.markerUnusable || this.marker) return;
+    if (!this.pendingLegacy) {
+      const resolution = resolveOnboarding(null, inputs, { persistenceError: this.error, markerUnusable: false });
+      this.pendingLegacy = resolution.migration
+        ? "eligible"
+        : inputs.agreementAccepted ? voiceChoiceMarker() : freshOnboardingMarker();
+    }
+    let next: OnboardingMarker;
+    if (this.pendingLegacy === "eligible") {
+      const resolution = resolveOnboarding(null, inputs, { persistenceError: this.error, markerUnusable: false });
+      if (resolution.migration) {
+        next = resolution.migration;
+      } else {
+        // Live agreement or speech prerequisites are no longer met. Downgrade
+        // for the lifetime of this store so a later retry cannot silently
+        // upgrade the user to completed.
+        next = inputs.agreementAccepted ? voiceChoiceMarker() : freshOnboardingMarker();
+        this.pendingLegacy = next;
+      }
+    } else {
+      next = this.pendingLegacy;
+    }
     try {
       this.write(next);
     } catch (error) {
-      // Keep any previous in-memory marker unchanged until persistence succeeds.
+      // Keep any previous in-memory marker and classification unchanged until
+      // persistence succeeds.
       this.error = "onboarding_persist_failed";
       return;
     }

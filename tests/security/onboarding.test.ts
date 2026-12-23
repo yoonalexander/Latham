@@ -594,6 +594,116 @@ describe("onboarding store persistence and migration", () => {
     });
   });
 
+  test("failed initial fresh marker persistence cannot upgrade to completion after agreement and speech become ready", () => {
+    const path = directory();
+    const blocker = join(path, "onboarding.json.tmp");
+    mkdirSync(blocker);
+    const store = new OnboardingStore(path);
+    store.refreshLegacy(inputs(false, false));
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    expect(existsSync(join(path, "onboarding.json"))).toBe(false);
+    // Ordinary state reads stay side-effect free even while prerequisites change.
+    expect(store.state(inputs(true, true))).toMatchObject({
+      status: "in_progress",
+      step: "voice",
+      gate: "onboarding",
+      persistenceError: "onboarding_persist_failed",
+      recoveryRequired: true
+    });
+    expect(existsSync(join(path, "onboarding.json"))).toBe(false);
+    rmSync(blocker, { recursive: true, force: true });
+    store.refreshLegacy(inputs(true, true));
+    expect(store.persistenceError).toBe("");
+    expect(JSON.parse(readText(path))).toEqual(freshMarker());
+    expect(store.state(inputs(true, true))).toEqual({
+      status: "not_started",
+      step: "welcome",
+      outcome: null,
+      agreementAcknowledged: false,
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+  });
+
+  test("failed initial voice-choice marker persistence cannot upgrade to completion when speech becomes ready", () => {
+    const path = directory();
+    const blocker = join(path, "onboarding.json.tmp");
+    mkdirSync(blocker);
+    const store = new OnboardingStore(path);
+    store.refreshLegacy(inputs(true, false));
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    expect(existsSync(join(path, "onboarding.json"))).toBe(false);
+    expect(store.state(inputs(true, false))).toMatchObject({
+      status: "in_progress",
+      step: "voice",
+      agreementAcknowledged: true,
+      gate: "onboarding",
+      persistenceError: "onboarding_persist_failed",
+      recoveryRequired: true
+    });
+    rmSync(blocker, { recursive: true, force: true });
+    store.refreshLegacy(inputs(true, true));
+    expect(store.persistenceError).toBe("");
+    expect(JSON.parse(readText(path))).toEqual(inProgressMarker("voice"));
+    expect(store.state(inputs(true, true))).toEqual({
+      status: "in_progress",
+      step: "voice",
+      outcome: null,
+      agreementAcknowledged: true,
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+  });
+
+  test("live agreement revocation before retry prevents silent legacy completion", () => {
+    const path = directory();
+    const blocker = join(path, "onboarding.json.tmp");
+    mkdirSync(blocker);
+    const store = new OnboardingStore(path);
+    store.refreshLegacy(inputs(true, true));
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    // Revocation while persistence is still blocked downgrades the retained
+    // classification for the lifetime of this store.
+    store.refreshLegacy(inputs(false, true));
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    rmSync(blocker, { recursive: true, force: true });
+    // Re-accepting agreement later cannot upgrade the retry to completion.
+    store.refreshLegacy(inputs(true, true));
+    expect(store.persistenceError).toBe("");
+    expect(JSON.parse(readText(path))).toEqual(freshMarker());
+    expect(store.state(inputs(true, true))).toEqual({
+      status: "not_started",
+      step: "welcome",
+      outcome: null,
+      agreementAcknowledged: false,
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+  });
+
+  test("lost speech readiness before retry downgrades eligible legacy migration to voice choice", () => {
+    const path = directory();
+    const blocker = join(path, "onboarding.json.tmp");
+    mkdirSync(blocker);
+    const store = new OnboardingStore(path);
+    store.refreshLegacy(inputs(true, true));
+    expect(store.persistenceError).toBe("onboarding_persist_failed");
+    rmSync(blocker, { recursive: true, force: true });
+    store.refreshLegacy(inputs(true, false));
+    expect(store.persistenceError).toBe("");
+    expect(JSON.parse(readText(path))).toEqual(inProgressMarker("voice"));
+    expect(store.state(inputs(true, false))).toMatchObject({
+      status: "in_progress",
+      step: "voice",
+      gate: "onboarding",
+      persistenceError: "",
+      recoveryRequired: false
+    });
+  });
+
   test("persistence, migration, and state derivation make no network calls", () => {
     const path = directory();
     const fetchSpy = vi.fn(async () => { throw new Error("unexpected_network"); });
