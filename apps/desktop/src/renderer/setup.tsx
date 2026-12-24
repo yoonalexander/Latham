@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { speechProviders, reasoningProviders, languagesForProvider, type ProviderSettings, type SpeechProviderId, type ReasoningProviderId, type SetupBridge, type SetupState } from "../../../../packages/contracts/src/setup";
+import type { OnboardingStep } from "../../../../packages/contracts/src/onboarding";
 import { DesktopPanel } from "./desktop";
 import { HandsfreePanel } from "./handsfree";
 import { VisualPanel } from "./visual";
@@ -14,6 +15,31 @@ declare global { interface Window { setup: SetupBridge } }
 type Recording = { id: number; sequence: number; stream?: MediaStream; context?: AudioContext; node?: ScriptProcessorNode; chunks: Int16Array[]; samples: number; timer?: ReturnType<typeof setTimeout> };
 const settingsPages = ["General", "Voice", "App access", "Shortcuts", "Advanced settings"] as const;
 type SettingsPage = typeof settingsPages[number];
+const onboardingStepLabels: Record<OnboardingStep, string> = {
+  welcome: "Welcome",
+  voice: "Choose voice engine",
+  preparing: "Prepare voice engine",
+  microphone: "Microphone setup",
+  ready: "Ready and first command",
+  "intelligent-control": "Intelligent control",
+  complete: "Complete"
+};
+function nextOnboardingStep(step: OnboardingStep): OnboardingStep | null {
+  if (step === "welcome") return "voice";
+  if (step === "voice") return "preparing";
+  if (step === "preparing") return "microphone";
+  if (step === "microphone") return "ready";
+  if (step === "ready") return "intelligent-control";
+  return null;
+}
+function onboardingErrorMessage(cause: unknown): string {
+  const message = cause instanceof Error ? cause.message : "";
+  if (message.includes("onboarding_agreement_required")) return "Enable Latham in General to accept the first-run agreement.";
+  if (message.includes("onboarding_speech_required")) return "Voice is not ready yet. Finish voice setup, or choose Set up voice later.";
+  if (message.includes("onboarding_persist_failed")) return "Setup progress could not be saved. Check Windows storage access and try again.";
+  if (message.includes("onboarding_corrupt") || message.includes("onboarding_version_unsupported")) return "Saved setup progress could not be read safely. Check the Windows recovery guide.";
+  return "Could not update setup progress. Try again.";
+}
 
 export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) {
   const [page, setPage] = useState<SettingsPage>("General");
@@ -25,6 +51,8 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
   const [key, setKey] = useState("");
   const [editingKey, setEditingKey] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
+  const [onboardingBusy, setOnboardingBusy] = useState(false);
+  const [onboardingError, setOnboardingError] = useState("");
   const [microphone, setMicrophone] = useState<string>();
   const [error, setError] = useState("");
   const [command, setCommand] = useState("new tab");
@@ -118,6 +146,16 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
     setSavingVoice(true);
     void act(operation).finally(() => setSavingVoice(false));
   };
+  const onboardingOperation = (operation: () => Promise<unknown>): void => {
+    if (onboardingBusy) return;
+    setOnboardingBusy(true);
+    setOnboardingError("");
+    void operation().catch(cause => setOnboardingError(onboardingErrorMessage(cause))).finally(() => setOnboardingBusy(false));
+  };
+  const onboarding = state.onboarding;
+  const nextStep = nextOnboardingStep(onboarding.step);
+  const onboardingRecoveryBlocked = onboarding.persistenceError === "onboarding_corrupt" || onboarding.persistenceError === "onboarding_version_unsupported";
+  const onboardingDisabled = onboardingBusy || onboardingRecoveryBlocked || !state.computer.agreementAccepted;
   const connectGemini = (event: FormEvent): void => {
     event.preventDefault();
     if (!key.trim() || !state.vaultAvailable || state.providerSettingsLocked || manualBusy) return;
@@ -136,6 +174,19 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
       </nav>
     </div>
     <main id="assistant-setup" ref={pageContent} tabIndex={-1} className="settings-content" aria-label={`${page} settings`}>
+    {onboarding.gate === "onboarding" && <section className="settings-card onboarding-gate" aria-label="Onboarding" data-testid="onboarding-gate">
+      <h2>Finish setting up Latham</h2>
+      <p role="status">Current step: {onboardingStepLabels[onboarding.step]}.</p>
+      {onboarding.persistenceError === "onboarding_persist_failed" && <p className="error" role="alert">Setup progress could not be saved.{onboarding.recoveryRequired ? " Retry when storage access is available." : ""}</p>}
+      {onboardingRecoveryBlocked && <p className="error" role="alert">Saved setup progress could not be read safely. Check the Windows recovery guide.</p>}
+      {!state.computer.agreementAccepted && <p className="muted">Accept the first-run agreement by enabling Latham in General to continue.</p>}
+      {onboardingError && <p className="error" role="alert">{onboardingError}</p>}
+      <div className="setup-buttons">
+        {nextStep && <button className="primary" disabled={onboardingDisabled} onClick={() => onboardingOperation(() => window.setup.onboardingProgress(nextStep))}>Continue setup</button>}
+        <button disabled={onboardingDisabled} onClick={() => onboardingOperation(() => window.setup.onboardingComplete())}>Finish setup</button>
+        <button disabled={onboardingDisabled} onClick={() => onboardingOperation(() => window.setup.onboardingVoiceLater())}>Set up voice later</button>
+      </div>
+    </section>}
     {state.providerSettingsLocked && <p className="error" role="alert">Saved AI settings could not be read. See the Windows recovery guide.</p>}
       {state.providerSettingsNotice && <p className="mini" role="status" data-testid="provider-settings-notice">{state.providerSettingsNotice}</p>}
   {state.providerSettingsPersistenceError && <p className="error" role="alert" data-testid="provider-persistence-error">{providerPersistenceMessage(state.providerSettingsPersistenceError)}</p>}

@@ -9,7 +9,7 @@ import type { WorkflowState, WorkflowGoal, WorkflowShortcut } from "./workflow";
 import type { ManagedState } from "./managed";
 import type { BrowserId, Trial } from "./compatibility";
 import type { ModelStatus } from "./models";
-import type { OnboardingState } from "./onboarding";
+import type { OnboardingOutcome, OnboardingState, OnboardingStep } from "./onboarding";
 
 import { siteForPage } from "./sites";
 export { sites } from "./sites";
@@ -112,6 +112,9 @@ export interface SetupBridge {
   modelCancel(): Promise<{ cancelled: boolean }>;
   modelRepair(componentId: string): Promise<ModelStatus>;
   modelRemove(componentId: string): Promise<ModelStatus>;
+  onboardingProgress(step: OnboardingStep): Promise<OnboardingState>;
+  onboardingComplete(outcome?: OnboardingOutcome): Promise<OnboardingState>;
+  onboardingVoiceLater(): Promise<OnboardingState>;
   visualPermission(allowed: boolean): Promise<void>;
   visualFind(query: { text: string; route: VisualRoute; model: string }): Promise<void>;
   visualHighlight(id: string): Promise<void>;

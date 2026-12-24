@@ -1,4 +1,5 @@
-// Validated, atomic onboarding marker persistence (WP 11.6.1).
+// Validated, atomic onboarding marker persistence (WP 11.6.1) and explicit
+// renderer-authorized progression/completion operations (WP 11.6.2).
 //
 // Only `onboarding.json` and operation-owned uniquely named exclusive temporary
 // files in the same directory are ever written. Corrupt,
@@ -11,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  onboardingSteps,
   onboardingVersion,
   parseOnboardingMarker,
   resolveOnboarding,
@@ -23,6 +25,7 @@ import {
 const maximumMarkerBytes = 4096;
 const markerReadBufferBytes = maximumMarkerBytes + 1;
 const maximumTempFileAttempts = 8;
+const progressSteps: readonly string[] = onboardingSteps.filter(step => step !== "complete");
 let tempFileSequence = 0;
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -174,6 +177,45 @@ export class OnboardingStore {
     }
     this.marker = next;
     this.error = "";
+  }
+
+  // Explicit renderer-authorized onboarding progression. Consent is derived
+  // from the live agreement authority supplied by main, never from renderer
+  // input, and persistence goes through the same validated atomic save path.
+  progress(inputs: OnboardingInputs, step: unknown): OnboardingMarker {
+    if (typeof step !== "string" || !progressSteps.includes(step)) throw new Error("invalid_onboarding_step");
+    if (this.markerUnusable) throw new Error(this.error || "onboarding_corrupt");
+    if (this.marker?.status === "completed") throw new Error("onboarding_already_completed");
+    if (!inputs.agreementAccepted) throw new Error("onboarding_agreement_required");
+    return this.save({
+      version: onboardingVersion,
+      status: "in_progress",
+      step: step as OnboardingMarker["step"],
+      outcome: null,
+      consent: { agreementAcknowledged: true }
+    });
+  }
+
+  // Explicit completion. Normal completion still requires live speech
+  // readiness; "voice_later" is the documented escape hatch and only needs the
+  // live agreement authority. Both persist only validated markers.
+  complete(inputs: OnboardingInputs, outcome: unknown): OnboardingMarker {
+    if (outcome !== "completed" && outcome !== "voice_later") throw new Error("invalid_onboarding_outcome");
+    if (this.markerUnusable) throw new Error(this.error || "onboarding_corrupt");
+    if (this.marker?.status === "completed") throw new Error("onboarding_already_completed");
+    if (!inputs.agreementAccepted) throw new Error("onboarding_agreement_required");
+    if (outcome === "completed" && !inputs.speechReady) throw new Error("onboarding_speech_required");
+    return this.save({
+      version: onboardingVersion,
+      status: "completed",
+      step: "complete",
+      outcome,
+      consent: { agreementAcknowledged: true }
+    });
+  }
+
+  completeVoiceLater(inputs: OnboardingInputs): OnboardingMarker {
+    return this.complete(inputs, "voice_later");
   }
 
   private createTempFile(): { fd: number; path: string } {

@@ -10,6 +10,8 @@ import { LocalFixtureExecutor } from "./fixture-executor";
 import { Storage } from "./storage";
 import { ProviderStore } from "./provider-store";
 import { OnboardingStore } from "./onboarding-store";
+import { OnboardingGate } from "./onboarding-gate";
+import { registerOnboardingIpc } from "./onboarding-ipc";
 import { Voice } from "./voice";
 import { inspectLocalModel } from "../../../../packages/speech/src/providers";
 import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
@@ -96,6 +98,7 @@ async function boot(): Promise<void> {
   let handsfree: Handsfree;
   let visual: VisualController;
   let companion: Companion | undefined;
+  let onboardingGate: OnboardingGate | undefined;
   let computer: Computer;
   let controlHold: ControlHold | undefined;
   let controlHoldReady = false;
@@ -178,12 +181,22 @@ async function boot(): Promise<void> {
     agreementAccepted: computer.state.agreementAccepted,
     speechReady: onboardingSpeechReady()
   });
+  const onboardingUnlocked = (): boolean => onboardingGate?.isUnlocked() === true;
+  const showCompanionIfUnlocked = (): boolean => {
+    if (!onboardingUnlocked()) return false;
+    companion?.show();
+    return true;
+  };
   const setupState = (): SetupState => {
     if (!startupGate.ready) throw new Error("controllers_not_ready");
     return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), onboarding: onboardingStore.state(onboardingInputs()), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
   };
   const setupSend = (): void => {
     if (quitting) return;
+    // Re-evaluate the fail-closed onboarding gate on every published state
+    // change (for example agreement revocation). This is read-only: visibility
+    // may change, but no marker is migrated or persisted here.
+    onboardingGate?.sync({ showSettingsOnLock: true });
     // No dispatch until every controller setupState() reads exists. Callbacks
     // fired while boot() is still constructing controllers (including
     // ModelManager status updates during initialize()) are dropped safely and
@@ -312,7 +325,7 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:state", event => { guard(event); return setupState(); });
   ipcMain.handle("setup:computer-configure", async (event, input: unknown) => { guard(event); stopAll(); await waitFence(() => computer.state.fenceConfirmed && desktop.state.fenceConfirmed && (!chrome.connected || chrome.fenceConfirmed)); computer.configure(input); if (computer.state.allowed) companionTarget = "computer"; setupSend(); });
   ipcMain.handle("setup:computer-disable", async event => { guard(event); stopAll(); await waitFence(() => computer.state.fenceConfirmed); computer.configure({ allowed: false, images: false, browserAllowed: false, route: computer.state.route, model: computer.state.model, deniedApps: computer.state.deniedApps }); setupSend(); });
-  ipcMain.handle("setup:computer-review", event => { guard(event); companionNoticeId++; companion?.show(); companion?.send(); });
+  ipcMain.handle("setup:computer-review", event => { guard(event); companionNoticeId++; showCompanionIfUnlocked(); companion?.send(); });
   ipcMain.handle("setup:computer-reconcile", event => { guard(event); computer.reconcile(); companionNotice = "Previous result checked. Hold both mouse buttons for a new command."; handsfree.state.message = companionNotice; companionNoticeId++; setupSend(); });
   ipcMain.handle("setup:computer-unblock", (event, origin: unknown) => { guard(event); computer.unblockOrigin(origin); });
   ipcMain.handle("setup:computer-run", async (event, goal: unknown) => { guard(event); await useComputer(); voice.cancel(); const task = computer.run(goal); win.hide(); return task; });
@@ -434,7 +447,6 @@ async function boot(): Promise<void> {
   companion = new Companion(localSession, companionState,
     (id, sequence, pcm) => { if (microphoneOwner === "companion") handsfree.frame(id, sequence, pcm); },
     id => { if (microphoneOwner === "companion") handsfree.fail(id); }, stopAll, (id, approved) => computer.approve(id, approved), () => computer.pendingImage);
-  showLatham = () => companion!.show();
   const activationHooks: ActivationHooks = {
     prepareSession: () => voice.prepareSession(),
     useComputer: token => useComputer(token),
@@ -451,6 +463,7 @@ async function boot(): Promise<void> {
   };
   let talkStarting = false;
   const talk = async (mode: "single" | "hold" = "single", stillHeld = (): boolean => true): Promise<string | null> => {
+    if (!onboardingUnlocked()) { showSettings(); return null; }
     companion!.show();
     if (talkStarting || handsfree.active || voice.status !== "idle") { if (mode === "single") stopAll(); return null; }
     talkStarting = true;
@@ -507,7 +520,17 @@ async function boot(): Promise<void> {
       win.showInactive(); win.focus();
     }));
   };
-  ipcMain.handle("setup:companion", event => { guard(event); stopAll(); companion!.show(); win.hide(); });
+  onboardingGate = new OnboardingGate(onboardingStore, onboardingInputs, {
+    showCompanion: () => companion!.show(),
+    hideCompanion: () => { if (companion && !companion.window.isDestroyed() && companion.window.isVisible()) companion.window.hide(); },
+    showSettings,
+    hideSettings: () => { if (!win.isDestroyed() && win.isVisible()) win.hide(); }
+  });
+  showLatham = () => { if (!showCompanionIfUnlocked()) showSettings(); };
+  // Explicit renderer-authorized onboarding progression IPC. Consent comes
+  // from the live agreement authority and persistence stays in main.
+  registerOnboardingIpc(ipcMain, event => guard(event as IpcMainEvent | IpcMainInvokeEvent), () => onboardingGate ?? null, setupSend);
+  ipcMain.handle("setup:companion", event => { guard(event); if (!onboardingUnlocked()) throw new Error("onboarding_required"); stopAll(); companion!.show(); win.hide(); });
   ipcMain.handle("setup:companion-talk", async event => { guard(event); await talk(); });
   const bitmap = Buffer.alloc(24 * 24 * 4);
   for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) {
@@ -519,7 +542,7 @@ async function boot(): Promise<void> {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Talk · one command", accelerator: "CommandOrControl+Alt+Space", click: () => void talk() },
     { label: "Stop", accelerator: shortcut, click: stopAll },
-    { label: "Show task status", click: () => { companionNoticeId++; companion!.show(); companion!.send(); } },
+    { label: "Show task status", click: () => { companionNoticeId++; showCompanionIfUnlocked(); companion!.send(); } },
     { type: "separator" },
     { label: "Command app", submenu: [
       { label: "Universal computer use", type: "radio", checked: true, click: () => { stopAll(); companionTarget = "computer"; companion!.send(); } },
@@ -527,12 +550,12 @@ async function boot(): Promise<void> {
       { label: "Prepared Notepad", type: "radio", click: () => { stopAll(); companionTarget = "desktop"; companion!.send(); } }
     ] },
     { label: "Follow cursor", type: "checkbox", checked: true, click: item => { companion!.follow = item.checked; companion!.position(); } },
-    { label: "Show companion", click: () => companion!.show() },
+    { label: "Show companion", click: () => { showCompanionIfUnlocked(); } },
     { label: "Hide companion", click: () => { stopAll(); companion!.window.hide(); } },
     { label: "Settings…", click: showSettings },
     { type: "separator" }, { label: "Quit Latham", click: () => app.quit() }
   ]));
-  tray.on("click", () => { companion!.show(); tray.popUpContextMenu(); });
+  tray.on("click", () => { showCompanionIfUnlocked(); tray.popUpContextMenu(); });
   stopShortcutRegistered = globalShortcut.register(shortcut, stopAll);
   talkShortcutRegistered = globalShortcut.register("CommandOrControl+Alt+Space", () => void talk());
   globalShortcut.register("CommandOrControl+Alt+Enter", () => { const id = computer.state.pending?.id; if (id) computer.approve(id, true); });
@@ -576,15 +599,19 @@ async function boot(): Promise<void> {
   await win.loadURL("latham://app/index.html");
   companion.position(true);
   await companion.window.loadURL("latham://companion/index.html");
-  companion.show();
+  // Fail-closed startup visibility: the companion opens only with a persisted
+  // completed onboarding marker and live agreement acceptance; otherwise the
+  // onboarding/settings surface opens. Existing non-companion test harnesses
+  // also inspect Settings when unlocked.
+  onboardingGate.applyStartup({
+    showSettingsWhenUnlocked: process.argv.includes("--latham-test") && !process.argv.includes("--latham-companion")
+  });
   const closeControl = watchControl(join(__dirname, "native/Latham.ControlKey.exe"), controlHold, ready => {
     controlHoldReady = ready;
     if (!ready && handsfree.holdToTalk) handsfree.end("Mouse hold unavailable. Work cancelled; microphone off.");
     companion!.send();
   });
   app.on("before-quit", closeControl);
-  // Existing acceptance harnesses inspect settings; production opens only the companion.
-  if (!computer.state.agreementAccepted || (process.argv.includes("--latham-test") && !process.argv.includes("--latham-companion"))) showSettings();
 }
 app.on("will-quit", () => { globalShortcut.unregisterAll(); tray?.destroy(); });
 if (locked) void app.whenReady().then(boot).catch(() => { console.error("Latham startup failed."); app.exit(1); });

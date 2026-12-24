@@ -1,11 +1,12 @@
-// WP 11.6.1 onboarding contracts and fail-closed state derivation.
+// WP 11.6.1 onboarding contracts and fail-closed state derivation (shared with
+// the WP 11.6.2 gate/visibility slice).
 //
 // The durable marker stores only version/status/step/outcome and a consent
 // acknowledgement. It never stores audio, transcripts, credentials, provider
 // fields, raw errors, filesystem paths, or arbitrary renderer data. The
 // onboarding agreement acknowledgement is intentionally separate from
-// `computer.allowed`; consent handoff and startup/companion visibility gating
-// belong to later WP 11.6 subtasks.
+// `computer.allowed`; startup/companion visibility is derived from the safe
+// OnboardingState projection plus live main-process agreement/readiness inputs.
 import { record } from "./index";
 
 export const onboardingVersion = 1;

@@ -70,7 +70,7 @@ function App() {
         <h1>Latham <span>Settings</span></h1>
       </div>
       <div className="header-tools">
-        <button className="back-to-companion" onClick={() => void window.setup.showCompanion()}>Back to companion</button>
+        <button className="back-to-companion" onClick={() => void window.setup.showCompanion().catch(() => {})}>Back to companion</button>
         <button className="stop" aria-keyshortcuts="Control+Alt+." onClick={() => void act(() => window.latham.stop())}>Stop <kbd aria-hidden="true">Ctrl Alt .</kbd></button>
       </div>
     </header>
