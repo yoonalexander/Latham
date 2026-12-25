@@ -4,6 +4,7 @@ import { resolve, join, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { extensionId, hostName } from "../../apps/desktop/src/main/native-bridge";
 import { wav } from "../../packages/speech/src/providers";
+import { seedCompletedOnboarding } from "./onboarding-fixture";
 
 export const google = `<!doctype html><html><head><title>Search fixture</title></head><body style="min-height:2400px"><form action="https://www.google.com/search" method="get"><label>Search<textarea name="q" aria-label="Search"></textarea></label><input type="submit" name="btnK" aria-label="Google Search" value="Google Search"></form><label>Password<input type="password" value="PRIVATE_PASSWORD_SENTINEL"></label><input type="file"><button id="continue">Continue</button><button>Apply for job</button><label>Nickname<input id="autosave"></label><button>Easy Apply</button><iframe src="https://denied.example/frame"></iframe><output id="effects">0</output><script>document.querySelector('#continue').onclick=()=>document.querySelector('#effects').textContent='1';document.querySelector('#autosave').oninput=()=>document.querySelector('#effects').textContent='1';</script></body></html>`;
 export const youtube = `<!doctype html><html><head><title>YouTube fixture</title></head><body style="min-height:2400px"><yt-searchbox><form action="/results" method="get"><label>Search<input name="search_query" type="text"></label></form><button aria-label="Search">Search</button></yt-searchbox><ytd-video-renderer><a id="video-title" href="/watch?v=abcdefghijk">Piano lesson</a></ytd-video-renderer><ytd-video-renderer><a id="video-title" href="/watch?v=lmnopqrstuv">Piano lesson</a></ytd-video-renderer><button>Send message</button></body></html>`;
@@ -13,6 +14,8 @@ function backupRegistry(): () => void {
 }
 export async function setup(imageGrant = true, allSites = false, browser: "chrome" | "edge" = process.env.LATHAM_TEST_BROWSER === "edge" ? "edge" : "chrome") {
   mkdirSync(".test-artifacts", { recursive: true }); const restore = backupRegistry(), directory = mkdtempSync(resolve(".test-artifacts/page-app-"));
+  writeFileSync(join(directory, "computer.json"), JSON.stringify({ version: 2, agreementVersion: 1, options: { allowed: false, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite" }, uncertain: false, deniedApps: [], deniedOrigins: [] }));
+  seedCompletedOnboarding(directory);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const tone = new Int16Array(32000); for (let i = 0; i < tone.length; i++) tone[i] = Math.round(8000 * Math.sin(i * Math.PI * 880 / 16000)); const capture = join(directory, "capture.wav"); writeFileSync(capture, wav(new Uint8Array(tone.buffer)));
   const app = await _electron.launch({ args: [resolve("dist/main.cjs"), "--latham-test", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${capture}`], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });

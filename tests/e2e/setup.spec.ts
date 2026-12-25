@@ -30,9 +30,9 @@ test("quick setup connects Gemini and selects it for voice without opening advan
     await page.getByLabel("Gemini API key", { exact: true }).fill("FAKE_SETUP_FLOW_KEY_123456789012345");
     await page.getByRole("button", { name: "Connect Gemini", exact: true }).click();
     await expect.poll(() => page.evaluate(async () => (await window.setup.state()).keyStored)).toBe(true);
-    await expect.poll(() => page.evaluate(async () => (await window.setup.state()).settings.mode)).toBe("cloud");
-    expect(JSON.parse(readFileSync(join(directory, "providers.json"), "utf8")).settings.mode).toBe("cloud");
-    await expect(page.getByRole("status").filter({ hasText: "Gemini configured" })).toBeVisible();
+    await expect.poll(async () => (await page.evaluate(() => window.setup.state())).settings.speechProvider).toBe("gemini_live");
+    expect(JSON.parse(readFileSync(join(directory, "providers.json"), "utf8")).settings.speechProvider).toBe("gemini_live");
+    await expect(page.getByTestId("speech-provider-status")).toContainText("Gemini key saved");
     await page.getByRole("button", { name: "General", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Hold both mouse buttons to talk", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Current setup" })).toContainText("Gemini");
@@ -42,6 +42,8 @@ test("quick setup connects Gemini and selects it for voice without opening advan
     await page.getByRole("button", { name: "Shortcuts", exact: true }).click();
     await expect(page.getByRole("main")).toContainText("Ctrl + Alt + Space");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Finish setup", exact: true }).click();
+    await expect(page.getByTestId("onboarding-gate")).toHaveCount(0);
     await page.evaluate(() => window.setup.selectCompanionTarget("chrome"));
     await page.evaluate(() => window.setup.talkFromCompanion());
     expect((await companion.evaluate(() => window.companion.state())).message).toBe("Connect Latham's browser extension in Settings.");

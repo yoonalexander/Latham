@@ -2,6 +2,7 @@ import { test, expect, _electron } from "@playwright/test";
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { setup, mockLiveSpeech } from "./browser-fixture";
+import { seedCompletedOnboarding } from "./onboarding-fixture";
 import { wav } from "../../packages/speech/src/providers";
 import { spawn, execFileSync } from "node:child_process";
 
@@ -12,6 +13,7 @@ function rememberAgreement(directory: string, uncertain = false): void {
 test("uncertain-result guidance points to explicit recovery without replaying the previous task", async () => {
   const directory = mkdtempSync(resolve(".test-artifacts/computer-recovery-ui-")), bootstrap = join(directory, "bootstrap.cjs");
   rememberAgreement(directory, true);
+  seedCompletedOnboarding(directory);
   writeFileSync(bootstrap, `const child = require("node:child_process"), spawn = child.spawn; globalThis.recoveryWorkerCalls = 0;
     child.spawn = (file, ...args) => { if (file.endsWith("Latham.ComputerAgent.exe")) { globalThis.recoveryWorkerCalls++; throw new Error("Unexpected input replay"); } return spawn(file, ...args); };
     require(${JSON.stringify(resolve("dist/main.cjs"))});`);
@@ -64,10 +66,12 @@ test("one click enables app access without starting capture, and disable survive
     await page.getByRole("button", { name: "App access", exact: true }).click();
     await expect(page.getByLabel("Allow window images", { exact: true })).not.toBeChecked();
     await expect(page.getByLabel("Include browser windows without the extension", { exact: true })).not.toBeChecked();
-    await page.getByText("Provider and app blocks", { exact: true }).click();
+    await page.getByText("App blocks", { exact: true }).click();
     await page.getByLabel("Blocked process names (comma separated)", { exact: true }).fill("notepad");
     await page.getByRole("button", { name: "Save universal access settings", exact: true }).click();
     await expect.poll(async () => (await page.evaluate(() => window.setup.state())).computer.deniedApps).toEqual(["notepad"]);
+    await page.getByRole("button", { name: "Set up voice later", exact: true }).click();
+    await expect(page.getByTestId("onboarding-gate")).toHaveCount(0);
     await app.close(); app = await launch(); page = await settings();
     expect((await page.evaluate(() => window.setup.state())).computer).toMatchObject({ agreementAccepted: true, allowed: true, images: false, browserAllowed: false, deniedApps: ["notepad"], needsReview: false });
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(false);
@@ -83,6 +87,7 @@ test("one click enables app access without starting capture, and disable survive
 test("plain Electron launch opens Settings on the first request without a debugger", async () => {
   const directory = mkdtempSync(resolve(".test-artifacts/settings-plain-launch-")), bootstrap = join(directory, "bootstrap.cjs");
   rememberAgreement(directory);
+  seedCompletedOnboarding(directory);
   // Playwright's Electron debugger changes this first-show behavior; use a plain child process.
   writeFileSync(bootstrap, `const { app, BrowserWindow, Tray } = require("electron");
     let menu; const original = Tray.prototype.setContextMenu;
@@ -115,7 +120,8 @@ test("a Settings request during startup waits for the UI instead of exposing an 
   mkdirSync(".test-artifacts", { recursive: true });
   const directory = mkdtempSync(resolve(".test-artifacts/settings-startup-")), bootstrap = join(directory, "bootstrap.cjs");
   rememberAgreement(directory);
-  writeFileSync(bootstrap, `const { app, Tray, session } = require("electron"); const original = Tray.prototype.setContextMenu; Tray.prototype.setContextMenu = function(menu) { globalThis.lathamTestTray = { tray: this, menu }; return original.call(this, menu); }; app.on("ready", () => { const protocol = session.fromPartition("latham-phase0").protocol; const handle = protocol.handle.bind(protocol); protocol.handle = (scheme, handler) => handle(scheme, async request => { if (request.url === "latham://app/renderer.js") await new Promise(resolve => { globalThis.releaseSettingsScript = resolve; }); return handler(request); }); }); require(${JSON.stringify(resolve("dist/main.cjs"))});`);
+  seedCompletedOnboarding(directory);
+  writeFileSync(bootstrap, `const { app, Tray, session, ipcMain } = require("electron"); const original = Tray.prototype.setContextMenu; Tray.prototype.setContextMenu = function(menu) { globalThis.lathamTestTray = { tray: this, menu }; return original.call(this, menu); }; const handleIpc = ipcMain.handle.bind(ipcMain); ipcMain.handle = (channel, listener) => channel !== "setup:ready" ? handleIpc(channel, listener) : handleIpc(channel, async (...args) => { await new Promise(resolve => { globalThis.releaseSettingsReady = resolve; }); return listener(...args); }); app.on("ready", () => { const protocol = session.fromPartition("latham-phase0").protocol; const handle = protocol.handle.bind(protocol); protocol.handle = (scheme, handler) => handle(scheme, async request => { if (request.url === "latham://app/renderer.js") await new Promise(resolve => { globalThis.releaseSettingsScript = resolve; }); return handler(request); }); }); require(${JSON.stringify(resolve("dist/main.cjs"))});`);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const app = await _electron.launch({ args: [bootstrap, "--latham-test", "--latham-companion"], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });
   try {
@@ -128,18 +134,23 @@ test("a Settings request during startup waits for the UI instead of exposing an 
     });
     expect(visibleBeforeReady, "The first Settings click must not expose its window before the renderer loads.").toBe(false);
     await app.evaluate(() => Reflect.get(globalThis, "releaseSettingsScript")());
+    await expect.poll(() => app.evaluate(() => typeof Reflect.get(globalThis, "releaseSettingsReady"))).toBe("function");
+    // Let the unlocked startup settle while Settings readiness is still pending.
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://companion/index.html")!.isVisible())).toBe(true);
+    await app.evaluate(() => Reflect.get(globalThis, "releaseSettingsReady")());
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(true);
     const settings = app.context().pages().find(page => page.url() === "latham://app/index.html")!;
     await expect(settings.getByRole("heading", { name: "Try Latham", exact: true })).toBeVisible();
     await settings.locator("h1").click();
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(true);
-  } finally { await app.evaluate(() => Reflect.get(globalThis, "releaseSettingsScript")?.()).catch(() => {}); await app.close(); }
+  } finally { await app.evaluate(() => { Reflect.get(globalThis, "releaseSettingsScript")?.(); Reflect.get(globalThis, "releaseSettingsReady")?.(); }).catch(() => {}); await app.close(); }
 });
 
 test("the first tray Settings click after companion startup paints settings and keeps them open", async () => {
   mkdirSync(".test-artifacts", { recursive: true });
   const directory = mkdtempSync(resolve(".test-artifacts/settings-first-open-")), bootstrap = join(directory, "bootstrap.cjs");
   rememberAgreement(directory);
+  seedCompletedOnboarding(directory);
   writeFileSync(bootstrap, `const { Tray } = require("electron"); const setContextMenu = Tray.prototype.setContextMenu; Tray.prototype.setContextMenu = function(menu) { globalThis.lathamTestTray = { tray: this, menu }; return setContextMenu.call(this, menu); }; require(${JSON.stringify(resolve("dist/main.cjs"))});`);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const app = await _electron.launch({ args: [bootstrap, "--latham-test", "--latham-companion"], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });
@@ -171,6 +182,7 @@ test("the first tray Settings click after companion startup paints settings and 
 test("first Settings open prepares geometry before entering the native show call", async () => {
   const directory = mkdtempSync(resolve(".test-artifacts/settings-show-order-")), bootstrap = join(directory, "bootstrap.cjs");
   rememberAgreement(directory);
+  seedCompletedOnboarding(directory);
   writeFileSync(bootstrap, `const { Tray } = require("electron"); const original = Tray.prototype.setContextMenu; Tray.prototype.setContextMenu = function(menu) { globalThis.settingsTrayMenu = menu; return original.call(this, menu); }; require(${JSON.stringify(resolve("dist/main.cjs"))});`);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const app = await _electron.launch({ args: [bootstrap, "--latham-test", "--latham-companion"], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });
@@ -216,6 +228,7 @@ test("default shell is a transparent non-focusing companion with isolated APIs a
   mkdirSync(".test-artifacts", { recursive: true });
   const directory = mkdtempSync(resolve(".test-artifacts/companion-"));
   rememberAgreement(directory);
+  seedCompletedOnboarding(directory);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const app = await _electron.launch({ args: [resolve("dist/main.cjs"), "--latham-test", "--latham-companion", "--use-fake-device-for-media-stream"], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });
   try {
@@ -252,6 +265,7 @@ test("cursor follower stays beside the cursor after repeated movement and at the
   mkdirSync(".test-artifacts", { recursive: true });
   const directory = mkdtempSync(resolve(".test-artifacts/companion-position-"));
   rememberAgreement(directory);
+  seedCompletedOnboarding(directory);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const app = await _electron.launch({ args: [resolve("dist/main.cjs"), "--latham-test", "--latham-companion"], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });
   try {
@@ -304,6 +318,7 @@ test("companion side switches ease continuously, resist boundary jitter and hono
   mkdirSync(".test-artifacts", { recursive: true });
   const directory = mkdtempSync(resolve(".test-artifacts/companion-motion-"));
   rememberAgreement(directory);
+  seedCompletedOnboarding(directory);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const app = await _electron.launch({ args: [resolve("dist/main.cjs"), "--latham-test", "--latham-companion"], env: { ...env, LATHAM_TEST_DATA_DIR: directory } });
   try {

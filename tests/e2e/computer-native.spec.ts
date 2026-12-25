@@ -2,13 +2,14 @@ import { test, expect, chromium, _electron } from "@playwright/test";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 import { Computer, WindowsComputer, computerDecision } from "../../apps/desktop/src/main/computer";
 import type { ComputerAction } from "../../packages/contracts/src/computer";
 import { localDetector, type DetectorEvent } from "../../apps/desktop/src/main/local-detector";
 import { emptyComputer } from "../../packages/contracts/src/computer";
 import { GeminiLiveSpeech } from "../../packages/speech/src/live-transcribe";
 import { Handsfree } from "../../apps/desktop/src/main/handsfree";
+import { seedCompletedOnboarding } from "./onboarding-fixture";
 const geminiComputerProviders = { reasoningProvider: () => "gemini" as const, ollamaModel: () => "qwen2.5:1.5b" };
 // Live provider tests retain metadata and synthetic screenshots, never execution traces.
 test.use({ trace: "off" });
@@ -374,6 +375,8 @@ test("Electron companion confirms a task once, marks image clicks and rejects st
   test.setTimeout(60000);
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined && pair[0] !== "ELECTRON_RUN_AS_NODE"));
   const directory = mkdtempSync(resolve(".test-artifacts/computer-electron-"));
+  writeFileSync(join(directory, "computer.json"), JSON.stringify({ version: 2, agreementVersion: 1, options: { allowed: false, images: false, browserAllowed: false, route: "cloud", model: "gemini-3.1-flash-lite" }, uncertain: false, deniedApps: [], deniedOrigins: [] }));
+  seedCompletedOnboarding(directory);
   const bootstrap = resolve(directory, "bootstrap.cjs");
   writeFileSync(bootstrap, `const { EventEmitter } = require("node:events"), { PassThrough } = require("node:stream"), childProcess = require("node:child_process");
   const originalSpawn = childProcess.spawn; globalThis.fixtureText = ""; let focused = false;

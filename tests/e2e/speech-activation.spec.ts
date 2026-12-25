@@ -1,6 +1,7 @@
 import { test, expect, _electron, type ElectronApplication, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { seedCompletedOnboarding } from "./onboarding-fixture";
 
 // Production-path tests for SpeechActivation wiring in apps/desktop/src/main/index.ts.
 // A controlled speech-worker child process lets each test hold the real
@@ -106,6 +107,7 @@ async function launch(directory?: string): Promise<Harness> {
     deniedApps: [],
     deniedOrigins: [],
   }));
+  seedCompletedOnboarding(dataDirectory);
   const bootstrap = join(dataDirectory, "bootstrap.cjs");
   writeFileSync(bootstrap, bootstrapSource(resolve("dist/main.cjs")));
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] =>

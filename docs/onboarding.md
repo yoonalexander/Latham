@@ -1,6 +1,6 @@
 # Consumer Onboarding & Settings UX Specification
 
-**Status:** Proposed design (Phase 11, Work Packages 11.6 and 11.7). WP 11.6.1 marker persistence/derivation and the WP 11.6.2 gate/IPC/visibility slice (awaiting technical lead review) are implemented; the full guided wizard screens, `tests/e2e/onboarding.spec.ts`/screenshot acceptance, and WP 11.7 settings redesign are not yet implemented in `apps/desktop/src/renderer/`.
+**Status:** Proposed design (Phase 11, Work Packages 11.6 and 11.7). WP 11.6.1 marker persistence/derivation and the WP 11.6.2a gate/IPC/visibility slice are complete - reviewed (technical lead approval of `9c2c3bc`; on `wp-11-6-onboarding`, unmerged to `main`); the WP 11.6.2b companion e2e fixture alignment is implemented and awaiting technical lead review. The full guided wizard screens, `tests/e2e/onboarding.spec.ts`/screenshot acceptance, and WP 11.7 settings redesign are not yet implemented in `apps/desktop/src/renderer/`.
 **Authoritative scope:** Consumer onboarding wizard, accessibility/DPI rules, and General vs. Advanced settings separation.  
 **Related documents:** [Phase 11 Roadmap](phase11.md), [Model & Runtime Management](model-management.md), [Distribution Editions](distribution.md), [Architecture](architecture.md), [Companion Controls](companion.md).
 
