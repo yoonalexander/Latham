@@ -1,5 +1,22 @@
 # Evaluation and acceptance
 
+## Phase 11.9 — Offline Edition Windows NSIS packaging evidence (2026-12-28)
+
+Executed on the development Windows 11 x64 machine via `npm run package:offline` (`scripts/package-installer.mjs --edition=offline`, identical codebase and `electron-builder@26.18.0` NSIS pipeline as Standard, pre-stage SHA-256 + byte-size verification of `cohere-transcribe-2.0-nano-Q5_K_M.gguf` against `scripts/local-speech-manifest.mjs`, plus `ELECTRON_RUN_AS_NODE: "1"` fix in `services/local-speech-worker/src/manager.mjs` so packaged `Latham.exe` spawns the isolated local speech worker as Node).
+
+| Artifact | Bytes | SHA-256 | Signed |
+|---|---|---|---|
+| `Latham-Offline-Setup-0.9.0-x64.exe` | 478,396,135 | `8ec06f0f13a03b30360156cddf8a91a9be891ff66e39fdd77b6ca2af53be3762` | `false` (blocked under $0 budget) |
+
+**Packaged Offline verification (`.test-artifacts/releases/offline/win-unpacked/Latham.exe`, isolated `LATHAM_TEST_DATA_DIR`, zero network calls):**
+- `resources/edition.json` = `{ "edition": "offline", "version": "0.9.0" }`, bundled Q5_K_M GGUF present in `resources/bundled-models/cohere-transcribe-2-nano/`.
+- `window.setup.state()`: `model.state === "bundled"`, `model.source === "bundled"`, `speechProvider === "cohere_nano"`, `reasoningProvider === "deterministic"` (never claims offline LLM reasoning).
+- Onboarding Screen 2 displays `"Already included — no download needed."`; Screen 3 skips download (`Download voice model` button absent) and displays `"The local voice engine is ready."`.
+- End-to-end packaged local speech worker transcription of synthetic `open_notepad-zira.wav` via `beginTurn()` / `finishTurn()` produced `"Open Notepad."` with `fetchCalls === 0`.
+- `tests/security/packaging-config.test.ts`: **4/4 passed** (adds Offline edition config, missing `bundledModelsDir` fail-closed check, and `verifyBundledModel()` missing/size/checksum fail-closed tests).
+
+**Scope honesty & blockers:** Air-gapped clean-machine Windows installation, physical-microphone testing, and Windows Authenticode signing/SmartScreen remain deferred to WP 11.10 and the signing release gate.
+
 ## Phase 11.8 — Standard Edition Windows NSIS packaging evidence (2026-12-28)
 
 Executed on the development Windows 11 x64 machine via `npm run package:standard` (`scripts/package-installer.mjs --edition=standard`, `electron-builder@26.18.0`, `asar: true`, `asarUnpack` for `**/*.exe`, `**/*.dll`, `**/*.node`, `perMachine: false`, `oneClick: false`, `deleteAppDataOnUninstall: false`, `scripts/nsis/installer.nsh`).

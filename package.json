@@ -37,6 +37,7 @@
     "speech:safety": "node scripts/evaluate-local-speech-safety.mjs",
     "package:preview": "npm run build && node scripts/package-preview.mjs",
     "package:standard": "npm run build && node scripts/package-installer.mjs --edition=standard",
+    "package:offline": "npm run build && node scripts/package-installer.mjs --edition=offline",
     "test:visual": "npm run build && powershell.exe -NoProfile -File scripts/generate-visual-fixtures.ps1 && playwright test --project=chrome-and-fixture --no-deps --grep visual"
   },
   "devDependencies": {

@@ -1,9 +1,36 @@
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { models } from "./local-speech-manifest.mjs";
 
 export const VALID_EDITIONS = Object.freeze(["standard", "offline"]);
+export const PINNED_OFFLINE_MODEL = models.find(model => model.id === "cohere-transcribe-2-nano-q5_k_m");
+if (!PINNED_OFFLINE_MODEL) throw new Error("Pinned Q5_K_M model entry missing from local-speech-manifest.mjs");
+
+export async function verifyBundledModel(modelPath, expected = PINNED_OFFLINE_MODEL) {
+  let info;
+  try {
+    info = await stat(modelPath);
+  } catch {
+    throw new Error(`offline_model_missing: ${modelPath}`);
+  }
+  if (!info.isFile() || info.size !== expected.bytes) {
+    throw new Error(`offline_model_size_mismatch: expected ${expected.bytes} bytes, got ${info.size}`);
+  }
+  const sha256 = await new Promise((resolveHash, rejectHash) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(modelPath);
+    stream.on("data", chunk => hash.update(chunk));
+    stream.on("error", rejectHash);
+    stream.on("end", () => resolveHash(hash.digest("hex")));
+  });
+  if (sha256 !== expected.sha256) {
+    throw new Error(`offline_model_checksum_mismatch: expected ${expected.sha256}, got ${sha256}`);
+  }
+  return { bytes: info.size, sha256 };
+}
 
 export function parseEdition(argv = process.argv.slice(2)) {
   const flag = argv.find(arg => arg.startsWith("--edition="));
@@ -145,14 +172,13 @@ export async function packageInstaller(edition = parseEdition()) {
   // Write edition metadata.
   await writeFile(editionMetadataPath, JSON.stringify({ edition, version }, null, 2) + "\n");
 
-  // For Offline edition, stage the verified pinned Q5_K_M model.
+  // For Offline edition, verify and stage the pinned Q5_K_M model (fail closed on missing/size/hash mismatch).
   if (edition === "offline") {
+    const sourceModelPath = resolve(".test-artifacts/local-ai/asr/models", PINNED_OFFLINE_MODEL.file);
+    await verifyBundledModel(sourceModelPath, PINNED_OFFLINE_MODEL);
     const modelTargetDir = join(stageBundledModelsDir, "cohere-transcribe-2-nano");
     await mkdir(modelTargetDir, { recursive: true });
-    await cp(
-      resolve(".test-artifacts/local-ai/asr/models/cohere-transcribe-2.0-nano-Q5_K_M.gguf"),
-      join(modelTargetDir, "cohere-transcribe-2.0-nano-Q5_K_M.gguf")
-    );
+    await cp(sourceModelPath, join(modelTargetDir, PINNED_OFFLINE_MODEL.file));
   }
 
   const config = buildInstallerConfig({

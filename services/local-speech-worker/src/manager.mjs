@@ -514,7 +514,7 @@ export class LocalSpeechWorker {
     const child = spawn(this.#options.execPath, [this.#options.workerPath], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, LATHAM_ASR_WORKER: "1" }
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", LATHAM_ASR_WORKER: "1" }
     });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");

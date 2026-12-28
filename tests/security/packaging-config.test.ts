@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -24,6 +25,8 @@ type PackageInstallerModule = {
   parseEdition(argv?: string[]): string;
   shouldIncludeAppFile(sourcePath: string): boolean;
   buildInstallerConfig(options: Record<string, string | undefined>): InstallerConfig;
+  verifyBundledModel(modelPath: string, expected?: { bytes: number; sha256: string }): Promise<{ bytes: number; sha256: string }>;
+  PINNED_OFFLINE_MODEL: { id: string; file: string; bytes: number; sha256: string };
 };
 
 async function loadInstallerModule(): Promise<PackageInstallerModule> {
@@ -161,5 +164,41 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
     });
     expect(offlineConfig.win.artifactName).toBe("Latham-Offline-Setup-${version}-x64.exe");
     expect(offlineConfig.extraResources.some(item => item.to === "bundled-models")).toBe(true);
+
+    // Offline edition fails closed when bundledModelsDir is omitted.
+    expect(() => buildInstallerConfig({
+      edition: "offline",
+      version: "0.9.0",
+      electronVersion: "45.2.0",
+      stageAppDir: "C:\\stage\\app",
+      outputDir: "C:\\out\\offline",
+      speechResourcesDir: "C:\\stage\\speech",
+      noticesPath: "C:\\repo\\THIRD-PARTY-NOTICES.txt",
+      editionMetadataPath: "C:\\stage\\edition.json",
+      nsisIncludePath: "C:\\repo\\scripts\\nsis\\installer.nsh",
+      bundledModelsDir: undefined
+    })).toThrow(/Offline edition requires bundledModelsDir/);
+  });
+
+  test("Offline pre-stage model verification enforces exact byte size and SHA-256 and fails closed on mismatch", async () => {
+    const { verifyBundledModel, PINNED_OFFLINE_MODEL } = await loadInstallerModule();
+    expect(PINNED_OFFLINE_MODEL.bytes).toBe(385788960);
+    expect(PINNED_OFFLINE_MODEL.sha256).toBe("b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f");
+
+    const dir = mkdtempSync(join(tmpdir(), "latham-offline-verify-"));
+    try {
+      const samplePath = join(dir, "sample.gguf");
+      await expect(verifyBundledModel(samplePath, { bytes: 12, sha256: "0".repeat(64) })).rejects.toThrow(/offline_model_missing/);
+
+      const payload = Buffer.from("offline-model-bytes");
+      writeFileSync(samplePath, payload);
+      const exactSha = createHash("sha256").update(payload).digest("hex");
+
+      await expect(verifyBundledModel(samplePath, { bytes: payload.length + 1, sha256: exactSha })).rejects.toThrow(/offline_model_size_mismatch/);
+      await expect(verifyBundledModel(samplePath, { bytes: payload.length, sha256: "f".repeat(64) })).rejects.toThrow(/offline_model_checksum_mismatch/);
+      await expect(verifyBundledModel(samplePath, { bytes: payload.length, sha256: exactSha })).resolves.toEqual({ bytes: payload.length, sha256: exactSha });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
