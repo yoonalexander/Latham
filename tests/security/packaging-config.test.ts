@@ -201,4 +201,35 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("WP 11.11 provenance audit: every direct package.json dependency is recorded in docs/dependencies.md and bundled Phase 11 components appear in THIRD-PARTY-NOTICES.txt", () => {
+    const pkg = JSON.parse(readFileSync(resolve("package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const depsDoc = readFileSync(resolve("docs/dependencies.md"), "utf8");
+    const notices = readFileSync(resolve("THIRD-PARTY-NOTICES.txt"), "utf8");
+
+    const directDeps = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {})
+    ];
+    expect(directDeps.length).toBeGreaterThan(0);
+    for (const dep of directDeps) {
+      expect(depsDoc, `Missing dependency "${dep}" in docs/dependencies.md`).toContain(dep);
+    }
+
+    for (const bundled of [
+      "Electron",
+      "React",
+      "transcribe-cpp",
+      "@transcribe-cpp/win32-x64-cpu-vulkan",
+      "koffi",
+      "@koromix/koffi-win32-x64",
+      "Cohere Transcribe 2 Nano",
+      "b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f"
+    ]) {
+      expect(notices, `Missing bundled attribution "${bundled}" in THIRD-PARTY-NOTICES.txt`).toContain(bundled);
+    }
+  });
 });

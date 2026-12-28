@@ -139,9 +139,9 @@ guarantee future availability, free access or physical-microphone accuracy.
 
 ---
 
-## Phase 11 Local Speech Prototype (installed under gitignored `.test-artifacts/`, NOT a workspace dependency)
+## Phase 11 Local Speech Runtime & Bundled Packaging Provenance
 
-WP 11.1–11.2 installed and exercised the runtime on **2026-12-12**. These artifacts are **not** in `package.json`, `package-lock.json`, or any packaged release: `scripts/setup-local-speech-runtime.mjs` installs them into `.test-artifacts/local-ai/` with `--ignore-scripts`-free npm installs and hash verification, and `.test-artifacts/` is gitignored. No model weights, runtime binaries, or benchmark media are committed.
+WP 11.1–11.2 installed and exercised the runtime on **2026-12-12** into gitignored `.test-artifacts/local-ai/` via `scripts/setup-local-speech-runtime.mjs` (not workspace dependencies in `package.json` or `package-lock.json`; no model weights, runtime binaries, or benchmark media are committed). Starting in WP 11.5 and packaged in WP 11.8–11.9 (`scripts/package-installer.mjs`, `scripts/package-preview.mjs`), `transcribe-cpp@0.6.0`, `@transcribe-cpp/win32-x64-cpu-vulkan@0.6.0`, `koffi@3.5.0`, and `@koromix/koffi-win32-x64@3.5.0` are bundled under `resources/native/speech/` in **both** the Standard and Offline Windows installers, and the pinned Cohere Transcribe 2 Nano Q5_K_M model (`cohere-transcribe-2.0-nano-Q5_K_M.gguf`, 385,788,960 bytes) is bundled under `resources/bundled-models/` in the **Offline** installer (never in Standard), with full upstream attributions and license summaries in [`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt).
 
 | Installed component | Pinned version / revision | License | Measured footprint | Verified SHA-256 / integrity |
 |---|---|---|---|---|
@@ -171,6 +171,18 @@ The components below were researched against primary sources on **December 11, 2
 | **transcribe.cpp** (`handy-computer/transcribe.cpp`) | v0.6.0+ (`cohere_v2` backend, `bindings/typescript`) ([GitHub](https://github.com/handy-computer/transcribe.cpp)) | **MIT** (vendored `ggml`, `miniz` MIT) | Primary native ASR runtime candidate via official ESM + Koffi bindings in an isolated Latham child process. | Audit Windows x64 DLL + MSVC runtime dependencies, ASAR unpack layout, and `cohere_v2` CPU/Vulkan stability. |
 | **Koffi** (FFI addon used by `transcribe.cpp` TS binding) | Transitive via `transcribe.cpp` TS binding | **MIT** | Loads native `transcribe.cpp` DLLs in Node 22+ without per-Electron ABI recompilation. | Verify prebuilt `.node` binary provenance, ASAR unpacking, and crash-isolation boundary. |
 | **CrispASR** (`CrispStrobe/CrispASR`) | Checked `2026-12-11` ([GitHub](https://github.com/CrispStrobe/CrispASR)) | **MIT** | Secondary backup native C++ GGML ASR runtime (`--backend cohere`, Windows x64 AVX2 & legacy SSE2 zips). | Evaluate only if `transcribe.cpp` encounters accuracy, CPU baseline, or Vulkan stability blockers. |
-| **electron-builder** | Checked `2026-12-11` ([electron.build](https://www.electron.build/)) | **MIT** | Planned Windows NSIS packager (`perMachine: false`) for Standard and Offline editions. | Verify exact pinned version, clean NSIS LZMA build under 2 GB limit, and `asarUnpack` behavior. |
+| **electron-builder** | Installed `26.18.0` in `devDependencies` (WP 11.8) ([electron.build](https://www.electron.build/)) | **MIT** | Windows x64 per-user NSIS packager (`perMachine: false`, `asar: true`, `asarUnpack`) for Standard and Offline editions (`scripts/package-installer.mjs`). | Verified pinned version, LZMA builds well under 2 GB limit (130.8 MB Standard, 478.4 MB Offline), and `asarUnpack` native helper execution. |
 | **llama.cpp / node-llama-cpp** (Phase 12 candidate) | Checked `2026-12-11` ([GitHub](https://github.com/ggml-org/llama.cpp)) | **MIT** | Deferred Phase 12 candidate for automatically managed local reasoning (replacing manual Ollama setup). | Benchmark small Apache-2.0/permissive instruction models for JSON schema reliability and RAM impact in Phase 12. |
 | **Hugging Face `transformers`** | Checked `2026-12-11` ([GitHub](https://github.com/huggingface/transformers)) | **Apache-2.0** | Developer-only reference implementation for GGUF conversion parity checks; **excluded from consumer installations**. | Use only in offline/CI conversion & parity scripts. |
+
+---
+
+## Phase 11 Security & Dependency Provenance Audit Checklist (WP 11.11)
+
+Audited **2026-12-28** across `package.json`, `scripts/local-speech-manifest.mjs`, `packages/contracts/src/model-manifest.generated.ts`, `THIRD-PARTY-NOTICES.txt`, and `tests/security/packaging-config.test.ts`:
+
+- [x] **Direct npm dependencies:** All 9 root `devDependencies` (`@playwright/test@1.64.1`, `@types/node@26.6.6`, `@types/react@19.3.0`, `@types/react-dom@19.3.0`, `electron@45.2.0`, `electron-builder@26.18.0`, `esbuild@0.28.2`, `typescript@7.0.2`, `vitest@5.0.5`) and workspace renderer dependencies (`react@19.3.1`, `react-dom@19.3.1`) are pinned, MIT or Apache-2.0, $0 cost, and recorded above (enforced by `tests/security/packaging-config.test.ts`).
+- [x] **Pinned speech runtime & model provenance:** All 34 local speech artifacts in `scripts/local-speech-manifest.mjs` pass `node scripts/setup-local-speech-runtime.mjs --verify` and embedded manifest drift check `node scripts/generate-model-manifest.mjs --check`.
+- [x] **Bundled runtime & model notices:** `THIRD-PARTY-NOTICES.txt` is shipped in `resources/THIRD-PARTY-NOTICES.txt` in both Standard and Offline installers and covers Electron, React, `transcribe-cpp`, `@transcribe-cpp/win32-x64-cpu-vulkan`, `koffi`, `@koromix/koffi-win32-x64`, and Cohere Transcribe 2 Nano (Apache-2.0, pinned revision & SHA-256).
+- [x] **Zero unattributed or paid dependencies:** Zero paid APIs, paid SDKs, subscriptions, or reference-app code imports; zero `.env*` or test fixtures (`Latham.NativeFixture.exe`) in packaged outputs.
+- [ ] **Open owner legal/release gate:** Latham's own public source license and Windows Authenticode signing path (SignPath Foundation OSS vs. paid CA) remain pending owner decision in [decisions.md](decisions.md) and [release-operations.md](release-operations.md).
