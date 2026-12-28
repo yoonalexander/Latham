@@ -8,13 +8,14 @@ import { WorkflowPanel } from "./workflow";
 import { ManagedPanel } from "./managed";
 import { CompatibilityPanel } from "./compatibility";
 import { ComputerPanel, ComputerStart } from "./computer";
+import { OnboardingWizard } from "./onboarding";
 import { providerPrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "./disclosures";
 import { browsers, type BrowserId } from "../../../../packages/contracts/src/compatibility";
 import { workflowActive } from "../../../../packages/contracts/src/workflow";
 declare global { interface Window { setup: SetupBridge } }
 type Recording = { id: number; sequence: number; stream?: MediaStream; context?: AudioContext; node?: ScriptProcessorNode; chunks: Int16Array[]; samples: number; timer?: ReturnType<typeof setTimeout> };
 const settingsPages = ["General", "Voice", "App access", "Shortcuts", "Advanced settings"] as const;
-type SettingsPage = typeof settingsPages[number];
+export type SettingsPage = typeof settingsPages[number];
 const onboardingStepLabels: Record<OnboardingStep, string> = {
   welcome: "Welcome",
   voice: "Choose voice engine",
@@ -24,14 +25,6 @@ const onboardingStepLabels: Record<OnboardingStep, string> = {
   "intelligent-control": "Intelligent control",
   complete: "Complete"
 };
-function nextOnboardingStep(step: OnboardingStep): OnboardingStep | null {
-  if (step === "welcome") return "voice";
-  if (step === "voice") return "preparing";
-  if (step === "preparing") return "microphone";
-  if (step === "microphone") return "ready";
-  if (step === "ready") return "intelligent-control";
-  return null;
-}
 function onboardingErrorMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : "";
   if (message.includes("onboarding_agreement_required")) return "Enable Latham in General to accept the first-run agreement.";
@@ -41,10 +34,13 @@ function onboardingErrorMessage(cause: unknown): string {
   return "Could not update setup progress. Try again.";
 }
 
-export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) {
+export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtureControls: ReactNode; onOnboardingGateChange?: (gated: boolean) => void }) {
   const [page, setPage] = useState<SettingsPage>("General");
+  const [showSettingsWhileGated, setShowSettingsWhileGated] = useState(false);
   const pageContent = useRef<HTMLDivElement>(null);
   const focusPage = useRef(false);
+  const gateChangeRef = useRef(onOnboardingGateChange);
+  gateChangeRef.current = onOnboardingGateChange;
   const [state, setState] = useState<SetupState>();
   const [draft, setDraft] = useState<ProviderSettings>();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -89,7 +85,10 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
         }
         return merged;
       });
-      setState(next); if (next.voice === "idle") clean();
+      setState(next);
+      gateChangeRef.current?.(next.onboarding.gate === "onboarding");
+      if (next.onboarding.gate !== "onboarding") setShowSettingsWhileGated(false);
+      if (next.voice === "idle") clean();
     };
     const unsubscribe = window.setup.subscribe(receive);
     void window.setup.state().then(receive);
@@ -153,9 +152,18 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
     void operation().catch(cause => setOnboardingError(onboardingErrorMessage(cause))).finally(() => setOnboardingBusy(false));
   };
   const onboarding = state.onboarding;
-  const nextStep = nextOnboardingStep(onboarding.step);
   const onboardingRecoveryBlocked = onboarding.persistenceError === "onboarding_corrupt" || onboarding.persistenceError === "onboarding_version_unsupported";
   const onboardingDisabled = onboardingBusy || onboardingRecoveryBlocked || !state.computer.agreementAccepted;
+  const openSettingsFromWizard = (targetPage?: SettingsPage): void => {
+    if (targetPage) setPage(targetPage);
+    setShowSettingsWhileGated(true);
+    window.scrollTo(0, 0);
+  };
+  if (onboarding.gate === "onboarding" && !showSettingsWhileGated) {
+    return <main id="assistant-setup" ref={pageContent} tabIndex={-1} className="onboarding-shell" aria-label="Latham setup">
+      <OnboardingWizard state={state} onOpenSettings={openSettingsFromWizard} />
+    </main>;
+  }
   const connectGemini = (event: FormEvent): void => {
     event.preventDefault();
     if (!key.trim() || !state.vaultAvailable || state.providerSettingsLocked || manualBusy) return;
@@ -174,15 +182,17 @@ export function SetupPanel({ fixtureControls }: { fixtureControls: ReactNode }) 
       </nav>
     </div>
     <main id="assistant-setup" ref={pageContent} tabIndex={-1} className="settings-content" aria-label={`${page} settings`}>
-    {onboarding.gate === "onboarding" && <section className="settings-card onboarding-gate" aria-label="Onboarding" data-testid="onboarding-gate">
-      <h2>Finish setting up Latham</h2>
-      <p role="status">Current step: {onboardingStepLabels[onboarding.step]}.</p>
+    {onboarding.gate === "onboarding" && <section className="settings-card onboarding-gate onboarding-gate-banner" aria-label="Onboarding" data-testid="onboarding-gate">
+      <div className="onboarding-gate-banner-head">
+        <h2>Finish setting up Latham</h2>
+        <p role="status">Current step: {onboardingStepLabels[onboarding.step]}.</p>
+      </div>
       {onboarding.persistenceError === "onboarding_persist_failed" && <p className="error" role="alert">Setup progress could not be saved.{onboarding.recoveryRequired ? " Retry when storage access is available." : ""}</p>}
       {onboardingRecoveryBlocked && <p className="error" role="alert">Saved setup progress could not be read safely. Check the Windows recovery guide.</p>}
       {!state.computer.agreementAccepted && <p className="muted">Accept the first-run agreement by enabling Latham in General to continue.</p>}
       {onboardingError && <p className="error" role="alert">{onboardingError}</p>}
       <div className="setup-buttons">
-        {nextStep && <button className="primary" disabled={onboardingDisabled} onClick={() => onboardingOperation(() => window.setup.onboardingProgress(nextStep))}>Continue setup</button>}
+        <button className="primary" onClick={() => { setShowSettingsWhileGated(false); window.scrollTo(0, 0); }}>Return to setup wizard</button>
         <button disabled={onboardingDisabled} onClick={() => onboardingOperation(() => window.setup.onboardingComplete())}>Finish setup</button>
         <button disabled={onboardingDisabled} onClick={() => onboardingOperation(() => window.setup.onboardingVoiceLater())}>Set up voice later</button>
       </div>

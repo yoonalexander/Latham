@@ -26,6 +26,7 @@ function App() {
   const [command, setCommand] = useState("type Hello Latham");
   const [error, setError] = useState("");
   const [fixtureVisible, setFixtureVisible] = useState(false);
+  const [onboardingGated, setOnboardingGated] = useState(true);
   const viewport = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void window.setup.rendererReady();
@@ -70,7 +71,7 @@ function App() {
         <h1>Latham <span>Settings</span></h1>
       </div>
       <div className="header-tools">
-        <button className="back-to-companion" onClick={() => void window.setup.showCompanion().catch(() => {})}>Back to companion</button>
+        <button className="back-to-companion" disabled={onboardingGated} onClick={() => { if (!onboardingGated) void window.setup.showCompanion().catch(() => {}); }}>Back to companion</button>
         <button className="stop" aria-keyshortcuts="Control+Alt+." onClick={() => void act(() => window.latham.stop())}>Stop <kbd aria-hidden="true">Ctrl Alt .</kbd></button>
       </div>
     </header>
@@ -101,7 +102,7 @@ function App() {
         </div>
       </div>
     </section>}
-    <SetupPanel fixtureControls={<button onClick={() => {
+    <SetupPanel onOnboardingGateChange={setOnboardingGated} fixtureControls={<button onClick={() => {
       void window.latham.stop();
       setFixtureVisible(!fixtureVisible);
       window.scrollTo(0, 0);

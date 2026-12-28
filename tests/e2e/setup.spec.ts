@@ -23,6 +23,7 @@ test("quick setup connects Gemini and selects it for voice without opening advan
     await expect.poll(() => app.context().pages().some(page => page.url() === "latham://companion/index.html")).toBe(true);
     const companion = app.context().pages().find(page => page.url() === "latham://companion/index.html")!;
     expect((await companion.evaluate(() => window.companion.state())).message).toBe("Choose Gemini or configure local speech in Settings.");
+    await page.getByRole("button", { name: "Open Settings", exact: true }).click();
     await page.getByRole("button", { name: "Enable Latham", exact: true }).click();
     await page.getByRole("button", { name: "Set up voice", exact: true }).click();
     await expect(page.getByRole("main")).toBeFocused();
@@ -105,6 +106,7 @@ test("microphone capture is gated, buffers are bounded and Stop cancels a real c
     await expect.poll(() => app.context().pages().some(page => page.url() === "latham://app/index.html")).toBe(true);
     const page = app.context().pages().find(page => page.url() === "latham://app/index.html")!;
     expect(await page.evaluate(async () => { try { const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); stream.getTracks().forEach(track => track.stop()); return false; } catch { return true; } })).toBe(true);
+    await page.getByRole("button", { name: "Open Settings", exact: true }).click();
     await page.getByRole("button", { name: "Advanced settings", exact: true }).click();
     const allowed = await page.evaluate(async () => { await window.setup.beginTurn(); try { const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); const track = stream.getAudioTracks()[0]!; const state = track.readyState; stream.getTracks().forEach(item => item.stop()); return state; } catch (error) { return (error as Error).name; } });
     expect(allowed).toBe("live");

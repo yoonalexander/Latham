@@ -49,6 +49,7 @@ test("one click enables app access without starting capture, and disable survive
   const settings = async () => { await expect.poll(() => app.context().pages().some(page => page.url() === "latham://companion/index.html")).toBe(true); return app.context().pages().find(page => page.url() === "latham://app/index.html")!; };
   try {
     let page = await settings();
+    await page.getByRole("button", { name: "Open Settings", exact: true }).click();
     const agreement = page.getByRole("region", { name: "Latham first-run agreement", exact: true });
     await expect(agreement).toBeVisible();
     await expect(page.getByRole("button", { name: "Enable Latham", exact: true })).toBeEnabled();
