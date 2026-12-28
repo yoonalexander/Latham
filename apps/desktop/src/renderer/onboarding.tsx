@@ -220,16 +220,20 @@ export function OnboardingWizard({ state, onOpenSettings }: Props) {
 
   const allowMicrophone = async (): Promise<void> => {
     setPermission("requesting"); setMicMessage("");
+    let turnStarted = false;
     try {
+      await window.setup.beginTurn();
+      turnStarted = true;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: selectedMic ? { deviceId: { exact: selectedMic }, channelCount: 1, echoCancellation: true, noiseSuppression: true } : { channelCount: 1, echoCancellation: true, noiseSuppression: true },
         video: false
       });
-      stopStream();
-      micStream.current = stream;
-      stream.getAudioTracks().forEach(track => { track.onended = () => { stopStream(); setPermission("idle"); setMicMessage("Microphone disconnected. Select it again or choose another device."); }; });
-      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput");
-      setMicDevices(devices);
+      try {
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput");
+        setMicDevices(devices);
+      } finally {
+        stream.getTracks().forEach(track => { track.onended = null; track.stop(); });
+      }
       setPermission("granted");
       setMicMessage("Microphone access allowed. Nothing is recorded until you run a test.");
     } catch (cause) {
@@ -241,26 +245,26 @@ export function OnboardingWizard({ state, onOpenSettings }: Props) {
         : name === "NotFoundError" || name === "OverconstrainedError"
           ? "Selected microphone unavailable. Choose the system default or reconnect it."
           : "Microphone access could not be started. Check Windows privacy settings and try again.");
+    } finally {
+      if (turnStarted) await window.setup.cancelTurn().catch(() => {});
     }
   };
   const startMicTest = async (): Promise<void> => {
     if (micTesting) return;
     setHeard(""); setNoSignal(false); setMicMessage(""); setPermission("requesting");
-    let stream = micStream.current;
     try {
-      if (!stream || !stream.getAudioTracks().some(track => track.readyState === "live")) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: selectedMic ? { deviceId: { exact: selectedMic }, channelCount: 1, echoCancellation: true, noiseSuppression: true } : { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-          video: false
-        });
-        stopStream();
-        micStream.current = stream;
-        setMicDevices((await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput"));
-      }
-      setPermission("granted");
       const id = await window.setup.beginTurn();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: selectedMic ? { deviceId: { exact: selectedMic }, channelCount: 1, echoCancellation: true, noiseSuppression: true } : { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        video: false
+      });
+      stopStream();
+      micStream.current = stream;
+      stream.getAudioTracks().forEach(track => { track.onended = () => { stopMicrophone(); setPermission("idle"); setMicMessage("Microphone disconnected. Select it again or choose another device."); }; });
+      setMicDevices((await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput"));
+      setPermission("granted");
       const context = new AudioContext({ sampleRate: 16000 });
-      if (context.sampleRate !== 16000) { await context.close(); await window.setup.cancelTurn(); throw new Error("unsupported_sample_rate"); }
+      if (context.sampleRate !== 16000) { await context.close(); stopStream(); await window.setup.cancelTurn(); throw new Error("unsupported_sample_rate"); }
       const source = context.createMediaStreamSource(stream);
       const node = context.createScriptProcessor(2048, 1, 1);
       const current: TestRecording = { id, context, source, node, chunks: [], samples: 0, peak: 0, finished: false };
@@ -273,6 +277,7 @@ export function OnboardingWizard({ state, onOpenSettings }: Props) {
         current.node?.disconnect(); current.source?.disconnect();
         if (recording.current === current) recording.current = null;
         void current.context?.close();
+        stopStream();
         setMicTesting(false); setMicLevel(0);
         const pcm = new Int16Array(current.samples);
         let offset = 0;
