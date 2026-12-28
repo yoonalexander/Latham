@@ -14,6 +14,7 @@ labels below were read from the installed package manifests.
 | @types/react | 19.3.0 | Development/build/test | MIT | https://registry.npmjs.org/@types/react/19.3.0 |
 | @types/react-dom | 19.3.0 | Development/build/test | MIT | https://registry.npmjs.org/@types/react-dom/19.3.0 |
 | electron | 45.2.0 | Development/build/test | MIT | https://registry.npmjs.org/electron/45.2.0 |
+| electron-builder | 26.18.0 | Development/build/packaging (NSIS) | MIT | https://registry.npmjs.org/electron-builder/26.18.0 |
 | esbuild | 0.28.2 | Development/build/test | MIT | https://registry.npmjs.org/esbuild/0.28.2 |
 | typescript | 7.0.2 | Development/build/test | Apache-2.0 | https://registry.npmjs.org/typescript/7.0.2 |
 | vitest | 5.0.5 | Development/build/test | MIT | https://registry.npmjs.org/vitest/5.0.5 |

@@ -1,0 +1,165 @@
+import { describe, expect, test } from "vitest";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
+
+type ExtraResource = { from: string; to: string };
+type InstallerConfig = {
+  asar: boolean;
+  asarUnpack: string[];
+  files: string[];
+  extraResources: ExtraResource[];
+  win: { artifactName: string };
+  nsis: {
+    oneClick: boolean;
+    perMachine: boolean;
+    allowElevation: boolean;
+    allowToChangeInstallationDirectory: boolean;
+    deleteAppDataOnUninstall: boolean;
+  };
+};
+type PackageInstallerModule = {
+  parseEdition(argv?: string[]): string;
+  shouldIncludeAppFile(sourcePath: string): boolean;
+  buildInstallerConfig(options: Record<string, string | undefined>): InstallerConfig;
+};
+
+async function loadInstallerModule(): Promise<PackageInstallerModule> {
+  return await import(pathToFileURL(resolve("scripts/package-installer.mjs")).href) as PackageInstallerModule;
+}
+
+describe("WP 11.8 Standard Edition packaging configuration and security gates", () => {
+  test("check-release-signatures.ps1 covers all 7 product executables and unpacked speech runtime binaries, and fails closed on unsigned files", () => {
+    const scriptPath = resolve("scripts/check-release-signatures.ps1");
+    const script = readFileSync(scriptPath, "utf8");
+
+    for (const exe of [
+      "Latham.exe",
+      "Latham.NativeHost.exe",
+      "Latham.DesktopAgent.exe",
+      "Latham.ComputerAgent.exe",
+      "Latham.ControlKey.exe",
+      "Latham.SpeechDetector.exe",
+      "Latham.ImageOcr.exe"
+    ]) {
+      expect(script).toContain(exe);
+    }
+    expect(script).toContain("resources/app.asar.unpacked/native");
+    expect(script).toContain("resources/app/native");
+    expect(script).toContain("resources/native/speech");
+    expect(script).toContain(".dll");
+    expect(script).toContain(".node");
+
+    // Verify fail-closed behavior against a temporary directory containing unsigned dummy binaries.
+    const fixture = mkdtempSync(join(tmpdir(), "latham-sig-check-"));
+    try {
+      mkdirSync(join(fixture, "resources/app.asar.unpacked/native"), { recursive: true });
+      mkdirSync(join(fixture, "resources/native/speech/runtime"), { recursive: true });
+      writeFileSync(join(fixture, "Latham.exe"), "unsigned");
+      for (const helper of [
+        "Latham.NativeHost.exe",
+        "Latham.DesktopAgent.exe",
+        "Latham.ComputerAgent.exe",
+        "Latham.ControlKey.exe",
+        "Latham.SpeechDetector.exe",
+        "Latham.ImageOcr.exe"
+      ]) {
+        writeFileSync(join(fixture, "resources/app.asar.unpacked/native", helper), "unsigned");
+      }
+      writeFileSync(join(fixture, "resources/native/speech/runtime/dummy.dll"), "unsigned");
+
+      let failed = false;
+      let output = "";
+      try {
+        execFileSync(
+          "powershell.exe",
+          ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-PackageDirectory", fixture, "-PublisherThumbprint", "A".repeat(40)],
+          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+        );
+      } catch (cause) {
+        failed = true;
+        const err = cause as { stderr?: string; stdout?: string; message?: string };
+        output = `${err.stdout ?? ""}\n${err.stderr ?? ""}\n${err.message ?? ""}`;
+      }
+      expect(failed).toBe(true);
+      expect(output).toContain("Release blocked: missing valid timestamped expected-publisher signature");
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  test("THIRD-PARTY-NOTICES.txt exists and includes required runtime and model attributions", () => {
+    const notices = readFileSync(resolve("THIRD-PARTY-NOTICES.txt"), "utf8");
+    for (const token of [
+      "Apache-2.0",
+      "MIT",
+      "Electron",
+      "React",
+      "transcribe-cpp",
+      "koffi",
+      "Cohere Transcribe 2 Nano"
+    ]) {
+      expect(notices).toContain(token);
+    }
+  });
+
+  test("installer config enforces per-user NSIS, ASAR unpacking, exclusions, and standard/offline edition parity", async () => {
+    const { buildInstallerConfig, parseEdition, shouldIncludeAppFile } = await loadInstallerModule();
+    expect(parseEdition([])).toBe("standard");
+    expect(parseEdition(["--edition=standard"])).toBe("standard");
+    expect(parseEdition(["--edition=offline"])).toBe("offline");
+    expect(() => parseEdition(["--edition=enterprise"])).toThrow(/Unsupported edition/);
+
+    expect(shouldIncludeAppFile("C:\\repo\\dist\\main.cjs")).toBe(true);
+    expect(shouldIncludeAppFile("C:\\repo\\dist\\native\\Latham.ControlKey.exe")).toBe(true);
+    expect(shouldIncludeAppFile("C:\\repo\\dist\\native\\Latham.NativeFixture.exe")).toBe(false);
+    expect(shouldIncludeAppFile("C:\\repo\\.env")).toBe(false);
+    expect(shouldIncludeAppFile("C:\\repo\\.env.local")).toBe(false);
+    expect(shouldIncludeAppFile("C:\\repo\\.test-artifacts\\foo.json")).toBe(false);
+    expect(shouldIncludeAppFile("C:\\repo\\managed-service\\server.cjs")).toBe(false);
+
+    const standardConfig = buildInstallerConfig({
+      edition: "standard",
+      version: "0.9.0",
+      electronVersion: "45.2.0",
+      stageAppDir: "C:\\stage\\app",
+      outputDir: "C:\\out\\standard",
+      speechResourcesDir: "C:\\stage\\speech",
+      noticesPath: "C:\\repo\\THIRD-PARTY-NOTICES.txt",
+      editionMetadataPath: "C:\\stage\\edition.json",
+      nsisIncludePath: "C:\\repo\\scripts\\nsis\\installer.nsh",
+      bundledModelsDir: undefined
+    });
+
+    expect(standardConfig.asar).toBe(true);
+    expect(standardConfig.asarUnpack).toEqual(expect.arrayContaining(["**/*.exe", "**/*.dll", "**/*.node"]));
+    expect(standardConfig.files).toEqual(expect.arrayContaining(["!**/.env*", "!**/Latham.NativeFixture.exe"]));
+    expect(standardConfig.nsis.perMachine).toBe(false);
+    expect(standardConfig.nsis.oneClick).toBe(false);
+    expect(standardConfig.nsis.allowElevation).toBe(false);
+    expect(standardConfig.nsis.allowToChangeInstallationDirectory).toBe(true);
+    expect(standardConfig.nsis.deleteAppDataOnUninstall).toBe(false);
+    expect(standardConfig.win.artifactName).toBe("Latham-Setup-${version}-x64.exe");
+    expect(standardConfig.extraResources.some(item => item.to === "bundled-models")).toBe(false);
+    expect(standardConfig.extraResources.some(item => item.to === "native/speech")).toBe(true);
+    expect(standardConfig.extraResources.some(item => item.to === "THIRD-PARTY-NOTICES.txt")).toBe(true);
+    expect(standardConfig.extraResources.some(item => item.to === "edition.json")).toBe(true);
+
+    const offlineConfig = buildInstallerConfig({
+      edition: "offline",
+      version: "0.9.0",
+      electronVersion: "45.2.0",
+      stageAppDir: "C:\\stage\\app",
+      outputDir: "C:\\out\\offline",
+      speechResourcesDir: "C:\\stage\\speech",
+      noticesPath: "C:\\repo\\THIRD-PARTY-NOTICES.txt",
+      editionMetadataPath: "C:\\stage\\edition.json",
+      nsisIncludePath: "C:\\repo\\scripts\\nsis\\installer.nsh",
+      bundledModelsDir: "C:\\stage\\bundled-models"
+    });
+    expect(offlineConfig.win.artifactName).toBe("Latham-Offline-Setup-${version}-x64.exe");
+    expect(offlineConfig.extraResources.some(item => item.to === "bundled-models")).toBe(true);
+  });
+});

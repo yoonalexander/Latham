@@ -1,0 +1,59 @@
+THIRD-PARTY SOFTWARE AND MODEL NOTICES FOR LATHAM
+=================================================
+
+This file records third-party software libraries, native runtimes, and machine
+learning model attributions distributed with or downloaded by Latham.
+
+Note: This notice file records upstream provenance and declared licenses and is
+not a legal compliance determination. See docs/dependencies.md for full
+provenance details.
+
+-------------------------------------------------------------------------------
+1. Electron (45.2.0)
+   License: MIT
+   Source: https://github.com/electron/electron
+   Copyright (c) Electron contributors / OpenJS Foundation
+   Includes Chromium, Node.js, and V8 under their respective upstream licenses
+   (see LICENSES.chromium.html and LICENSE in the application directory).
+
+2. React & React DOM (19.3.1)
+   License: MIT
+   Source: https://github.com/facebook/react
+   Copyright (c) Meta Platforms, Inc. and affiliates.
+
+3. transcribe-cpp (0.6.0) and @transcribe-cpp/win32-x64-cpu-vulkan (0.6.0)
+   License: MIT
+   Source: https://www.npmjs.com/package/transcribe-cpp
+           https://www.npmjs.com/package/@transcribe-cpp/win32-x64-cpu-vulkan
+   Native speech inference runtime (CPU and Vulkan DLLs, including ggml).
+
+4. koffi (3.5.0) and @koromix/koffi-win32-x64 (3.5.0)
+   License: MIT
+   Source: https://koffi.dev / https://www.npmjs.com/package/koffi
+   Copyright (c) Niels Martignène
+   C Foreign Function Interface addon used by the isolated local speech worker.
+
+5. Cohere Transcribe 2 Nano (cohere-transcribe-2.0-nano)
+   License: Apache-2.0
+   Upstream model: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+   GGUF conversion: https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf
+   Pinned revision: e964315c3683c5c767418452ccce0819f455ac11
+   Pinned artifact: cohere-transcribe-2.0-nano-Q5_K_M.gguf
+   Exact size: 385,788,960 bytes
+   SHA-256: b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f
+   Notice: In the Standard edition, these weights are downloaded only with
+   explicit user consent during onboarding or Settings. In the Offline edition,
+   these weights are bundled in application resources.
+
+-------------------------------------------------------------------------------
+MIT License Summary
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+the software and associated documentation files, to deal in the software
+without restriction, including without limitation the rights to use, copy,
+modify, merge, publish, distribute, sublicense, and/or sell copies of the
+software, subject to the standard MIT copyright and warranty disclaimer.
+
+Apache License 2.0 Summary
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+covered files except in compliance with the License. You may obtain a copy of
+the License at http://www.apache.org/licenses/LICENSE-2.0.

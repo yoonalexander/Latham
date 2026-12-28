@@ -63,6 +63,11 @@ if (!locked) app.quit();
 let showLatham = (): void => {};
 app.on("second-instance", () => showLatham());
 
+const nativeHelper = (name: string): string => {
+  const unpacked = __dirname.replace(/([\\/])app\.asar$/, "$1app.asar.unpacked");
+  return join(unpacked, "native", name);
+};
+
 async function boot(): Promise<void> {
   if (process.platform !== "win32") throw new Error("Windows adapters required; macOS/Linux are not supported");
   const storage = new Storage(app.getPath("userData"));
@@ -206,7 +211,7 @@ async function boot(): Promise<void> {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("setup:state", stateToSend);
     companion?.send();
   };
-  speechPreview = new SpeechPreview(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
+  speechPreview = new SpeechPreview(localDetector(nativeHelper("Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
     partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
   voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker);
   // Every controller referenced by setupState() is constructed before the
@@ -217,8 +222,8 @@ async function boot(): Promise<void> {
   workflow = new WorkflowController(chrome, setupSend);
   const nativeTesting = !app.isPackaged && process.argv.includes("--latham-test") && process.env.LATHAM_TEST_NATIVE_FIXTURE === "1";
   const nativeApp = nativeTesting ? "fixture" : "notepad";
-  desktop = new DesktopController(app.getPath("userData"), join(__dirname, "native/Latham.DesktopAgent.exe"), () => Number(win.getNativeWindowHandle().readBigUInt64LE()), setupSend, nativeTesting);
-  computer = new Computer(app.getPath("userData"), new WindowsComputer(join(__dirname, "native/Latham.ComputerAgent.exe")), computerDecision(() => providerStore.key()), setupSend, () => desktop.state.denied, { reasoningProvider: () => providerStore.settings.reasoningProvider, ollamaModel: () => providerStore.settings.ollamaModel });
+  desktop = new DesktopController(app.getPath("userData"), nativeHelper("Latham.DesktopAgent.exe"), () => Number(win.getNativeWindowHandle().readBigUInt64LE()), setupSend, nativeTesting);
+  computer = new Computer(app.getPath("userData"), new WindowsComputer(nativeHelper("Latham.ComputerAgent.exe")), computerDecision(() => providerStore.key()), setupSend, () => desktop.state.denied, { reasoningProvider: () => providerStore.settings.reasoningProvider, ollamaModel: () => providerStore.settings.ollamaModel });
   chrome.onRevoke = origins => origins.forEach(origin => computer.blockOrigin(origin));
   desktop.onInvalidate = () => { if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "desktop") handsfree.end("Editor binding changed. Microphone off; prepare the editor again."); };
   chrome.onInvalidate = () => { workflow.cancel("workflow_interrupted"); visual?.stop(); browser.stop(); if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "chrome") handsfree.end("Chrome context changed. Microphone off; inspect Chrome before restarting."); };
@@ -235,7 +240,7 @@ async function boot(): Promise<void> {
     if (!mutationStopping) void localSpeechWorker.cancel("stop").catch(() => {});
     chrome.pause(); desktop.pause(); if (finalSpeech) speechPreview.final(finalSpeech);
   };
-  handsfree = new Handsfree(localDetector(join(__dirname, "native/Latham.SpeechDetector.exe")), {
+  handsfree = new Handsfree(localDetector(nativeHelper("Latham.SpeechDetector.exe")), {
     available: target => target === "computer" ? computer.ready || (computer.active && computer.state.allowed && computer.state.fenceConfirmed) : target === "chrome" ? chrome.connected && chrome.active && !chrome.needsReview : desktop.state.active && desktop.state.bound && !desktop.state.needsReview,
     transcribe: async pcm => { utteranceBinding = desktop.bindingId ?? browser.bindingId; const id = voice.begin(false); await voice.finish(id, pcm); if (voice.error || !voice.transcript) throw new Error("handsfree_transcription_failed"); return voice.transcript; },
     run: async (text, target) => {
@@ -247,7 +252,7 @@ async function boot(): Promise<void> {
     approvalId: () => computer.state.pending?.id ?? null,
     approve: id => { try { computer.approve(id, true); } catch {} }
   });
-  visual = new VisualController(chrome, (image, signal) => imageOcr(join(__dirname, "native/Latham.ImageOcr.exe"), image, signal), () => providerStore.key(), setupSend);
+  visual = new VisualController(chrome, (image, signal) => imageOcr(nativeHelper("Latham.ImageOcr.exe"), image, signal), () => providerStore.key(), setupSend);
   const stopAll = (): void => { if (handsfree.active) handsfree.end(); else stopExecutors(); };
   modelManager = new ModelManager({
     packaged: app.isPackaged,
@@ -393,7 +398,7 @@ async function boot(): Promise<void> {
   ipcMain.handle("setup:prepare-dictation", async event => { guard(event); await useChrome(); voice.cancel(); utteranceBinding = null; if (!chrome.active) chrome.resume(); await browser.run("focus Search"); if (browser.state.last?.outcome === "verified") await browser.run("start dictation"); setupSend(); });
   ipcMain.handle("setup:insert-transcript", (event, mode: unknown) => { guard(event); manual(); if (!["append", "replace"].includes(String(mode)) || !utteranceBinding || utteranceBinding !== browser.bindingId || !voice.transcript || voice.transcript.length > 1000) throw new Error("transcript_binding_changed"); return browser.run(`${mode === "replace" ? "replace dictation with" : "dictate"} ${voice.transcript}`); });
   ipcMain.handle("setup:revoke", (event, origin: unknown) => { guard(event); chrome.revoke(origin); });
-  ipcMain.handle("setup:install-host", event => { guard(event); stopAll(); installHost(selectedHostDirectory(), join(__dirname, "native/Latham.NativeHost.exe"), providerStore.browser); chrome.writeConfig(selectedHostDirectory()); });
+  ipcMain.handle("setup:install-host", event => { guard(event); stopAll(); installHost(selectedHostDirectory(), nativeHelper("Latham.NativeHost.exe"), providerStore.browser); chrome.writeConfig(selectedHostDirectory()); });
   ipcMain.handle("setup:launch-browser", event => { guard(event); launchBrowser(providerStore.browser); });
   ipcMain.handle("setup:desktop-permission", (event, approved: unknown, denied: unknown) => { guard(event); stopAll(); desktop.permission(approved, denied); });
   ipcMain.handle("setup:desktop-scan", async event => { guard(event); await useDesktop(); return desktop.scan(nativeApp); });
@@ -606,7 +611,7 @@ async function boot(): Promise<void> {
   onboardingGate.applyStartup({
     showSettingsWhenUnlocked: process.argv.includes("--latham-test") && !process.argv.includes("--latham-companion")
   });
-  const closeControl = watchControl(join(__dirname, "native/Latham.ControlKey.exe"), controlHold, ready => {
+  const closeControl = watchControl(nativeHelper("Latham.ControlKey.exe"), controlHold, ready => {
     controlHoldReady = ready;
     if (!ready && handsfree.holdToTalk) handsfree.end("Mouse hold unavailable. Work cancelled; microphone off.");
     companion!.send();

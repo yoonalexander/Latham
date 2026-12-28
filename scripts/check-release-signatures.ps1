@@ -4,12 +4,50 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $PackageDirectory).Path
-$files = @('Latham.exe', 'resources/app/native/Latham.NativeHost.exe', 'resources/app/native/Latham.DesktopAgent.exe', 'resources/app/native/Latham.SpeechDetector.exe', 'resources/app/native/Latham.ImageOcr.exe')
+
+$nativeDir = $null
+foreach ($candidate in @('resources/app.asar.unpacked/native', 'resources/app/native')) {
+    $candidatePath = Join-Path $packageRoot $candidate
+    if (Test-Path -LiteralPath $candidatePath -PathType Container) {
+        $nativeDir = $candidate
+        break
+    }
+}
+if ($null -eq $nativeDir) {
+    throw "Release blocked: missing native helper directory under resources/app.asar.unpacked/native or resources/app/native"
+}
+
+$files = @(
+    'Latham.exe',
+    "$nativeDir/Latham.NativeHost.exe",
+    "$nativeDir/Latham.DesktopAgent.exe",
+    "$nativeDir/Latham.ComputerAgent.exe",
+    "$nativeDir/Latham.ControlKey.exe",
+    "$nativeDir/Latham.SpeechDetector.exe",
+    "$nativeDir/Latham.ImageOcr.exe"
+)
+
+$speechRuntimeDir = Join-Path $packageRoot 'resources/native/speech'
+if (-not (Test-Path -LiteralPath $speechRuntimeDir -PathType Container)) {
+    throw "Release blocked: missing bundled speech runtime directory at resources/native/speech"
+}
+$nativeBinaries = Get-ChildItem -LiteralPath $speechRuntimeDir -Recurse -File | Where-Object { $_.Extension -in '.dll', '.node' }
+if ($nativeBinaries.Count -eq 0) {
+    throw "Release blocked: no native .dll/.node binaries found under resources/native/speech"
+}
+foreach ($binary in $nativeBinaries) {
+    $relative = $binary.FullName.Substring($packageRoot.Length + 1).Replace('\', '/')
+    $files += $relative
+}
+
 foreach ($file in $files) {
     $targetPath = Join-Path $packageRoot $file
+    if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+        throw "Release blocked: required product binary missing: $file"
+    }
     $signature = Get-AuthenticodeSignature -LiteralPath $targetPath
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or $null -eq $signature.TimeStamperCertificate) {
         throw "Release blocked: missing valid timestamped expected-publisher signature on $file"
     }
 }
-Write-Output 'All product executables have valid timestamped expected-publisher signatures. Review archive hashes after signing.'
+Write-Output "All $($files.Count) product executables and native binaries have valid timestamped expected-publisher signatures. Review archive hashes after signing."

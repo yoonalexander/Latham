@@ -1,7 +1,7 @@
 # Standard & Offline Windows Distribution Specification
 
-**Status:** Proposed packaging & distribution architecture (Phase 11, Work Packages 11.8 and 11.9). **Not yet implemented.** Speech runtime and model sizes are now measured (WP 11.1–11.2, 2026-12-12); the installer shell size remains unmeasured.  
-**Current implemented packaging:** Unsigned portable developer preview ZIP (`scripts/package-preview.mjs`).  
+**Status:** WP 11.8 Standard Edition Windows NSIS packaging is **Implemented — awaiting technical lead review** (on `wp-11-6-onboarding`, unmerged to `main`). Measured unsigned Standard installer (`Latham-Setup-0.9.0-x64.exe`): **130,794,654 bytes** (~124.7 MiB), SHA-256 `e6dfbef156b192cc8be92a77c0b703139762691172f759b599df49fd233426e7` (`signed: false`; Windows Authenticode signing and SmartScreen remain blocked under the $0 budget). WP 11.9 Offline Edition packaging is not yet started (reuses `scripts/package-installer.mjs --edition=offline`).
+**Current implemented packaging:** Unsigned per-user Windows x64 Standard NSIS installer (`npm run package:standard` via `scripts/package-installer.mjs` + `electron-builder@26.18.0` + `scripts/nsis/installer.nsh` + `THIRD-PARTY-NOTICES.txt`) and portable developer preview ZIP (`scripts/package-preview.mjs`). `scripts/check-release-signatures.ps1` now validates all 7 product `.exe` files plus unpacked `.dll`/`.node` binaries under `resources/native/speech/`.
 **Related documents:** [Phase 11 Roadmap](phase11.md), [Release Operations](release-operations.md), [Model & Runtime Management](model-management.md), [Threat Model](threat-model.md).
 
 ---

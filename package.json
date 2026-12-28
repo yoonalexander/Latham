@@ -36,6 +36,7 @@
     "speech:cancel": "node scripts/evaluate-local-speech-cancel.mjs",
     "speech:safety": "node scripts/evaluate-local-speech-safety.mjs",
     "package:preview": "npm run build && node scripts/package-preview.mjs",
+    "package:standard": "npm run build && node scripts/package-installer.mjs --edition=standard",
     "test:visual": "npm run build && powershell.exe -NoProfile -File scripts/generate-visual-fixtures.ps1 && playwright test --project=chrome-and-fixture --no-deps --grep visual"
   },
   "devDependencies": {
@@ -44,6 +45,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "electron": "45.2.0",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "vitest": "5.0.5"

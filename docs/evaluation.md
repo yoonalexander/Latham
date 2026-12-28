@@ -1,5 +1,19 @@
 # Evaluation and acceptance
 
+## Phase 11.8 — Standard Edition Windows NSIS packaging evidence (2026-12-28)
+
+Executed on the development Windows 11 x64 machine via `npm run package:standard` (`scripts/package-installer.mjs --edition=standard`, `electron-builder@26.18.0`, `asar: true`, `asarUnpack` for `**/*.exe`, `**/*.dll`, `**/*.node`, `perMachine: false`, `oneClick: false`, `deleteAppDataOnUninstall: false`, `scripts/nsis/installer.nsh`).
+
+| Artifact | Bytes | SHA-256 | Signed |
+|---|---|---|---|
+| `Latham-Setup-0.9.0-x64.exe` | 130,794,654 | `e6dfbef156b192cc8be92a77c0b703139762691172f759b599df49fd233426e7` | `false` (blocked under $0 budget) |
+
+**Packaged startup smoke check (`.test-artifacts/releases/standard/win-unpacked/Latham.exe`):**
+- Launched with `--latham-test` and isolated `LATHAM_TEST_DATA_DIR`: `edition.json` = `{ "edition": "standard", "version": "0.9.0" }`, `THIRD-PARTY-NOTICES.txt` present, `Latham.NativeFixture.exe` absent, `resources/app.asar.unpacked/native/Latham.ControlKey.exe` present, `window.setup.state()` returned `model.state === "missing"`, `onboarding.gate === "onboarding"`, `speechProvider === "cohere_nano"`, `reasoningProvider === "deterministic"` (zero dev fallback to `.test-artifacts/local-ai/`).
+- `tests/security/packaging-config.test.ts`: **3/3 passed** (verifies all 7 product `.exe` files + `resources/native/speech/` `.dll`/`.node` coverage and fail-closed unsigned rejection in `scripts/check-release-signatures.ps1`, `THIRD-PARTY-NOTICES.txt` attributions, and `buildInstallerConfig`/`shouldIncludeAppFile` exclusions and per-user NSIS flags).
+
+**Scope honesty & blockers:** Windows Authenticode signing and SmartScreen remain blocked under the $0 budget (`signed: false`); clean-VM/clean-machine install, upgrade, and uninstall runs remain deferred to WP 11.10.
+
 ## Phase 11.1 — Runtime feasibility evidence (2026-12-12)
 
 Executed on the named benchmark machine, not a proposal: Windows 11 Pro 10.0.26300 x64, AMD Ryzen 7 5800X (8C/16T), 32 GB RAM, NVIDIA RTX 5060 (Vulkan reports 8.5 GB total / 7.7 GB free), Node.js v24.13.0.
