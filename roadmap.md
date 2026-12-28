@@ -322,9 +322,75 @@ The universal Windows development route is implemented alongside the older narro
 
 ## Phases 12–15 — Post-Phase 11 Consumer Roadmap (Planned)
 
-- **Phase 12 — Automatically managed local reasoning:** replace manual Ollama installation with an optional managed `llama.cpp` sidecar and resource-aware instruction models so complex commands work locally without developer setup ([details](docs/phase11.md#2-subsequent-consumer-milestones-phases-1215)).
-- **Phase 13 — Local vision and desktop understanding:** managed local multimodal vision (`mmproj` + Windows OCR) preserving password masking and coordinate confirmation.
-- **Phase 14 — Broader Windows app compatibility & accessibility:** expand verified app profiles, fix persistent OS focus limits, and complete Narrator/AT and physical mixed-DPI acceptance.
-- **Phase 15 — Trusted public distribution & release operations:** resolve source/distribution licensing, provision trusted Windows code signing (SignPath OSS or paid CA), enable verified updates, and optionally launch hosted managed AI if approved.
+Detailed technical contracts, security boundaries, acceptance criteria, and risks live in each phase specification linked below; this roadmap owns sequence, unique task IDs, status, and high-level gates. All Phase 12–15 work packages are `Not started`.
+
+### Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
+
+**Goal:** eliminate manual Ollama installation by integrating an optional, automatically managed `llama.cpp` (`llama-server`) sidecar with resource-aware 1.5B–4B instruction models so complex commands work 100% on-device without developer setup.
+**Dependencies:** Phase 11.
+**Specification:** [docs/phase12.md](docs/phase12.md)
+
+| Work Package | Scope | Status |
+|---|---|---|
+| 12.1 | Upstream runtime & model feasibility spike (`llama.cpp` / `llama-server` CPU + Vulkan, 1.5B–4B GGUF benchmarks) | Not started |
+| 12.2 | Hardware tiering & reasoning model manifest (`compact` 8 GB/CPU, `standard` 16 GB+/Vulkan, `1.5x` headroom, explicit consent) | Not started |
+| 12.3 | Isolated `LocalReasoningWorker` sidecar (loopback + bearer token or stdio JSON-RPC, idle unload, zero orphaned PIDs) | Not started |
+| 12.4 | Turn-fenced cancellation (`<= 250 ms` budget -> hard kill) & strict GBNF structured output + prompt-injection resistance | Not started |
+| 12.5 | `reasoningProvider: "local_managed"` integration (`computer.ts`, `browser-controller.ts`, preserve `"ollama"`, zero silent cloud fallback) | Not started |
+| 12.6 | Onboarding Screen 6 & Settings UX (activate "Local intelligent control" card, live privacy banner, Model Storage, zero raw paths) | Not started |
+| 12.7 | Packaging & acceptance (bundle lightweight runtime only so Offline stays `< 600 MB`; notices & `check-release-signatures.ps1`) | Not started |
+
+**Gate:** a user can opt into local managed reasoning without Ollama or API keys; deterministic commands remain zero-model/zero-network; Stop cancels active generation within budget with zero post-Stop actions; missing/failed local reasoning never silently falls back to cloud (`fetchCalls === 0`); Offline installer stays `< 600 MB`.
+
+### Phase 13 — Local Vision and Desktop Understanding
+
+**Goal:** add an optional, automatically managed local multimodal vision pack (`mmproj` + small VLM in `llama.cpp` fused with `Latham.ImageOcr.exe`) with strict pixel redaction, on-device privacy disclosures, and separate coordinate-click confirmation.
+**Dependencies:** Phase 12 + Phase 10D.
+**Specification:** [docs/phase13.md](docs/phase13.md)
+
+| Work Package | Scope | Status |
+|---|---|---|
+| 13.1 | Local VLM (`mmproj`) + `Latham.ImageOcr.exe` fusion feasibility benchmark (CPU vs. Vulkan prefill, grounding, memory ceiling) | Not started |
+| 13.2 | Pixel redaction & privacy-by-construction capture (mask password/secure fields, UAC, denied apps; in-memory only) | Not started |
+| 13.3 | Managed vision pack (`ModelManager` + shared worker opt-in install/cancel/remove, `<= 250 ms` Stop, zero silent Gemini Vision fallback) | Not started |
+| 13.4 | OCR + VLM hybrid grounding & stale-geometry rejection (HWND/DPI/rect/revision bound, separate coordinate-click confirmation) | Not started |
+| 13.5 | Settings, consent & privacy disclosures ("Allow window images" off by default, On-Device vs. Cloud banner, instant revocation) | Not started |
+| 13.6 | Visual safety & regression acceptance (prompt-injection-in-image, denied-app boundaries, 8 GB/16 GB profiling) | Not started |
+
+**Gate:** sensitive/elevated/denied pixels are masked before inference with zero temporary image files; stale geometry is rejected; coordinate clicks require separate confirmation; prompt-injection-in-image tests cause zero policy bypasses; zero silent fallback to Gemini Vision.
+
+### Phase 14 — Broader Windows App Compatibility & Accessibility
+
+**Goal:** resolve remaining Phase 10D focus/UIA reliability gaps, publish verified desktop app profiles, complete physical mixed-DPI/multi-monitor and assistive-technology audits, expand multilingual deterministic grammars, and run multi-hour soak and real-microphone testing.
+**Dependencies:** Phase 10D + Phase 11.
+**Specification:** [docs/phase14.md](docs/phase14.md)
+
+| Work Package | Scope | Status |
+|---|---|---|
+| 14.1 | Resolve Phase 10D.2 focus & UIA scan reliability (`ComputerAgent.cs` / `DesktopAgent.cs`; zero UIPI/elevation weakening) | Not started |
+| 14.2 | Verified Windows app profile catalog (Explorer, Notepad/WordPad, Calculator, Settings, VS Code/Electron, read-only/draft Mail) | Not started |
+| 14.3 | Mixed-DPI & multi-monitor grounding (`10D.8` Per-Monitor V2 DPI awareness, display hot-plug cancellation, physical evidence) | Not started |
+| 14.4 | Assistive-technology (Narrator / NVDA) & keyboard audit (focus order/trapping, `forced-colors`, WCAG 2.1 AA) | Not started |
+| 14.5 | Multilingual command grammar & Cohere 14-language expansion (localized grammars, false-trigger corpora, explicit disclosures) | Not started |
+| 14.6 | Longitudinal reliability & clean-hardware soak testing (multi-hour memory/handle stability, physical-mic room/noise acceptance) | Not started |
+
+**Gate:** `10D.2` and `10D.8` pass repeatable native and physical-hardware checks without weakening UIPI/elevation or adding blind keyboard fallback; published app catalog, AT audit, multilingual false-trigger results, and soak/mic evidence are recorded honestly in [docs/evaluation.md](docs/evaluation.md).
+
+### Phase 15 — Trusted Public Distribution & Release Operations
+
+**Goal:** establish settled legal/licensing governance, trusted Windows Authenticode signing, Ed25519-signed release manifests, safe opt-in in-app updates, signed-RC clean-VM certification, and (only if owner-approved) optional hosted managed AI launch.
+**Dependencies:** WP 11.11–11.12, WP 11.10 clean-VM acceptance, and Owner legal/licensing/budget decisions.
+**Specification:** [docs/phase15.md](docs/phase15.md)
+
+| Work Package | Scope | Status |
+|---|---|---|
+| 15.1 | Owner legal, licensing & privacy governance (`docs/decisions.md`, contributor terms, privacy policy, `SECURITY.md`, notices) | Not started |
+| 15.2 | Trusted Windows Authenticode signing pipeline (SignPath OSS or CA; all 7 `.exe`, `.dll`/`.node`, NSIS installers, SmartScreen) | Not started |
+| 15.3 | Signed release manifests & reproducible CI builds (`SHA256SUMS.txt` + Ed25519-signed `release-manifest.json`, pinned public key) | Not started |
+| 15.4 | Verified opt-in in-app updates & safe rollback (Ed25519 + Authenticode required, preserve settings/DPAPI/models/`uncertain: true`) | Not started |
+| 15.5 | Clean-machine release candidate certification (signed-RC Windows 10/11 VM matrix: Standard, Offline, upgrade, uninstall, mic) | Not started |
+| 15.6 | Optional hosted managed AI launch (strictly owner-gated on hosting budget; TLS, quotas, rotation, ceilings; local/BYOK independent) | Not started |
+
+**Gate:** all shipped binaries and installers pass `scripts/check-release-signatures.ps1` with trusted Authenticode signatures and timestamps; manifests verify under the pinned Ed25519 key; opt-in updates preserve user state and `uncertain: true` recovery flags; signed-RC clean-VM matrix passes; hosted managed AI remains strictly optional and owner-gated.
 
 [November 13 results](docs/evaluation.md#phase-10d-visual-and-browser-checks--november-13-2026)

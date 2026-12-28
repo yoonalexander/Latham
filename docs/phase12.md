@@ -1,0 +1,138 @@
+# Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
+
+**Status:** `Planned — not started`
+**Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
+**Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
+**Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
+
+---
+
+## 1. Objective
+
+Eliminate manual Ollama installation and configuration by integrating an optional, automatically managed `llama.cpp` (`llama-server`) sidecar with resource-aware 1.5B–4B instruction GGUF models. Complex voice commands and target selection work 100% on-device without developer setup, API keys, or terminal commands, while deterministic commands remain zero-model, zero-key, and zero-network.
+
+### Entry Gates
+- Phase 11 software implementation and `ModelManager` provenance/mutation-fencing contracts are intact.
+- Open Phase 10D hardware/native acceptance gates remain tracked independently and are not silently closed by Phase 12.
+- Zero additional mandatory infrastructure or API budget (`$0`).
+
+### Work Package Dependency Graph
+
+```text
+12.1 Upstream Runtime & Model Feasibility Spike
+  |
+  +---> 12.2 Hardware Tiering & Reasoning Model Manifest
+  |       |
+  |       +---> 12.3 Isolated LocalReasoningWorker Sidecar
+  |               |
+  |               +---> 12.4 Turn-Fenced Cancellation & GBNF Structured Output
+  |                       |
+  |                       +---> 12.5 reasoningProvider: "local_managed" Integration
+  |                               |
+  |                               +---> 12.6 Onboarding Screen 6 & Settings UX
+  |                                       |
+  |                                       +---> 12.7 Packaging & Acceptance
+```
+
+---
+
+## 2. Work Packages
+
+### WP 12.1 — Upstream Runtime & Model Feasibility Spike
+- **Status:** `Not started`
+- **Dependencies:** Phase 11.
+- **Objective:** Validate official `llama.cpp` / `llama-server` Windows x64 CPU and Vulkan binaries (MIT license) alongside candidate 1.5B–4B Apache-2.0 or equivalent permissive GGUF instruction models.
+- **Scope:**
+  - Pin exact upstream `llama.cpp` release commit, SHA-256 checksums, DLL dependencies (MSVC runtime / Vulkan), and binary sizes.
+  - Benchmark 1.5B–4B candidate GGUF models on named Windows hardware for cold load time, warm inference latency, prompt-eval/token throughput, peak RAM, CPU vs. Vulkan performance, and GBNF-constrained JSON reliability on representative target-selection and abstention fixtures.
+  - Record findings, model licenses, and provenance in `docs/evaluation.md` and `docs/dependencies.md`.
+- **Acceptance criteria:** Isolated feasibility spike reproduces verified SHA-256 checksums, loads and generates schema-valid GBNF JSON without external network access, and selects default `compact` and `standard` candidate models based on measured accuracy + latency + RAM (not file size alone).
+- **Known risks:** CPU-only latency on older laptops; MSVC runtime DLL availability on clean Windows; small-model abstention errors on ambiguous UI candidate lists.
+
+### WP 12.2 — Hardware Tiering & Reasoning Model Manifest
+- **Status:** `Not started`
+- **Dependencies:** `12.1`.
+- **Objective:** Extend `ModelManager` (`apps/desktop/src/main/model-manager.ts`) and the embedded manifest schema with tiered local reasoning models and explicit user download consent.
+- **Scope:**
+  - Define two embedded, pinned manifest tiers:
+    - `compact`: targeted at 8 GB RAM / CPU-only systems.
+    - `standard`: targeted at 16 GB+ RAM / Vulkan-capable systems.
+  - Pin exact upstream repository revision, byte size, SHA-256 hash, license metadata, and strict CDN redirect allowlist for every model artifact.
+  - Enforce `1.5x` staging disk-space headroom prior to download, resumable download with streaming SHA-256 verification, atomic installation under `%LOCALAPPDATA%\Latham\`, and repair/removal coordination with `LocalReasoningWorker`.
+  - Detect hardware RAM/GPU tier strictly locally without telemetry upload; always allow the user to review download size and explicitly consent before any download begins.
+- **Acceptance criteria:** Manifest validation rejects unpinned URLs, mismatched byte sizes, mismatched SHA-256 hashes, and disallowed redirects; insufficient disk headroom fails cleanly without partial corruption; no model downloads occur without explicit user consent.
+- **Known risks:** Multi-GB download interruptions on slow connections; Vulkan adapter false positives on integrated GPUs with limited shared memory.
+
+### WP 12.3 — Isolated `LocalReasoningWorker` Sidecar
+- **Status:** `Not started`
+- **Dependencies:** `12.2`.
+- **Objective:** Run `llama-server` inside a dedicated, isolated, non-elevated child process lifecycle mirroring `LocalSpeechWorker`.
+- **Scope:**
+  - Bind strictly to loopback (`127.0.0.1`) on an ephemeral OS-assigned port with a cryptographically random per-launch bearer token — or communicate over stdio JSON-RPC if supported by the pinned build. Zero external network bind (`0.0.0.0` forbidden).
+  - Run non-elevated with no microphone, UIA, or file-mutation authority.
+  - Support warm residency with configurable idle unload to reclaim RAM when inactive.
+  - Implement crash containment, clean shutdown on app exit, parent-loss watchdog/exit, and mutation fencing coordinated with `ModelManager` before repair/remove operations.
+  - Guarantee zero prompt, UI-label, or screen-content logging and zero orphaned PIDs.
+- **Acceptance criteria:** Automated lifecycle tests verify loopback-only bind, auth rejection of missing/wrong bearer tokens, idle unload, crash recovery without affecting speech or deterministic commands, clean shutdown with zero orphaned PIDs, and zero sensitive prompt text in logs.
+- **Known risks:** Windows Job Object / process-tree edge cases leaving `llama-server` orphaned after abrupt parent crash; antivirus false positives on newly bundled native executables.
+
+### WP 12.4 — Turn-Fenced Cancellation & GBNF Structured Output
+- **Status:** `Not started`
+- **Dependencies:** `12.3`.
+- **Objective:** Guarantee responsive interruption and strictly bounded, prompt-injection-resistant structured reasoning output.
+- **Scope:**
+  - Wire `stopExecutors()` and the independent Stop shortcut (`Ctrl+Alt+.`) to abort in-flight inference using generation-fenced turn tokens: graceful abort followed by hard kill if the process does not yield within the `<= 250 ms` engineering cancellation budget.
+  - Reject any late output whose generation/turn token is stale.
+  - Enforce a strict GBNF grammar constraining model output solely to schema-valid candidate IDs from the current observation snapshot, typed allowed actions, or explicit abstention (`abstain` / `clarify`).
+  - Add adversarial prompt-injection tests covering untrusted UI labels, web text, and instructions embedded inside candidate descriptions.
+- **Acceptance criteria:** Cancellation tests confirm Stop aborts active generation within the `<= 250 ms` budget (or initiates hard kill) with zero post-Stop actions dispatched; GBNF rejects free-form text, hallucinated IDs, and unknown action types; prompt-injection fixtures cannot authorize excluded effects or bypass local effect policy.
+- **Known risks:** Hard kill during GPU/Vulkan shader execution can take longer than CPU abort on some drivers; the 250 ms target remains an engineering acceptance budget, not an unconditional hard real-time guarantee.
+
+### WP 12.5 — `reasoningProvider: "local_managed"` Integration
+- **Status:** `Not started`
+- **Dependencies:** `12.4`.
+- **Objective:** Add `"local_managed"` as a first-class reasoning provider without breaking existing providers, deterministic commands, or privacy boundaries.
+- **Scope:**
+  - Extend `packages/contracts/src/setup.ts` (and dependent provider schemas) with `reasoningProvider: "local_managed"` using migration-safe schema handling that preserves existing consents, denials, uncertainty flags, and DPAPI credentials.
+  - Route `apps/desktop/src/main/computer.ts` and `apps/desktop/src/main/browser-controller.ts` to `LocalReasoningWorker` when `reasoningProvider === "local_managed"`.
+  - Preserve `"ollama"` in Advanced Settings for power users.
+  - Keep deterministic direct commands strictly zero-model, zero-key, and zero-network.
+  - Enforce zero silent fallback from `"local_managed"` to any cloud provider (Gemini or managed) if the model is missing, unloading, crashed, or times out.
+- **Acceptance criteria:** Unit/security tests prove migration safety across prior schemas, deterministic commands bypass the reasoning worker completely, `"ollama"` remains selectable and isolated, and `"local_managed"` failure/missing-model tests assert `fetchCalls === 0` with clear user-facing errors.
+- **Known risks:** Subtle regressions in existing `SetupState` serialization or Playwright selectors across Phases 0–11.
+
+### WP 12.6 — Onboarding Screen 6 & Settings UX
+- **Status:** `Not started`
+- **Dependencies:** `12.5`.
+- **Objective:** Surface local managed reasoning cleanly in onboarding and Settings with transparent resource disclosures and zero raw filesystem paths.
+- **Scope:**
+  - Activate the **"Local intelligent control"** card on Onboarding Screen 6 (deferred in Phase 11).
+  - Add `"local_managed"` to the General Settings AI Reasoning selector with an accurate live privacy banner showing `100% On-Device` when paired with local speech (`cohere_nano` or `whisper_cpp`).
+  - Display clear download size, RAM tier, and hardware compatibility warnings before download.
+  - Integrate Model Storage controls for install, cancel, repair, and remove without exposing raw filesystem paths in consumer-facing UI.
+  - Keep `"ollama"` and manual tuning tucked inside collapsible Advanced Settings.
+- **Acceptance criteria:** Onboarding Screen 6 and Settings Playwright/unit tests verify card activation, live privacy banner accuracy across all speech/reasoning combinations, download consent/warning copy, repair/remove states, zero raw paths in General UX, and keyboard accessibility.
+- **Known risks:** Confusing users who expect full reasoning inside the base installer before downloading the optional reasoning pack.
+
+### WP 12.7 — Packaging & Acceptance
+- **Status:** `Not started`
+- **Dependencies:** `12.6`.
+- **Objective:** Ship the lightweight `llama.cpp` runtime binary in the installer without bloating installer size with multi-GB LLM weights, and verify release integrity.
+- **Scope:**
+  - Bundle only the lightweight `llama.cpp` / `llama-server` runtime binary (and required DLLs) via `electron-builder` `asarUnpack`. Never bundle multi-GB LLM GGUF weights inside the NSIS installer so the Offline edition remains `< 600 MB` and well under the 2 GB NSIS/GitHub Releases limit.
+  - Update `THIRD-PARTY-NOTICES.txt` and `docs/dependencies.md` with exact `llama.cpp` and model provenance/licenses.
+  - Extend `scripts/check-release-signatures.ps1` to verify the bundled `llama-server` executable and associated native libraries alongside existing helpers.
+  - Record end-to-end packaging, offline, cancellation, RAM, and latency acceptance evidence in `docs/evaluation.md`.
+- **Acceptance criteria:** Standard and Offline installer sizes measured with Offline `< 600 MB`; `check-release-signatures.ps1` enumerates `llama-server` and all native DLLs; end-to-end tests verify local speech + `local_managed` reasoning offline with `fetchCalls === 0`, zero orphaned PIDs, and zero temp files.
+- **Known risks:** AV false positives on newly shipped `llama-server.exe` while installers remain unsigned.
+
+---
+
+## 3. Security & Privacy Boundaries
+
+- Loopback-only IPC with per-launch bearer auth or stdio JSON-RPC; never expose a LAN-reachable server.
+- Non-elevated process with zero direct OS/UIA/microphone/filesystem-write authority.
+- Pinned manifest, exact byte size, SHA-256 verification, and CDN redirect allowlist before atomic installation.
+- Zero raw prompts, UI labels, audio, or screenshots persisted in default logs.
+- Zero silent fallback to cloud providers on any local runtime or model failure.
+- Deterministic direct commands execute without invoking any reasoning model.
