@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { providerDefaults, type ProviderSettings } from "../../packages/contracts/src/setup";
-import { providerPrivacy, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "../../apps/desktop/src/renderer/disclosures";
+import { providerDefaults, speechProviders, reasoningProviders, type ProviderSettings } from "../../packages/contracts/src/setup";
+import { providerPrivacy, privacySummaryBanner, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "../../apps/desktop/src/renderer/disclosures";
 
 describe("provider privacy disclosures", () => {
   test("explicit speech and reasoning providers, not legacy mode, determine the disclosure", () => {
@@ -99,5 +99,71 @@ describe("provider privacy disclosures", () => {
     expect(providerPersistenceMessage("provider_settings_persist_failed")).toContain("try again");
     expect(providerPersistenceMessage("")).toBe("");
     expect(providerPersistenceMessage("unknown")).toBe("");
+  });
+
+  test("privacySummaryBanner classifies all speechProvider x reasoningProvider combinations accurately", () => {
+    // 1. Local speech + deterministic
+    for (const speechProvider of ["cohere_nano", "whisper_cpp"] as const) {
+      const banner = privacySummaryBanner({ speechProvider, reasoningProvider: "deterministic" });
+      expect(banner.tone).toBe("local");
+      expect(banner.headline).toBe("100% On-Device · Audio and window context never leave your PC.");
+    }
+
+    // 2. Local speech + ollama
+    for (const speechProvider of ["cohere_nano", "whisper_cpp"] as const) {
+      const banner = privacySummaryBanner({ speechProvider, reasoningProvider: "ollama" });
+      expect(banner.tone).toBe("local");
+      expect(banner.headline).toBe("100% On-Device · Audio and window context stay on your PC.");
+    }
+
+    // 3. Local speech + cloud reasoning (gemini / managed)
+    for (const speechProvider of ["cohere_nano", "whisper_cpp"] as const) {
+      const geminiBanner = privacySummaryBanner({ speechProvider, reasoningProvider: "gemini" });
+      expect(geminiBanner.tone).toBe("hybrid");
+      expect(geminiBanner.headline).toBe("Hybrid · Speech audio stays on your PC. Final text and active window labels go to Google Gemini.");
+
+      const managedBanner = privacySummaryBanner({ speechProvider, reasoningProvider: "managed" }, "https://managed.example");
+      expect(managedBanner.tone).toBe("hybrid");
+      expect(managedBanner.headline).toContain("Speech audio stays on your PC.");
+      expect(managedBanner.headline).toContain("https://managed.example (Google Gemini)");
+    }
+
+    // 4. Cloud speech (gemini_live / managed) + local/deterministic reasoning
+    for (const reasoningProvider of ["deterministic", "ollama"] as const) {
+      const geminiSpeech = privacySummaryBanner({ speechProvider: "gemini_live", reasoningProvider });
+      expect(geminiSpeech.tone).toBe("hybrid");
+      expect(geminiSpeech.headline).toBe("Hybrid · Active speech audio goes to Google Gemini. Window context stays on your PC.");
+
+      const managedSpeech = privacySummaryBanner({ speechProvider: "managed", reasoningProvider }, "https://managed.example");
+      expect(managedSpeech.tone).toBe("hybrid");
+      expect(managedSpeech.headline).toContain("https://managed.example (Google Gemini)");
+      expect(managedSpeech.headline).toContain("Window context stays on your PC.");
+    }
+
+    // 5. Cloud speech + cloud reasoning
+    const fullGemini = privacySummaryBanner({ speechProvider: "gemini_live", reasoningProvider: "gemini" });
+    expect(fullGemini.tone).toBe("cloud");
+    expect(fullGemini.headline).toBe("Cloud · Active speech audio, text, and active window labels go to Google Gemini.");
+
+    for (const pair of [
+      { speechProvider: "gemini_live", reasoningProvider: "managed" },
+      { speechProvider: "managed", reasoningProvider: "gemini" },
+      { speechProvider: "managed", reasoningProvider: "managed" }
+    ] as const) {
+      const managedCloud = privacySummaryBanner(pair, "https://managed.example");
+      expect(managedCloud.tone).toBe("cloud");
+      expect(managedCloud.headline).toContain("Cloud · Active speech audio, text, and active window labels go to");
+      expect(managedCloud.headline).toContain("https://managed.example");
+    }
+
+    // Exhaustive sanity check across the entire 4x4 matrix
+    for (const speechProvider of speechProviders) {
+      for (const reasoningProvider of reasoningProviders) {
+        const result = privacySummaryBanner({ speechProvider, reasoningProvider });
+        expect(["local", "hybrid", "cloud"]).toContain(result.tone);
+        expect(result.headline.length).toBeGreaterThan(10);
+        expect(result.detail.length).toBeGreaterThan(10);
+      }
+    }
   });
 });

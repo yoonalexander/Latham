@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { speechProviders, reasoningProviders, languagesForProvider, type ProviderSettings, type SpeechProviderId, type ReasoningProviderId, type SetupBridge, type SetupState } from "../../../../packages/contracts/src/setup";
+import { MANAGED_MODEL_COMPONENT_ID, type ModelStatus } from "../../../../packages/contracts/src/models";
 import type { OnboardingStep } from "../../../../packages/contracts/src/onboarding";
 import { DesktopPanel } from "./desktop";
 import { HandsfreePanel } from "./handsfree";
@@ -9,7 +10,7 @@ import { ManagedPanel } from "./managed";
 import { CompatibilityPanel } from "./compatibility";
 import { ComputerPanel, ComputerStart } from "./computer";
 import { OnboardingWizard } from "./onboarding";
-import { providerPrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "./disclosures";
+import { providerPrivacy, privacySummaryBanner, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "./disclosures";
 import { browsers, type BrowserId } from "../../../../packages/contracts/src/compatibility";
 import { workflowActive } from "../../../../packages/contracts/src/workflow";
 declare global { interface Window { setup: SetupBridge } }
@@ -34,6 +35,29 @@ function onboardingErrorMessage(cause: unknown): string {
   return "Could not update setup progress. Try again.";
 }
 
+function modelStorageSummary(status: ModelStatus): string {
+  const size = `${(status.expectedBytes / 1_000_000).toFixed(1)} MB`;
+  switch (status.state) {
+    case "installed": return `On-device voice: Ready (${size})`;
+    case "bundled": return `On-device voice: Ready · Included offline (${size})`;
+    case "missing": return `On-device voice: Not downloaded (${size} one-time download)`;
+    case "downloading": {
+      const percent = status.progress && status.expectedBytes > 0 ? Math.max(0, Math.min(100, Math.round(status.progress.receivedBytes / status.expectedBytes * 100))) : 0;
+      return `On-device voice: Downloading (${percent}%)`;
+    }
+    case "verifying": return "On-device voice: Verifying cryptographic integrity…";
+    case "removing": return "On-device voice: Removing downloaded model…";
+    case "corrupt": return `On-device voice: Needs repair (${status.error || "model_corrupt"})`;
+    case "failed": return `On-device voice: Unavailable (${status.error || "model_io_error"})`;
+    case "unsupported": return `On-device voice: Unsupported on this PC (${status.error || "model_unsupported_hardware"})`;
+  }
+}
+function modelActionError(cause: unknown): string {
+  const raw = cause instanceof Error ? cause.message : "";
+  const match = raw.match(/\bmodel_[a-z_]+\b/);
+  return match ? `Could not update voice model (${match[0]}).` : "Could not update voice model. Try again.";
+}
+
 export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtureControls: ReactNode; onOnboardingGateChange?: (gated: boolean) => void }) {
   const [page, setPage] = useState<SettingsPage>("General");
   const [showSettingsWhileGated, setShowSettingsWhileGated] = useState(false);
@@ -47,6 +71,10 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
   const [key, setKey] = useState("");
   const [editingKey, setEditingKey] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
+  const [savingReasoning, setSavingReasoning] = useState(false);
+  const [modelActionBusy, setModelActionBusy] = useState(false);
+  const [modelActionNotice, setModelActionNotice] = useState("");
+  const [modelActionFailure, setModelActionFailure] = useState("");
   const [onboardingBusy, setOnboardingBusy] = useState(false);
   const [onboardingError, setOnboardingError] = useState("");
   const [microphone, setMicrophone] = useState<string>();
@@ -132,7 +160,30 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
   const patch = (value: Partial<ProviderSettings>): void => setDraft({ ...draft, ...value });
   const manualBusy = workflowActive(state.workflow.phase) || state.handsfree.phase !== "off" || state.visual.busy;
   const { whisperExecutable, whisperModel, microphoneId, speechProvider } = state.settings;
-  const voiceReady = speechProvider === "gemini_live" ? state.keyStored : speechProvider === "whisper_cpp" ? !!(whisperExecutable && whisperModel) : speechProvider === "managed" ? state.managed.signedIn : false;
+  const voiceReady = speechProvider === "gemini_live"
+    ? state.keyStored
+    : speechProvider === "whisper_cpp"
+      ? !!(whisperExecutable && whisperModel)
+      : speechProvider === "managed"
+        ? state.managed.signedIn
+        : state.model.state === "installed" || state.model.state === "bundled";
+  const privacyBanner = privacySummaryBanner(state.settings, state.managed.origin || "the managed service");
+  const localSpeechActive = speechProvider === "cohere_nano" || speechProvider === "whisper_cpp";
+  const saveReasoning = (next: ReasoningProviderId): void => {
+    if (savingReasoning || next === state.settings.reasoningProvider) return;
+    setSavingReasoning(true);
+    void act(() => window.setup.save({ ...state.settings, reasoningProvider: next })).finally(() => setSavingReasoning(false));
+  };
+  const runModelAction = (operation: () => Promise<unknown>, successNotice: string): void => {
+    if (modelActionBusy) return;
+    setModelActionBusy(true);
+    setModelActionNotice("");
+    setModelActionFailure("");
+    void operation()
+      .then(() => setModelActionNotice(successNotice))
+      .catch(cause => setModelActionFailure(modelActionError(cause)))
+      .finally(() => setModelActionBusy(false));
+  };
   const voiceProvider = speechProviderLabel(speechProvider), geminiConfigured = speechProvider === "gemini_live" && state.keyStored;
   const availability = { keyStored: state.keyStored, managedSignedIn: state.managed.signedIn };
   const speechStatus = speechProviderStatus(speechProvider, { ...availability, whisperExecutable, whisperModel, localModel: state.localModel });
@@ -201,6 +252,10 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
       {state.providerSettingsNotice && <p className="mini" role="status" data-testid="provider-settings-notice">{state.providerSettingsNotice}</p>}
   {state.providerSettingsPersistenceError && <p className="error" role="alert" data-testid="provider-persistence-error">{providerPersistenceMessage(state.providerSettingsPersistenceError)}</p>}
     {(error || state.error) && <p className="error" role="alert">{error || state.error.replaceAll("_", " ")}</p>}
+    <div className={`privacy-banner privacy-banner-${privacyBanner.tone}`} role="status" data-testid="privacy-summary-banner">
+      <strong>{privacyBanner.headline}</strong>
+      <span className="mini">{privacyBanner.detail}</span>
+    </div>
     {page !== "General" && state.computer.needsReview && <div className="settings-recovery" role="status">
       Check the previous app result before starting another command. <button onClick={() => showPage("General", true)}>Review in General</button>
     </div>}
@@ -215,6 +270,50 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
           <div><dt>Window images</dt><dd>{state.computer.allowed && state.computer.images ? "On" : "Off"}</dd></div>
         </dl>
         <p className="mini">{providerPrivacy(state.settings, state.managed.origin || "the managed service")}</p>
+      </section>
+      <section className="settings-card general-card" aria-label="AI Reasoning" data-testid="general-reasoning-card">
+        <h3>AI Reasoning</h3>
+        <label htmlFor="general-reasoning-mode">AI reasoning mode</label>
+        <select
+          id="general-reasoning-mode"
+          aria-label="AI reasoning mode"
+          value={state.settings.reasoningProvider}
+          disabled={manualBusy || savingReasoning || state.providerSettingsLocked || state.voice !== "idle"}
+          onChange={event => saveReasoning(event.target.value as ReasoningProviderId)}
+        >
+          <option value="deterministic">Basic commands only (offline)</option>
+          <option value="gemini">Cloud reasoning (Gemini)</option>
+          <option value="ollama">Local reasoning (Ollama / Advanced)</option>
+          {state.settings.reasoningProvider === "managed" && <option value="managed">Managed reasoning preview</option>}
+        </select>
+        {localSpeechActive && state.settings.reasoningProvider === "gemini" && (
+          <p className="mini" role="status">Speech audio stays on your PC, while final transcripts and permitted active window labels are sent to Google Gemini for reasoning.</p>
+        )}
+        {state.settings.reasoningProvider === "gemini" && !state.keyStored && (
+          <button className="settings-fit" onClick={() => showPage("Voice", true)}>Connect Gemini key</button>
+        )}
+        {state.settings.reasoningProvider === "ollama" && (
+          <button className="settings-fit" onClick={() => showPage("Advanced settings", true)}>Configure Ollama in Advanced settings</button>
+        )}
+      </section>
+      <section className="settings-card general-card" aria-label="Storage and model status" data-testid="model-storage-card">
+        <h3>Storage &amp; Model Status</h3>
+        <p role="status" data-testid="model-storage-summary">{modelStorageSummary(state.model)}</p>
+        <p className="mini">On-device speech models are verified by SHA-256 and stored locally on this PC.</p>
+        {modelActionNotice && <p className="mini" role="status" data-testid="model-storage-notice">{modelActionNotice}</p>}
+        {modelActionFailure && <p className="error" role="alert" data-testid="model-storage-error">{modelActionFailure}</p>}
+        <div className="setup-buttons">
+          <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelStatus(MANAGED_MODEL_COMPONENT_ID), "Model health checked.")}>Check health</button>
+          {state.model.state === "missing" && (
+            <button className="primary" disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelInstall(MANAGED_MODEL_COMPONENT_ID), "Voice model downloaded and verified.")}>Download model</button>
+          )}
+          {(state.model.state === "failed" || state.model.state === "corrupt") && (
+            <button className="primary" disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelRepair(MANAGED_MODEL_COMPONENT_ID), "Voice model repaired and verified.")}>Repair model</button>
+          )}
+          {state.model.state === "installed" && (
+            <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelRemove(MANAGED_MODEL_COMPONENT_ID), "Downloaded voice model removed.")}>Remove downloaded model</button>
+          )}
+        </div>
       </section>
     </div>
 

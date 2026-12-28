@@ -26,7 +26,7 @@ export function ComputerStart({ state, act, voiceReady, showVoice }: PanelProps 
       <div className="setup-buttons">
         {voiceReady && <button className="primary" disabled={!canRun} onClick={() => void act(() => window.setup.talkFromCompanion())}>Try listening</button>}
         <button disabled={!canRun} onClick={() => void act(() => window.setup.computerRun("Open Notepad"))}>Open Notepad</button>
-        {!voiceReady && <button onClick={showVoice}>Set up voice</button>}
+        <button onClick={showVoice}>Set up voice</button>
       </div>
     </>}
     <p role="status" data-testid="computer-status">{["complete", "blocked"].includes(computer.phase) ? computer.message : ""}</p>

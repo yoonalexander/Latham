@@ -141,7 +141,7 @@ test("a Settings request during startup waits for the UI instead of exposing an 
     await app.evaluate(() => Reflect.get(globalThis, "releaseSettingsReady")());
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(true);
     const settings = app.context().pages().find(page => page.url() === "latham://app/index.html")!;
-    await expect(settings.getByRole("heading", { name: "Try Latham", exact: true })).toBeVisible();
+    await expect(settings.getByRole("heading", { name: /^(Try Latham|Hold both mouse buttons to talk)$/ })).toBeVisible();
     await settings.locator("h1").click();
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(true);
   } finally { await app.evaluate(() => { Reflect.get(globalThis, "releaseSettingsScript")?.(); Reflect.get(globalThis, "releaseSettingsReady")?.(); }).catch(() => {}); await app.close(); }
@@ -172,7 +172,7 @@ test("the first tray Settings click after companion startup paints settings and 
     });
     expect(first.before.visible).toBe(false); expect(first.shownInsideMenuCallback).toBe(false); expect(first.visible).toBe(true);
     expect(first.fixture).toEqual({ x: 0, y: 0, width: 0, height: 0 });
-    await expect(settings.getByRole("heading", { name: "Try Latham", exact: true })).toBeVisible();
+    await expect(settings.getByRole("heading", { name: /^(Try Latham|Hold both mouse buttons to talk)$/ })).toBeVisible();
     await settings.screenshot({ path: ".test-artifacts/settings-first-open.png" });
     await settings.locator("h1").click();
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(true);
@@ -203,7 +203,7 @@ test("first Settings open prepares geometry before entering the native show call
     expect(events.indexOf("bounds"), events.join(", ")).toBeLessThan(events.indexOf("show:begin"));
     expect(events.slice(events.indexOf("show:begin") + 1, events.indexOf("show:end"))).toEqual([]);
     const settings = app.context().pages().find(page => page.url() === "latham://app/index.html")!;
-    await expect(settings.getByRole("heading", { name: "Try Latham", exact: true })).toBeVisible();
+    await expect(settings.getByRole("heading", { name: /^(Try Latham|Hold both mouse buttons to talk)$/ })).toBeVisible();
     await settings.locator("h1").click();
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === "latham://app/index.html")!.isVisible())).toBe(true);
   } finally { await app.close(); }
