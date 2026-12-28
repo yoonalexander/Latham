@@ -36,19 +36,18 @@ push-to-talk dictation, guarded correction/undo, verified search/video/filter
 navigation, Gemini or local AI, remembered permissions and physical Stop.
 See [bounded workflows](docs/phase7.md), [website coverage and restrictions](docs/phase6.md), [visual setup](docs/phase5.md), [hands-free setup](docs/phase4.md), [desktop setup](docs/phase3.md) and [the Chrome support matrix](docs/phase2.md) for exact operations and limits.
 
-Phases 0–7, **local Phase 8** and the **Windows Phase 9 milestone** are implemented as an **unsigned Windows developer preview**, alongside the Phase 10A–10C universal preview. It is not a
-signed installer, does not yet ship consumer Standard/Offline installers or Cohere Transcribe 2 Nano integration, and is not a promise of arbitrary-app/site support. Hands-free is optional
-and starts disabled; recognition misses and false stops remain possible. The whole-project plan is in
-[roadmap.md](roadmap.md).
+Phases 0–10 and **Phase 11 consumer-ready architecture** (independent speech and reasoning providers, Cohere Transcribe 2 Nano local ASR via an isolated native runtime, `ModelManager`, guided first-launch onboarding, General vs. Advanced Settings with a live privacy summary banner, and unsigned per-user Windows x64 Standard/Offline NSIS installers) are implemented as an **unsigned Windows preview**. Public consumer distribution remains gated on **Windows Authenticode code signing / SmartScreen**, **owner source-license selection**, **clean-VM install/upgrade/uninstall & air-gapped Offline acceptance**, and **physical-microphone accuracy acceptance**. It is not a signed installer and is not a promise of arbitrary-app/site support. Hands-free is optional and starts disabled; recognition misses and false stops remain possible. The whole-project plan is in [roadmap.md](roadmap.md).
 
-## Planned consumer direction (Phase 11+, not yet implemented)
+## Phase 11 consumer-ready architecture (implemented — unsigned preview)
 
-Latham is planned to evolve into a local-first, zero-configuration consumer Windows assistant ([Phase 11 plan](docs/phase11.md)) featuring:
-- **Standard** and self-contained **Offline** Windows installers (no Node.js, Python, Ollama, Git, or API keys required for ordinary usage).
-- On-device speech recognition targeting **Cohere Transcribe 2 Nano** in an isolated native runtime, independent of optional cloud/local AI reasoning providers.
-- Guided first-launch onboarding, automatic SHA-256-verified model setup, and simplified consumer settings.
-
-*Note: Only the developer-preview workflow below is currently implemented in this repository.*
+Latham now implements the Phase 11 local-first consumer Windows architecture ([Phase 11 spec](docs/phase11.md)):
+- **Independent speech & reasoning providers:** Deterministic local commands (`Open Notepad`, `Scroll down`, `Click Save`, etc.) run locally without an AI reasoning model or API key; speech recognition (`Cohere Transcribe 2 Nano`, `Whisper.cpp`, `Gemini Live`, or `Managed`) and AI reasoning (`Deterministic`, `Ollama`, `Gemini`, or `Managed`) are configured independently with zero silent local-to-cloud fallback.
+- **On-device Cohere Transcribe 2 Nano ASR:** Isolated child-process native runtime (`transcribe-cpp@0.6.0` + `koffi@3.5.0`) with bounded in-memory PCM16 frames, zero temporary audio files, pre-model energy gate, and `<= 250 ms` cancellation fence.
+- **Guided onboarding & simplified Settings:** First-run onboarding wizard (`Welcome` → `Voice` → `Preparing` → `Microphone` → `Ready` + optional `Intelligent Control`), General Settings with a live **Data Destination / Privacy Summary Banner**, **AI Reasoning** selector, and **Storage & Model Status** card (SHA-256 verified, zero raw paths exposed), while preserving full power-user **Advanced settings**.
+- **Two single-codebase Windows x64 NSIS installers (unsigned):**
+  - **Standard edition** (`npm run package:standard`): `Latham-Setup-0.9.0-x64.exe` (**130,795,015 bytes** / ~124.7 MiB, downloads the verified 386 MB Q5_K_M model on user consent during onboarding).
+  - **Offline edition** (`npm run package:offline`): `Latham-Offline-Setup-0.9.0-x64.exe` (**478,396,135 bytes** / ~456.2 MiB, bundles the verified Q5_K_M model for offline speech + deterministic commands immediately).
+- **Open release blockers:** Both installers are currently **unsigned** (`signed: false`, blocked under the $0 budget pending owner source-license and Authenticode signing decisions); clean-VM NSIS install/upgrade/uninstall, air-gapped Offline VM acceptance, and physical-microphone accuracy remain open external gates ([release operations](docs/release-operations.md), [evaluation](docs/evaluation.md)).
 
 The separate legacy thumbnail visual tool is off by default and copies only
 approved public thumbnail assets. Universal mode has its own explicit consent
@@ -136,7 +135,9 @@ npm run evaluate
 - `evaluate`: those checks plus actual Electron and MV3/native-host flows.
 - `test:e2e`: builds, prepares Electron, and runs the integration flows.
 - `start`: runs the last build; `dev` rebuilds before starting.
-- `package:preview`: prepares local Windows/extension ZIPs and a SHA-256 manifest
+- `package:standard` / `package:offline`: builds unsigned per-user Windows x64 NSIS installers (`Latham-Setup-<ver>-x64.exe` / `Latham-Offline-Setup-<ver>-x64.exe`), `SHA256SUMS.txt`, and `release-manifest.json` under ignored `.test-artifacts/releases/<edition>/`.
+- `verify:phase11`: verifies Standard and Offline release hashes/manifests, isolated packaged startup (`model.state === "missing"` vs. `"bundled"`), Offline synthetic transcription with zero network calls, and zero temporary audio files.
+- `package:preview`: prepares local portable Windows/extension ZIPs and a SHA-256 manifest
   under ignored `.test-artifacts/releases/`; it does not publish a release.
 - `node scripts/check-preview.mjs`: checks the prepared executable and bundled
   native host/extension independently of the source checkout. Run it after other

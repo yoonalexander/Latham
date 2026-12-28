@@ -36,15 +36,33 @@ compatibility and open platform/hardware/language/accessibility acceptance.
 
 ---
 
-## Phase 11 Consumer Distribution & Zero-Cost Release Blockers (Added Dec 11, 2026)
+## Phase 11 Consumer Distribution & Zero-Cost Release Blockers (Updated Dec 28, 2026)
 
-See [docs/distribution.md](distribution.md) for the full Standard (~150–250 MB est.) and Offline (~700–850 MB est.) Windows NSIS edition specification.
+See [docs/distribution.md](distribution.md) for the Standard (**130,795,015 B** / ~124.7 MiB measured unsigned) and Offline (**478,396,135 B** / ~456.2 MiB measured unsigned) Windows x64 NSIS edition specification. Both installers stay well under the 2 GB NSIS and GitHub Releases per-asset limit.
 
-- **Zero-cost constraint:** Releases must use free public infrastructure (GitHub Releases `<= 2 GB/asset`, Hugging Face Hub pinned revisions with mirror fallback) and zero paid mandatory services.
+- **Zero-cost constraint:** Releases use free public infrastructure (GitHub Releases `<= 2 GB/asset`, Hugging Face Hub pinned revisions with validated CDN redirects) and zero paid mandatory services.
 - **Trusted Windows Authenticode signing blocker ($0 constraint):**
   - Self-signed certificates fail SmartScreen and are **rejected** for consumer distribution.
   - **SignPath Foundation** provides $0 trusted OSS signing *only* if Latham adopts an OSI-approved open-source license, remains a public repo, and passes SignPath onboarding.
   - Commercial signing (e.g., Azure Trusted Signing or OV/EV CA) requires owner-approved budget.
   - **Status:** Public consumer distribution remains **BLOCKED** until the owner selects a source/distribution license and either qualifies for SignPath Foundation or approves paid signing.
-- **Signature preflight script bug discovered (`2026-12-11`):** `scripts/check-release-signatures.ps1` currently verifies only 5 executables (`Latham.exe`, `Latham.NativeHost.exe`, `Latham.DesktopAgent.exe`, `Latham.SpeechDetector.exe`, `Latham.ImageOcr.exe`) and omits `Latham.ControlKey.exe` and `Latham.ComputerAgent.exe`. Update it before any signed release (WP 11.8).
-- **Bundle & upgrade rules:** Standard and Offline installers must both bundle verified native runtimes (`transcribe.cpp` + C# helpers), support per-user non-elevated install/upgrade while preserving `%APPDATA%\Latham\` and verified `%LOCALAPPDATA%\Latham\models\`, and offer clean optional model cleanup on uninstall.
+- **Signature preflight script (`scripts/check-release-signatures.ps1`) — Resolved in WP 11.8 (`c94662f`):** Now validates **all 7 product executables** (`Latham.exe`, `Latham.NativeHost.exe`, `Latham.DesktopAgent.exe`, `Latham.ComputerAgent.exe`, `Latham.ControlKey.exe`, `Latham.SpeechDetector.exe`, `Latham.ImageOcr.exe`) across `resources/app.asar.unpacked/native` or `resources/app/native` plus all unpacked `.dll`/`.node` binaries under `resources/native/speech/`, failing closed on any missing or unsigned binary (`tests/security/packaging-config.test.ts`).
+- **Bundle & upgrade rules:** Standard and Offline installers both bundle verified native runtimes (`transcribe.cpp` + `koffi` + C# helpers + `THIRD-PARTY-NOTICES.txt`), install per-user without UAC (`perMachine: false`, `allowElevation: false`), clean up HKCU `com.latham.host` Chrome/Chromium/Edge native messaging keys on uninstall (`scripts/nsis/installer.nsh`), and preserve `%APPDATA%\Latham\` and `%LOCALAPPDATA%\Latham\` by default (`deleteAppDataOnUninstall: false`).
+
+### Reproducible Release Tag & Readiness Checklist
+
+Before tagging any public consumer release:
+
+1. **Automated build, security, and manifest gates (passing on `wp-11-6-onboarding`):**
+   - [x] `npm run check` (typecheck, 35 Vitest security/unit suites / 495 tests, production build)
+   - [x] `node scripts/generate-model-manifest.mjs --check`
+   - [x] `node scripts/setup-local-speech-runtime.mjs --verify` (34/34 pinned artifacts)
+   - [x] `npm run package:standard` → `.test-artifacts/releases/standard/Latham-Setup-<ver>-x64.exe` + `SHA256SUMS.txt` + `release-manifest.json`
+   - [x] `npm run package:offline` → `.test-artifacts/releases/offline/Latham-Offline-Setup-<ver>-x64.exe` + `SHA256SUMS.txt` + `release-manifest.json`
+   - [x] `npm run verify:phase11` (hash/manifest parity, Standard `missing`/zero dev fallback, Offline `bundled` + synthetic transcription with `fetchCalls: 0`, zero temp audio files)
+   - [x] `npm run speech:safety` (11/11), `npm run speech:lifecycle` (12/12), `npm run speech:cancel` (5/5)
+2. **External owner & clean-hardware gates (OPEN — required before removing "unsigned preview" label):**
+   - [ ] Owner selects public source/distribution license and contribution terms (`docs/decisions.md`).
+   - [ ] Acquire trusted Windows Authenticode signing identity (SignPath Foundation OSS or approved commercial CA), sign/timestamp all 7 `.exe` files, unpacked `.dll`/`.node` binaries, and both NSIS installers, regenerate `SHA256SUMS.txt` + signed `release-manifest.json`, and pass `scripts/check-release-signatures.ps1`.
+   - [ ] Execute clean Windows 10/11 VM install, online onboarding download, upgrade-in-place, uninstall, and air-gapped Offline installation + voice dictation (`docs/evaluation.md` WP 11.10).
+   - [ ] Execute and record owner physical-microphone accuracy & noise-floor acceptance (`docs/evaluation.md` WP 11.2 / 11.10).

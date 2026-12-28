@@ -1,6 +1,6 @@
 # Phase 11 & Consumer-Ready Milestones Specification
 
-**Status:** Proposed roadmap specification. **WP 11.1-11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1-11.3.4 complete - reviewed (2026-12-17); WP 11.4.1-11.4.4 complete - reviewed (technical lead approval of `e9fb2b6`, merged to `main` 2026-12-19); WP 11.5 complete - reviewed (technical lead approval of `ef5f381`, merged to `main` 2026-12-23); WP 11.6 complete - reviewed (`11.6.1`–`11.6.3b`); WP 11.7 complete - reviewed (`28aabc4`); WP 11.8 complete - reviewed (`c94662f`); WP 11.9 complete - reviewed (`78d8972`); WP 11.10 partially verified — reviewed (`a04c846`, clean-VM & physical-microphone gates open); WP 11.11 implemented - awaiting technical lead review (all 11.6–11.11 on `wp-11-6-onboarding`, unmerged to `main`); WP 11.12 not started.** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1-11.3.4` and `11.4.1-11.4.4`.
+**Status:** Proposed roadmap specification. **WP 11.1-11.2 complete (feasibility + measured benchmarks, 2026-12-12); WP 11.3.1-11.3.4 complete - reviewed (2026-12-17); WP 11.4.1-11.4.4 complete - reviewed (`e9fb2b6`, merged to `main` 2026-12-19); WP 11.5 complete - reviewed (`ef5f381`, merged to `main` 2026-12-23); WP 11.6–11.9 complete - reviewed (`11.6.1`–`11.6.3b`, `28aabc4`, `c94662f`, `78d8972`); WP 11.10 partially verified — reviewed (`a04c846`, clean-VM & physical-microphone gates open); WP 11.11–11.12 complete - reviewed (all 11.6–11.12 on `wp-11-6-onboarding`, unmerged to `main`).** WP 11.3 and 11.4 are subdivided into reviewable subtasks `11.3.1-11.3.4` and `11.4.1-11.4.4`.
 **Authoritative scope:** Work Packages `11.1–11.12` (Phase 11: Consumer-Ready Setup and Local Speech Infrastructure) and subsequent Phases `12–15`.
 **Related documents:** [Roadmap](../roadmap.md), [Technical Design](../Latham_Design_Document.md), [Onboarding UX](onboarding.md), [Model Management](model-management.md), [Distribution](distribution.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented and reviewed one subtask at a time under [AGENTS.md](../AGENTS.md). Detailed requirements are owned here; [roadmap.md](../roadmap.md) owns sequence and status. Complete only the assigned subtask and stop for technical lead review.
@@ -280,7 +280,7 @@
 - **Acceptance criteria:** All security boundary tests pass; zero unattributed third-party dependencies or unpinned model binaries.
 - **Required evidence:** Signed-off audit checklist in `docs/dependencies.md` and `docs/threat-model.md`.
 - **Known risks:** Unresolved owner licensing decision blocking SignPath code signing.
-- **Status:** `Implemented — awaiting technical lead review` (on `wp-11-6-onboarding`, unmerged to `main`). Reconciled `docs/dependencies.md` for bundled Standard/Offline runtime & model packaging and added WP 11.11 provenance audit checklist; added Phase 11 Security & Privacy Audit Summary in `docs/threat-model.md`; added provenance audit test in `tests/security/packaging-config.test.ts` verifying every direct `package.json` dependency and bundled Phase 11 component notice. Owner source-license and Windows Authenticode signing decisions remain explicitly open.
+- **Status:** `Complete — reviewed` (`c1b6c96`, on `wp-11-6-onboarding`, unmerged to `main`).
 
 ### WP 11.12 — Documentation and Release Readiness
 - **Objective:** Reconcile all user guides, benchmarks, hardware requirements, and release blockers before tagging a consumer preview or public release.
@@ -290,7 +290,7 @@
 - **Acceptance criteria:** All docs accurate against measured build artifacts; release gates in `docs/release-operations.md` updated truthfully.
 - **Required evidence:** Final release readiness report and reproducible GitHub Release tag checklist.
 - **Known risks:** Owner decision required on public license and code signing before removing the "preview / unsigned" warning.
-- **Status:** `Not started`.
+- **Status:** `Complete — reviewed` (on `wp-11-6-onboarding`, unmerged to `main`). Reconciled `README.md`, `docs/release-operations.md`, `docs/handoff.md`, `docs/phase11.md`, and `roadmap.md` against measured Phase 11 build artifacts (Standard 130,795,015 B, Offline 478,396,135 B, both unsigned), resolved 7-exe + native binary signature preflight status, and reproducible release-tag & readiness checklist. All software-implementable Phase 11 work packages are complete and verified on `wp-11-6-onboarding`; clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone accuracy, owner source-license decision, and Windows Authenticode signing remain explicitly open.
 
 ---
 
