@@ -1,5 +1,33 @@
 # Evaluation and acceptance
 
+## Phase 11.10 — Automated Packaged & Failure-Recovery Acceptance Evidence (2026-12-28)
+
+**Status:** `Partially verified — automated packaged & failure-recovery complete; clean-VM & physical-microphone gates open`.
+
+Executed on the development Windows 11 Pro 10.0.26300 x64 machine (never claimed as clean-VM or physical-microphone acceptance). Standard edition was rebuilt after the WP 11.9 `ELECTRON_RUN_AS_NODE: "1"` worker fix so both installers include it.
+
+### Automated acceptance results
+
+| Check | Command | Measured result |
+|---|---|---|
+| Reproducible packaged edition verification | `npm run verify:phase11` (`scripts/verify-phase11-acceptance.mjs`) | **PASS** — verified `SHA256SUMS.txt` & `release-manifest.json` for both installers; Standard `win-unpacked/Latham.exe` (`edition: "standard"`, `model.state: "missing"`, `onboarding.gate: "onboarding"`, zero dev fallback, `tempAudioFiles: 0`); Offline `win-unpacked/Latham.exe` (`edition: "offline"`, `model.state: "bundled"`, `model.source: "bundled"`, `reasoningProvider: "deterministic"`, synthetic `open_notepad-zira.wav` → `"Open Notepad."`, `fetchCalls: 0`, `tempAudioFiles: 0`) |
+| Standard installer artifact (rebuilt with WP 11.9 fix) | `npm run package:standard` | `Latham-Setup-0.9.0-x64.exe`: **130,795,015 bytes** (~124.7 MiB), SHA-256 `346b4a86bf97b96a2e2f941c27bb0aec1315da0e242db730b2141c93b9aa10b4`, `signed: false` |
+| Offline installer artifact | `npm run package:offline` | `Latham-Offline-Setup-0.9.0-x64.exe`: **478,396,135 bytes** (~456.2 MiB), SHA-256 `8ec06f0f13a03b30360156cddf8a91a9be891ff66e39fdd77b6ca2af53be3762`, `signed: false` |
+| Local ASR safety boundary suite | `npm run speech:safety` | **11/11 passed** |
+| Local ASR lifecycle & failure-recovery suite | `npm run speech:lifecycle` | **12/12 passed** (warm burst, 1.5s & 60s idle unload, keep/terminate unload, cancel fence, crash recovery, corrupt/missing model fail-closed) |
+| Local ASR cancellation fence benchmark | `npm run speech:cancel` | **5/5 passed** (load hard-kill 315.65 ms, inference fence hard-kill 618.32 ms, cooperative 220.37 ms, no auto-retry 721.39 ms, overlapping cancels 302 ms) |
+| Typecheck, unit/security suite & production build | `npm run check` | **35/35 Vitest files / 494/494 tests**, `tsc --noEmit`, and production build passed |
+| Electron E2E regression suite | `npx playwright test tests/e2e/onboarding.spec.ts tests/e2e/settings-privacy.spec.ts tests/e2e/companion.spec.ts tests/e2e/setup.spec.ts tests/e2e/speech-activation.spec.ts --project=chrome-and-fixture --no-deps` | **28/28 passed** at WP 11.7 (`28aabc4`); WP 11.10 re-run blocked by unsandboxed command permission prompt timeout (no renderer/IPC changes since `28aabc4`) |
+| Embedded model manifest check | `node scripts/generate-model-manifest.mjs --check` | **Passed** |
+
+### Open external gates (not executed on dev checkout)
+
+The following WP 11.10 gates remain **OPEN** and require a clean Windows 10/11 VM (without Node.js, Python, Git, Ollama, or API keys) and a physical microphone:
+1. **Clean-VM Standard NSIS install, online onboarding download, upgrade, and uninstall:** Run `Latham-Setup-0.9.0-x64.exe` per-user (no UAC), verify Start Menu/Desktop shortcuts, complete onboarding with real Q5_K_M download, verify deterministic voice command, upgrade in-place preserving `%APPDATA%\Latham` and `%LOCALAPPDATA%\Latham\models`, and verify clean uninstall removes HKCU `com.latham.host` keys while preserving user data by default.
+2. **Clean-VM air-gapped Offline NSIS install & voice dictation:** Disconnect network adapter on clean Windows 10/11 VM, run `Latham-Offline-Setup-0.9.0-x64.exe`, complete onboarding without internet, execute `"Open Notepad"` and local Notepad dictation.
+3. **Physical-microphone accuracy & noise-floor acceptance:** Follow the [owner physical-microphone procedure](#owner-physical-microphone-procedure-required-before-any-verified-claim) below and record real room-audio results.
+4. **Windows Authenticode signing & SmartScreen:** Both installers remain unsigned (`signed: false`) under the $0 budget until trusted signing (SignPath Foundation OSS or approved commercial CA) is provisioned.
+
 ## Phase 11.9 — Offline Edition Windows NSIS packaging evidence (2026-12-28)
 
 Executed on the development Windows 11 x64 machine via `npm run package:offline` (`scripts/package-installer.mjs --edition=offline`, identical codebase and `electron-builder@26.18.0` NSIS pipeline as Standard, pre-stage SHA-256 + byte-size verification of `cohere-transcribe-2.0-nano-Q5_K_M.gguf` against `scripts/local-speech-manifest.mjs`, plus `ELECTRON_RUN_AS_NODE: "1"` fix in `services/local-speech-worker/src/manager.mjs` so packaged `Latham.exe` spawns the isolated local speech worker as Node).
