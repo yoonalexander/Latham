@@ -74,9 +74,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 13.5 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added path-free `visionModel: { base, mmproj }` to `SetupState`, instant `localReasoningWorker.cancel("vision_consent_revoked")` on revoking window images or assistant access, `visionPrivacyDisclosure()` and `privacySummaryBanner(..., { imagesAllowed })`, updated `computer.tsx` and General Settings **Storage & Model Status** (`data-testid="vision-storage-summary"`, zero raw paths). Extended `tests/security/provider-disclosures.test.ts` and `tests/e2e/settings-privacy.spec.ts`.
 
+- **WP 13.6 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added integrated `tests/security/vision-safety-acceptance.test.ts` (prompt-injection-in-image 0 bypasses, in-memory redaction -> loopback `completeVision()` -> grounding -> separate confirmation -> `zeroImageBuffer()`, 0 temp files, `fetchCalls === 0`); updated `THIRD-PARTY-NOTICES.txt`, `docs/dependencies.md`, `docs/threat-model.md`, and `docs/evaluation.md` with complete provenance, security summary, measured profiles, and honest open limits.
+
 ## Next eligible task
 
-**WP 13.6 — Visual Safety & Regression Acceptance** on `phase-13-local-vision`. Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**Phase 13 complete — reviewed on `phase-13-local-vision`** (ready for owner/TL fast-forward merge to `main`). Do not merge to `main` or start Phase 14 until authorized. Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

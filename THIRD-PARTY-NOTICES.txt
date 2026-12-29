@@ -71,6 +71,24 @@ provenance details.
    SHA-256: 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
    Notice: Never bundled in installers; downloaded only with explicit user consent.
 
+9. SmolVLM2-2.2B-Instruct (vision base model, opt-in download only — NOT bundled)
+   License: Apache-2.0
+   Upstream model: https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF
+   Pinned revision: 1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91
+   Pinned artifact: SmolVLM2-2.2B-Instruct-Q4_K_M.gguf
+   Exact size: 1,112,602,656 bytes
+   SHA-256: 0cf76814555b8665149075b74ab6b5c1d428ea1d3d01c1918c12012e8d7c9f58
+   Notice: Never bundled in installers; downloaded only with explicit user consent.
+
+10. SmolVLM2-2.2B-Instruct mmproj (vision projector, opt-in download only — NOT bundled)
+    License: Apache-2.0
+    Upstream model: https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF
+    Pinned revision: 1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91
+    Pinned artifact: mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf
+    Exact size: 592,523,200 bytes
+    SHA-256: ae07ea1facd07dd3230c4483b63e8cda96c6944ad2481f33d531f79e892dd024
+    Notice: Never bundled in installers; downloaded only with explicit user consent.
+
 -------------------------------------------------------------------------------
 MIT License Summary
 Permission is hereby granted, free of charge, to any person obtaining a copy of

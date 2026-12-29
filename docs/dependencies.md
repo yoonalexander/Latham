@@ -202,13 +202,13 @@ Starting in WP 12.7 (`scripts/package-installer.mjs`), the lightweight pinned `g
 
 ---
 
-## Phase 13.1 Local Vision Feasibility Spike Provenance (`.test-artifacts/` ONLY — NOT Bundled)
+## Phase 13 Local Vision Opt-In Model Provenance (NOT Bundled)
 
-Downloaded and verified on **2026-12-29** into gitignored `.test-artifacts/local-ai/vision/models/` via `scripts/setup-local-vision-runtime.mjs` (`npm run vision:setup`). Reuses the already-bundled `llama.cpp` `b13793` runtime (`llama-server.exe` + `mtmd.dll`). **Neither vision GGUF file is committed to git or bundled in any installer.**
+Pinned in `scripts/local-vision-manifest.mjs`, emitted into `packages/contracts/src/model-manifest.generated.ts` (WP 13.3), and attributed in [`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt). Reuses the already-bundled `llama.cpp` `b13793` runtime (`llama-server.exe` + `mtmd.dll`). **Neither vision GGUF file is committed to git or bundled in any installer** — they remain opt-in `ModelManager` downloads with explicit user consent and SHA-256 verification, keeping the Offline installer under 600 MB (`495.4 MB`).
 
-| Component | Pinned version / revision | Declared license | Measured footprint | Verified SHA-256 |
-|---|---|---|---|---|
-| `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (base VLM) | rev `1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `SmolVLM2-2.2B-Instruct-Q4_K_M.gguf` | **Apache-2.0** | 1,112,602,656 B | `0cf76814555b8665149075b74ab6b5c1d428ea1d3d01c1918c12012e8d7c9f58` |
-| `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (`mmproj` projector) | rev `1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf` | **Apache-2.0** | 592,523,200 B | `ae07ea1facd07dd3230c4483b63e8cda96c6944ad2481f33d531f79e892dd024` |
+| Component | Pinned version / revision | Declared license | Measured footprint | Verified SHA-256 | Delivery |
+|---|---|---|---|---|---|
+| `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (base VLM) | rev `1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `SmolVLM2-2.2B-Instruct-Q4_K_M.gguf` | **Apache-2.0** | 1,112,602,656 B | `0cf76814555b8665149075b74ab6b5c1d428ea1d3d01c1918c12012e8d7c9f58` | Opt-in download only (**NOT bundled**) |
+| `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (`mmproj` projector) | rev `1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf` | **Apache-2.0** | 592,523,200 B | `ae07ea1facd07dd3230c4483b63e8cda96c6944ad2481f33d531f79e892dd024` | Opt-in download only (**NOT bundled**) |
 
 Note: `Qwen/Qwen2.5-3B-Instruct-GGUF` was explicitly evaluated and **excluded** because Hugging Face metadata declares `license:other` (Qwen Research License) rather than Apache-2.0. Per-file runtime hashes and PE-audited MSVC/Vulkan DLL dependencies are recorded in [`scripts/local-reasoning-manifest.mjs`](../scripts/local-reasoning-manifest.mjs) and tested by `tests/security/local-reasoning-manifest.test.ts`.

@@ -1,6 +1,6 @@
 # Phase 13 — Local Vision and Desktop Understanding
 
-**Status:** `In progress — WP 13.1–13.5 complete — reviewed`
+**Status:** `Complete — reviewed` (WP 13.1–13.6 complete — reviewed on `phase-13-local-vision`; physical 8 GB/iGPU profiling and external/hardware gates remain open)
 **Dependencies:** Phase 12 (`LocalReasoningWorker` / `llama.cpp` sidecar and extended `ModelManager`) and Phase 10D (native desktop focus, consent, and display acceptance baselines).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 12 Specification](phase12.md), [Phase 5 Visual Setup](phase5.md), [Universal Desktop](universal-desktop.md), [Model Management](model-management.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -95,7 +95,7 @@ Add an optional, automatically managed local multimodal vision pack (`mmproj` + 
 - **Known risks:** Users misunderstanding that enabling local vision still requires separate coordinate-click confirmation for non-UIA clicks.
 
 ### WP 13.6 — Visual Safety & Regression Acceptance
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-13-local-vision`). Added integrated `tests/security/vision-safety-acceptance.test.ts` (prompt-injection-in-image 0 bypasses, in-memory redaction -> loopback `completeVision()` -> grounding -> separate confirmation -> `zeroImageBuffer()`, 0 temp image files, `fetchCalls === 0`). Updated `THIRD-PARTY-NOTICES.txt`, `docs/dependencies.md`, `docs/threat-model.md`, and `docs/evaluation.md` with complete provenance, security summary, hardware profiles, and honest open limits.
 - **Dependencies:** `13.5`.
 - **Objective:** Validate adversarial safety boundaries, resource profiles, and honest support limits before claiming local vision support.
 - **Scope:**
