@@ -1,5 +1,31 @@
 # Evaluation and acceptance
 
+## Phase 14.6 — Longitudinal Reliability & Soak Evidence (2026-12-29)
+
+**Status:** `Partially verified — reviewed` (branch `phase-14-compatibility-accessibility`; automated bounded soak complete, multi-hour overnight & physical-microphone gates open).
+
+### Bounded real-runtime soak run (`npm run soak:phase14`, `--cycles=5`)
+
+Harness: `scripts/evaluate-phase14-soak.mjs` (supports `--cycles=<N>` up to 1,000 for extended runs). Report: `.test-artifacts/soak/phase14-soak-report.json`.
+
+| Metric | Measured value |
+|---|---:|
+| Status | **PASS** |
+| Cycles completed | **5/5** (full speech warm+infer+unload + `llama-server` Vulkan warm+GBNF+teardown per cycle) |
+| Parent RSS (start / end / max) | `51.4 MB` / `61.1 MB` / `71.6 MB` |
+| Speech cycle median latency (`cohere-transcribe-2.0-nano-Q5_K_M`, CPU 4T) | **417.7 ms** (5/5 `"Open Notepad."`) |
+| Reasoning cycle median latency (`qwen2.5-1.5b-instruct-q4_k_m`, Vulkan) | **1,717.2 ms** (5/5 GBNF `select: btn_save`) |
+| Temp audio files created (`.wav`/`.pcm`/`.raw`) | **0** |
+| Orphaned `llama-server` PIDs | **0** |
+
+### Honest open hardware & human gates
+
+- **Multi-hour overnight clean-hardware soak:** not yet executed (automated harness supports `--cycles=100+` when scheduled).
+- **Physical-microphone acceptance (multi-speaker, room noise, loopback, multilingual):** open.
+- **Physical mixed-DPI multi-monitor & live monitor hot-plugging (WP 14.3):** open (host dual monitors are both 100% / 96 DPI).
+- **Live interactive Windows Narrator & NVDA walkthroughs (WP 14.4):** open.
+- **Native-speaker multilingual phrasing review (WP 14.5):** open.
+
 ## Phase 14.5 — Multilingual Command Grammar Corpus Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).

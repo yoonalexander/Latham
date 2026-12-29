@@ -1,6 +1,6 @@
 # Phase 14 — Broader Windows App Compatibility & Accessibility
 
-**Status:** `In progress — WP 14.1–14.5 complete — reviewed`
+**Status:** `WP 14.1–14.5 complete — reviewed; WP 14.6 partially verified — reviewed` (open multi-hour soak & physical-hardware/human gates preserved)
 **Dependencies:** Phase 10D (native desktop acceptance gates) and Phase 11 (consumer onboarding, independent providers, and local Cohere Nano ASR).
 **Related documents:** [Roadmap](../roadmap.md), [Universal Desktop](universal-desktop.md), [Phase 10D Checklist](../roadmap.md#phase-10d-acceptance-checklist), [Phase 9 Compatibility](phase9.md), [Evaluation](evaluation.md), [Threat Model](threat-model.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -97,7 +97,7 @@ Close persistent Windows focus and UIA discovery reliability gaps (`10D.2`), exp
 - **Known risks:** Native-speaker review and physical-microphone corpus coverage are needed before claiming consumer-grade accuracy per language.
 
 ### WP 14.6 — Longitudinal Reliability & Clean-Hardware Soak Testing
-- **Status:** `Not started`
+- **Status:** `Partially verified — reviewed` (2026-12-29; branch `phase-14-compatibility-accessibility`). Added reproducible `scripts/evaluate-phase14-soak.mjs` (`npm run soak:phase14`, `--cycles=<N>`). Bounded 5-cycle real-runtime soak **PASS** (speech 417.7 ms median `"Open Notepad."`, Vulkan reasoning 1,717.2 ms median GBNF `btn_save`, RSS 51.4→61.1 MB / max 71.6 MB, `0` temp audio files, `0` orphaned PIDs). Multi-hour overnight soak, physical-microphone multi-speaker/multilingual, mixed-DPI multi-monitor, live Narrator/NVDA, and native-speaker gates remain honestly open in `docs/evaluation.md`.
 - **Dependencies:** `14.1`–`14.5`.
 - **Objective:** Measure multi-hour stability and real-room physical-microphone accuracy across diverse speakers and environments.
 - **Scope:**
