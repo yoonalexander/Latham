@@ -1,6 +1,6 @@
 # Phase 13 — Local Vision and Desktop Understanding
 
-**Status:** `In progress — WP 13.1–13.4 complete — reviewed`
+**Status:** `In progress — WP 13.1–13.5 complete — reviewed`
 **Dependencies:** Phase 12 (`LocalReasoningWorker` / `llama.cpp` sidecar and extended `ModelManager`) and Phase 10D (native desktop focus, consent, and display acceptance baselines).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 12 Specification](phase12.md), [Phase 5 Visual Setup](phase5.md), [Universal Desktop](universal-desktop.md), [Model Management](model-management.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -83,7 +83,7 @@ Add an optional, automatically managed local multimodal vision pack (`mmproj` + 
 - **Known risks:** Low-contrast or scaled UI text producing drifted bounding boxes between OCR and VLM coordinate spaces.
 
 ### WP 13.5 — Settings, Consent & Privacy Disclosures
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-13-local-vision`). Added path-free `visionModel: { base, mmproj }` to `SetupState` (`packages/contracts/src/setup.ts`, `apps/desktop/src/main/index.ts`), instant `localReasoningWorker.cancel("vision_consent_revoked")` on disabling window images or assistant access in `setup:computer-configure`, pure `visionPrivacyDisclosure()` and optional `{ imagesAllowed }` support in `privacySummaryBanner()` (`apps/desktop/src/renderer/disclosures.ts`), updated `apps/desktop/src/renderer/computer.tsx`, and added the **On-device vision** row (`data-testid="vision-storage-summary"`) with health/download/remove controls and zero raw paths in `apps/desktop/src/renderer/setup.tsx`. Extended `tests/security/provider-disclosures.test.ts` and `tests/e2e/settings-privacy.spec.ts`.
 - **Dependencies:** `13.4`.
 - **Objective:** Give users explicit, reversible control over window image capture and clear disclosures distinguishing on-device vs. cloud vision routing.
 - **Scope:**

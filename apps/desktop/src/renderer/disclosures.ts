@@ -93,55 +93,73 @@ export function computerImagePrivacy(provider: ReasoningProviderId): string {
     case "managed": return "Managed AI does not receive window images for universal computer tasks.";
   }
 }
+export function visionPrivacyDisclosure(provider: ReasoningProviderId, imagesAllowed: boolean): string {
+  if (!imagesAllowed) return "Window images are off (default).";
+  switch (provider) {
+    case "local_managed":
+    case "ollama":
+      return "Window images stay on this device (On-Device Vision). Coordinate clicks still require separate confirmation.";
+    case "gemini":
+      return "Permitted active window images go to Google Gemini (Cloud Vision). Coordinate clicks still require separate confirmation.";
+    case "deterministic":
+    case "managed":
+      return "Window images are not sent to a vision model with this reasoning provider.";
+  }
+}
 export type PrivacyBannerTone = "local" | "hybrid" | "cloud";
 export type PrivacyBanner = { tone: PrivacyBannerTone; headline: string; detail: string };
 
 export function privacySummaryBanner(
   settings: Pick<ProviderSettings, "speechProvider" | "reasoningProvider">,
-  managedOrigin = "the managed service"
+  managedOrigin = "the managed service",
+  options?: { imagesAllowed?: boolean }
 ): PrivacyBanner {
   const localSpeech = settings.speechProvider === "cohere_nano" || settings.speechProvider === "whisper_cpp";
   const cloudReasoning = settings.reasoningProvider === "gemini" || settings.reasoningProvider === "managed";
   const speechDest = settings.speechProvider === "managed" ? `${managedOrigin} (Google Gemini)` : "Google Gemini";
   const reasoningDest = settings.reasoningProvider === "managed" ? `${managedOrigin} (Google Gemini)` : "Google Gemini";
+  const visionSuffix = options?.imagesAllowed
+    ? ` ${visionPrivacyDisclosure(settings.reasoningProvider, true)}`
+    : "";
 
   if (localSpeech && settings.reasoningProvider === "deterministic") {
     return {
       tone: "local",
       headline: "100% On-Device · Audio and window context never leave your PC.",
-      detail: "Speech recognition and exact deterministic commands run locally without cloud fallback."
+      detail: `Speech recognition and exact deterministic commands run locally without cloud fallback.${visionSuffix}`
     };
   }
   if (localSpeech && settings.reasoningProvider === "local_managed") {
     return {
       tone: "local",
       headline: "100% On-Device · Audio and window context stay on your PC.",
-      detail: "Speech recognition and managed local AI reasoning run on this PC without cloud fallback."
+      detail: `Speech recognition and managed local AI reasoning run on this PC without cloud fallback.${visionSuffix}`
     };
   }
   if (localSpeech && settings.reasoningProvider === "ollama") {
     return {
       tone: "local",
       headline: "100% On-Device · Audio and window context stay on your PC.",
-      detail: "Speech recognition and local Ollama reasoning run on this PC without cloud fallback."
+      detail: `Speech recognition and local Ollama reasoning run on this PC without cloud fallback.${visionSuffix}`
     };
   }
   if (localSpeech && cloudReasoning) {
     return {
       tone: "hybrid",
       headline: `Hybrid · Speech audio stays on your PC. Final text and active window labels go to ${reasoningDest}.`,
-      detail: "Speech audio stays on-device; only final text and permitted active window labels go to cloud reasoning."
+      detail: `Speech audio stays on-device; only final text and permitted active window labels go to cloud reasoning.${visionSuffix}`
     };
   }
   if (!localSpeech && !cloudReasoning) {
+    const baseDetail = settings.reasoningProvider === "local_managed"
+      ? "Only active speech audio goes to the cloud; managed local AI reasoning stays on your PC."
+      : settings.reasoningProvider === "ollama"
+        ? "Only active speech audio goes to the cloud; Ollama reasoning stays on your PC."
+        : "Only active speech audio goes to the cloud; deterministic commands run locally.";
     return {
       tone: "hybrid",
       headline: `Hybrid · Active speech audio goes to ${speechDest}. Window context stays on your PC.`,
-      detail: settings.reasoningProvider === "local_managed"
-        ? "Only active speech audio goes to the cloud; managed local AI reasoning stays on your PC."
-        : settings.reasoningProvider === "ollama"
-          ? "Only active speech audio goes to the cloud; Ollama reasoning stays on your PC."
-          : "Only active speech audio goes to the cloud; deterministic commands run locally."
+      detail: `${baseDetail}${visionSuffix}`
     };
   }
   const combinedDest = settings.speechProvider === "managed" || settings.reasoningProvider === "managed"
@@ -150,7 +168,7 @@ export function privacySummaryBanner(
   return {
     tone: "cloud",
     headline: `Cloud · Active speech audio, text, and active window labels go to ${combinedDest}.`,
-    detail: "Active speech audio, final text, and permitted active window labels are processed in the cloud."
+    detail: `Active speech audio, final text, and permitted active window labels are processed in the cloud.${visionSuffix}`
   };
 }
 

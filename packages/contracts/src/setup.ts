@@ -78,6 +78,7 @@ export type SetupState = {
   model: ModelStatus;
   reasoningModel: ModelStatus;
   reasoningHardware: ReasoningHardwareState;
+  visionModel: { base: ModelStatus; mmproj: ModelStatus };
   onboarding: OnboardingState;
   settings: ProviderSettings; keyStored: boolean; vaultAvailable: boolean;
   voice: "idle" | "recording" | "transcribing" | "testing"; transcript: string; error: string; notice: string;

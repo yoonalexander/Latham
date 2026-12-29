@@ -18,7 +18,7 @@ import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speec
 import { LocalReasoningWorker } from "./local-reasoning-worker";
 import { selectWithLocalManagedReasoning } from "./local-managed-reasoning";
 import { detectReasoningHardware, ModelManager, ModelManagerError } from "./model-manager";
-import { REASONING_MODEL_COMPONENT_IDS } from "../../../../packages/contracts/src/models";
+import { REASONING_MODEL_COMPONENT_IDS, VISION_MODEL_COMPONENT_IDS } from "../../../../packages/contracts/src/models";
 import { registerModelIpc } from "./model-ipc";
 import { ChromeBridge, extensionId } from "./native-bridge";
 import { installHost, launchBrowser, browserPath } from "./host-install";
@@ -118,6 +118,18 @@ async function boot(): Promise<void> {
     }
     return base;
   };
+  const setupVisionModelStatus = (): { base: ModelStatus; mmproj: ModelStatus } => ({
+    base: modelManager?.currentStatus(VISION_MODEL_COMPONENT_IDS.base) ?? {
+      id: VISION_MODEL_COMPONENT_IDS.base,
+      state: "missing" as const,
+      expectedBytes: 1_112_602_656
+    },
+    mmproj: modelManager?.currentStatus(VISION_MODEL_COMPONENT_IDS.mmproj) ?? {
+      id: VISION_MODEL_COMPONENT_IDS.mmproj,
+      state: "missing" as const,
+      expectedBytes: 592_523_200
+    }
+  });
   // Controllers referenced by setupState() are constructed before this gate is
   // marked ready; callbacks fired during ModelManager.initialize() cannot touch
   // uninitialized controllers. See StartupGate.
@@ -218,7 +230,7 @@ async function boot(): Promise<void> {
   };
   const setupState = (): SetupState => {
     if (!startupGate.ready) throw new Error("controllers_not_ready");
-    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), reasoningModel: setupReasoningModelStatus(), reasoningHardware, onboarding: onboardingStore.state(onboardingInputs()), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
+    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), reasoningModel: setupReasoningModelStatus(), reasoningHardware, visionModel: setupVisionModelStatus(), onboarding: onboardingStore.state(onboardingInputs()), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
   };
   const setupSend = (): void => {
     if (quitting) return;
@@ -401,7 +413,19 @@ async function boot(): Promise<void> {
     if (desktop.state.needsReview || chrome.needsReview || controller.needsReview) throw new Error("executor_reconciliation_required");
   };
   ipcMain.handle("setup:state", event => { guard(event); return setupState(); });
-  ipcMain.handle("setup:computer-configure", async (event, input: unknown) => { guard(event); stopAll(); await waitFence(() => computer.state.fenceConfirmed && desktop.state.fenceConfirmed && (!chrome.connected || chrome.fenceConfirmed)); computer.configure(input); if (computer.state.allowed) companionTarget = "computer"; setupSend(); });
+  ipcMain.handle("setup:computer-configure", async (event, input: unknown) => {
+    guard(event);
+    const prevAllowed = computer.state.allowed;
+    const prevImages = computer.state.images;
+    stopAll();
+    await waitFence(() => computer.state.fenceConfirmed && desktop.state.fenceConfirmed && (!chrome.connected || chrome.fenceConfirmed));
+    computer.configure(input);
+    if ((prevImages && !computer.state.images) || (prevAllowed && !computer.state.allowed)) {
+      void localReasoningWorker.cancel("vision_consent_revoked").catch(() => {});
+    }
+    if (computer.state.allowed) companionTarget = "computer";
+    setupSend();
+  });
   ipcMain.handle("setup:computer-disable", async event => { guard(event); stopAll(); await waitFence(() => computer.state.fenceConfirmed); computer.configure({ allowed: false, images: false, browserAllowed: false, route: computer.state.route, model: computer.state.model, deniedApps: computer.state.deniedApps }); setupSend(); });
   ipcMain.handle("setup:computer-review", event => { guard(event); companionNoticeId++; showCompanionIfUnlocked(); companion?.send(); });
   ipcMain.handle("setup:computer-reconcile", event => { guard(event); computer.reconcile(); companionNotice = "Previous result checked. Hold both mouse buttons for a new command."; handsfree.state.message = companionNotice; companionNoticeId++; setupSend(); });

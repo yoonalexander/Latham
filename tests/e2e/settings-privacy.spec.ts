@@ -37,10 +37,11 @@ test("live privacy banner, General AI Reasoning, Storage card, and Advanced cont
     await expect.poll(() => app.context().pages().some(p => p.url() === "latham://app/index.html")).toBe(true);
     const page = app.context().pages().find(p => p.url() === "latham://app/index.html")!;
 
-    // Default: cohere_nano + deterministic -> 100% On-Device banner on General.
+    // Default: cohere_nano + deterministic -> 100% On-Device banner on General; window images off by default.
     const banner = page.getByTestId("privacy-summary-banner");
     await expect(banner).toBeVisible();
     await expect(banner).toContainText("100% On-Device · Audio and window context never leave your PC.");
+    expect(await page.evaluate(() => window.setup.state().then(s => s.computer.images))).toBe(false);
 
     // Switch AI Reasoning to Cloud Gemini from General without opening Advanced settings.
     const reasoningCard = page.getByTestId("general-reasoning-card");
@@ -75,6 +76,7 @@ test("live privacy banner, General AI Reasoning, Storage card, and Advanced cont
     const storageText = await storageCard.innerText();
     expect(storageText).toContain("On-device voice:");
     expect(storageText).toContain("On-device reasoning (");
+    await expect(storageCard.getByTestId("vision-storage-summary")).toContainText("On-device vision (");
     expect(storageText).not.toMatch(/[A-Za-z]:\\|AppData|\.gguf/i);
 
     await storageCard.getByRole("button", { name: "Check health", exact: true }).click();
@@ -84,6 +86,33 @@ test("live privacy banner, General AI Reasoning, Storage card, and Advanced cont
     await storageCard.getByRole("button", { name: "Check reasoning health", exact: true }).click();
     await expect(page.getByTestId("model-storage-notice")).toHaveText("Reasoning model health checked.");
     await expect(page.getByTestId("model-storage-error")).toHaveCount(0);
+
+    await storageCard.getByRole("button", { name: "Check vision health", exact: true }).click();
+    await expect(page.getByTestId("model-storage-notice")).toHaveText("Vision pack health checked.");
+    await expect(page.getByTestId("model-storage-error")).toHaveCount(0);
+
+    // Enable window images in App access: verify On-Device vs. Cloud Vision disclosure & revocation.
+    await page.getByRole("button", { name: "App access", exact: true }).click();
+    const allowImages = page.getByLabel("Allow window images", { exact: true });
+    await expect(allowImages).not.toBeChecked();
+    await allowImages.check();
+    await page.getByRole("button", { name: "Save universal access settings", exact: true }).click();
+    await expect(banner).toContainText("Cloud Vision");
+
+    await page.getByRole("button", { name: "General", exact: true }).click();
+    await reasoningCard.getByLabel("AI reasoning mode", { exact: true }).selectOption("local_managed");
+    await expect(banner).toContainText("On-Device Vision");
+
+    await page.getByRole("button", { name: "App access", exact: true }).click();
+    await allowImages.uncheck();
+    await page.getByRole("button", { name: "Save universal access settings", exact: true }).click();
+    await expect(banner).not.toContainText("On-Device Vision");
+    await expect(banner).not.toContainText("Cloud Vision");
+    expect(await page.evaluate(() => window.setup.state().then(s => s.computer.images))).toBe(false);
+
+    // Restore Gemini reasoning before Advanced settings check.
+    await page.getByRole("button", { name: "General", exact: true }).click();
+    await reasoningCard.getByLabel("AI reasoning mode", { exact: true }).selectOption("gemini");
 
     // Switch to Advanced settings: live privacy banner stays visible and power-user Whisper/Ollama controls remain intact.
     await page.getByRole("button", { name: "Advanced settings", exact: true }).click();

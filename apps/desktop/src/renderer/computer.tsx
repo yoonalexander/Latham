@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SetupState } from "../../../../packages/contracts/src/setup";
-import { computerAgreementPrivacy, computerImagePrivacy } from "./disclosures";
+import { computerAgreementPrivacy, visionPrivacyDisclosure } from "./disclosures";
 type PanelProps = { state: SetupState; act(operation: () => Promise<unknown>): Promise<void> };
 
 export function ComputerStart({ state, act, voiceReady, showVoice }: PanelProps & { voiceReady: boolean; showVoice(): void }) {
@@ -43,7 +43,7 @@ export function ComputerPanel({ state, act }: PanelProps) {
     <fieldset className="computer-access-fields" disabled={firstRun || busy}>
     <label><input type="checkbox" checked={allowed} onChange={event => setAllowed(event.target.checked)} /> Enable assistant on this device</label>
     <label><input type="checkbox" checked={images} aria-describedby="window-image-scope" onChange={event => setImages(event.target.checked)} /> Allow window images</label>
-    <p id="window-image-scope" className="mini access-note">{computerImagePrivacy(state.settings.reasoningProvider)} Detected password fields are masked.</p>
+    <p id="window-image-scope" className="mini access-note">{visionPrivacyDisclosure(state.settings.reasoningProvider, allowed && images)} Detected password fields are masked before inference.</p>
     <label><input type="checkbox" checked={browser} onChange={event => setBrowser(event.target.checked)} /> Include browser windows without the extension</label>
     <p className="mini">{computerAgreementPrivacy(state.settings.reasoningProvider)} Choose AI reasoning in Advanced settings.</p>
     <details className="access-options">

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { speechProviders, reasoningProviders, languagesForProvider, type ProviderSettings, type SpeechProviderId, type ReasoningProviderId, type SetupBridge, type SetupState } from "../../../../packages/contracts/src/setup";
-import { MANAGED_MODEL_COMPONENT_ID, type ModelStatus } from "../../../../packages/contracts/src/models";
+import { MANAGED_MODEL_COMPONENT_ID, VISION_MODEL_COMPONENT_IDS, type ModelStatus } from "../../../../packages/contracts/src/models";
 import type { OnboardingStep } from "../../../../packages/contracts/src/onboarding";
 import { DesktopPanel } from "./desktop";
 import { HandsfreePanel } from "./handsfree";
@@ -167,7 +167,9 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
       : speechProvider === "managed"
         ? state.managed.signedIn
         : state.model.state === "installed" || state.model.state === "bundled";
-  const privacyBanner = privacySummaryBanner(state.settings, state.managed.origin || "the managed service");
+  const privacyBanner = privacySummaryBanner(state.settings, state.managed.origin || "the managed service", {
+    imagesAllowed: state.computer.allowed && state.computer.images
+  });
   const localSpeechActive = speechProvider === "cohere_nano" || speechProvider === "whisper_cpp";
   const saveReasoning = (next: ReasoningProviderId): void => {
     if (savingReasoning || next === state.settings.reasoningProvider) return;
@@ -335,7 +337,63 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
             ? `${(state.reasoningModel.expectedBytes / 1_000_000_000).toFixed(1)} GB`
             : `${Math.round(state.reasoningModel.expectedBytes / 1_000_000)} MB`}
         </p>
-        <p className="mini">On-device voice and reasoning models are verified by SHA-256 and stored locally on this PC.</p>
+        {(() => {
+          const base = state.visionModel.base;
+          const mmproj = state.visionModel.mmproj;
+          const visionReady = (base.state === "installed" || base.state === "bundled") && (mmproj.state === "installed" || mmproj.state === "bundled");
+          const visionDownloading = base.state === "downloading" || mmproj.state === "downloading";
+          const visionNeedsRepair = base.state === "corrupt" || base.state === "failed" || mmproj.state === "corrupt" || mmproj.state === "failed";
+          const visionSizeGb = ((base.expectedBytes + mmproj.expectedBytes) / 1_000_000_000).toFixed(2);
+          return (
+            <>
+              <p role="status" data-testid="vision-storage-summary">
+                On-device vision (opt-in · Vulkan recommended; CPU slower):{" "}
+                {visionReady
+                  ? "Ready"
+                  : visionDownloading
+                    ? "Downloading…"
+                    : visionNeedsRepair
+                      ? "Needs repair"
+                      : "Not downloaded"}{" "}
+                · ~{visionSizeGb} GB
+              </p>
+              <div className="setup-buttons">
+                <button
+                  disabled={modelActionBusy || manualBusy}
+                  onClick={() => runModelAction(async () => {
+                    await window.setup.modelStatus(VISION_MODEL_COMPONENT_IDS.base);
+                    await window.setup.modelStatus(VISION_MODEL_COMPONENT_IDS.mmproj);
+                  }, "Vision pack health checked.")}
+                >
+                  Check vision health
+                </button>
+                {!visionReady && !visionDownloading && (
+                  <button
+                    disabled={modelActionBusy || manualBusy}
+                    onClick={() => runModelAction(async () => {
+                      await window.setup.modelInstall(VISION_MODEL_COMPONENT_IDS.base);
+                      await window.setup.modelInstall(VISION_MODEL_COMPONENT_IDS.mmproj);
+                    }, "Vision pack downloaded and verified.")}
+                  >
+                    Download vision pack
+                  </button>
+                )}
+                {(base.state === "installed" || mmproj.state === "installed") && (
+                  <button
+                    disabled={modelActionBusy || manualBusy}
+                    onClick={() => runModelAction(async () => {
+                      await window.setup.modelRemove(VISION_MODEL_COMPONENT_IDS.base);
+                      await window.setup.modelRemove(VISION_MODEL_COMPONENT_IDS.mmproj);
+                    }, "Downloaded vision pack removed.")}
+                  >
+                    Remove vision pack
+                  </button>
+                )}
+              </div>
+            </>
+          );
+        })()}
+        <p className="mini">On-device voice, reasoning, and vision models are verified by SHA-256 and stored locally on this PC.</p>
         {modelActionNotice && <p className="mini" role="status" data-testid="model-storage-notice">{modelActionNotice}</p>}
         {modelActionFailure && <p className="error" role="alert" data-testid="model-storage-error">{modelActionFailure}</p>}
         <div className="setup-buttons">

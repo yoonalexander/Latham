@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { providerDefaults, speechProviders, reasoningProviders, type ProviderSettings } from "../../packages/contracts/src/setup";
-import { providerPrivacy, privacySummaryBanner, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "../../apps/desktop/src/renderer/disclosures";
+import { providerPrivacy, privacySummaryBanner, visionPrivacyDisclosure, speechRoute, reasoningRoute, computerAgreementPrivacy, computerImagePrivacy, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "../../apps/desktop/src/renderer/disclosures";
 
 describe("provider privacy disclosures", () => {
   test("explicit speech and reasoning providers, not legacy mode, determine the disclosure", () => {
@@ -165,5 +165,35 @@ describe("provider privacy disclosures", () => {
         expect(result.detail.length).toBeGreaterThan(10);
       }
     }
+  });
+
+  test("visionPrivacyDisclosure and privacySummaryBanner distinguish On-Device vs. Cloud Vision", () => {
+    for (const provider of reasoningProviders) {
+      expect(visionPrivacyDisclosure(provider, false)).toBe("Window images are off (default).");
+    }
+
+    expect(visionPrivacyDisclosure("local_managed", true)).toContain("On-Device Vision");
+    expect(visionPrivacyDisclosure("local_managed", true)).toContain("separate confirmation");
+    expect(visionPrivacyDisclosure("ollama", true)).toContain("On-Device Vision");
+    expect(visionPrivacyDisclosure("gemini", true)).toContain("Google Gemini (Cloud Vision)");
+    expect(visionPrivacyDisclosure("gemini", true)).toContain("separate confirmation");
+    expect(visionPrivacyDisclosure("deterministic", true)).toContain("not sent to a vision model");
+    expect(visionPrivacyDisclosure("managed", true)).toContain("not sent to a vision model");
+
+    const localVisionBanner = privacySummaryBanner(
+      { speechProvider: "cohere_nano", reasoningProvider: "local_managed" },
+      "https://managed.example",
+      { imagesAllowed: true }
+    );
+    expect(localVisionBanner.tone).toBe("local");
+    expect(localVisionBanner.detail).toContain("On-Device Vision");
+
+    const cloudVisionBanner = privacySummaryBanner(
+      { speechProvider: "cohere_nano", reasoningProvider: "gemini" },
+      "https://managed.example",
+      { imagesAllowed: true }
+    );
+    expect(cloudVisionBanner.tone).toBe("hybrid");
+    expect(cloudVisionBanner.detail).toContain("Cloud Vision");
   });
 });

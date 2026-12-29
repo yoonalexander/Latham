@@ -72,9 +72,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 13.4 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added browser-safe `packages/decisions/src/vision-grounding.ts` (exported from `packages/decisions/src/index.ts`) with fail-closed `validateGeometryBinding()`, `fuseVisualGrounding()` (structured UIA preference, denial/excluded-effect/redacted-rect enforcement, window-bounds checking), and `assertCoordinateDispatchAuthorized()` (mandatory separate unexpired confirmation bound to exact `proposalId`). Added `tests/security/vision-grounding.test.ts`.
 
+- **WP 13.5 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added path-free `visionModel: { base, mmproj }` to `SetupState`, instant `localReasoningWorker.cancel("vision_consent_revoked")` on revoking window images or assistant access, `visionPrivacyDisclosure()` and `privacySummaryBanner(..., { imagesAllowed })`, updated `computer.tsx` and General Settings **Storage & Model Status** (`data-testid="vision-storage-summary"`, zero raw paths). Extended `tests/security/provider-disclosures.test.ts` and `tests/e2e/settings-privacy.spec.ts`.
+
 ## Next eligible task
 
-**WP 13.5 — Settings, Consent & Privacy Disclosures** on `phase-13-local-vision`. Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 13.6 — Visual Safety & Regression Acceptance** on `phase-13-local-vision`. Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 
