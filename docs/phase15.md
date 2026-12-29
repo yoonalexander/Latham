@@ -1,6 +1,6 @@
 # Phase 15 — Trusted Public Distribution & Release Operations
 
-**Status:** `In progress — WP 15.1 complete — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
+**Status:** `In progress — WP 15.1 complete — reviewed; WP 15.2 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
 **Dependencies:** WP 11.11 (security, privacy, and dependency provenance review), WP 11.12 (documentation alignment), WP 11.10 clean-VM acceptance, and explicit Owner decisions on licensing, code signing, and optional hosting budget.
 **Related documents:** [Roadmap](../roadmap.md), [Release Operations](release-operations.md), [Distribution](distribution.md), [Phase 8 Managed AI](phase8.md), [Threat Model](threat-model.md), [Decisions](decisions.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -48,7 +48,7 @@ Transition Latham from unsigned developer/consumer previews to a trusted, verifi
 - **Known risks:** SignPath Foundation `$0` OSS signing requires an OSI-approved open-source license decision.
 
 ### WP 15.2 — Trusted Windows Authenticode Signing Pipeline
-- **Status:** `Not started`
+- **Status:** `Partially verified — reviewed` (2026-12-29; branch `phase-15-release-operations`). Added fail-closed `scripts/sign-release.ps1` (`-DryRun`, `env:LATHAM_SIGNING_PFX_PASSWORD`, RFC-3161 SHA-256 timestamp, mandatory post-sign `check-release-signatures.ps1`), extended `scripts/check-release-signatures.ps1` with optional `-InstallerPath`, added `tests/security/release-signing.test.ts` (3/3), and documented SignPath Foundation OSS readiness in `docs/release-operations.md`. Keeping `signed: false`; live trusted certificate provisioning & clean-VM SmartScreen remain open external gates.
 - **Dependencies:** `15.1`.
 - **Objective:** Sign and timestamp every shipped Windows executable, native library, and NSIS installer with a trusted Authenticode certificate.
 - **Scope:**

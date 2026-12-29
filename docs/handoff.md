@@ -90,9 +90,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 15.1 complete — reviewed (2026-12-29; branch `phase-15-release-operations`):** recorded owner decisions in `docs/decisions.md` (**Apache-2.0**, **SignPath Foundation OSS** target, **WP 15.6 deferred/disabled** under `$0` budget); added `LICENSE`, `SECURITY.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `package.json` `"license": "Apache-2.0"`, `LICENSE` in `scripts/package-installer.mjs` `extraResources`, and `tests/security/release-governance.test.ts`.
 
+- **WP 15.2 partially verified — reviewed (2026-12-29; branch `phase-15-release-operations`):** added `scripts/sign-release.ps1` (`-DryRun`, `env:LATHAM_SIGNING_PFX_PASSWORD`, RFC-3161 SHA-256 timestamp, mandatory post-sign verification), extended `scripts/check-release-signatures.ps1` with `-InstallerPath`, added `tests/security/release-signing.test.ts`, and documented SignPath Foundation OSS readiness in `docs/release-operations.md` (`signed: false` and SmartScreen remain open external gates).
+
 ## Next eligible task
 
-**WP 15.2 — Trusted Windows Authenticode Signing Pipeline & SignPath Readiness** on `phase-15-release-operations`. Phases 12 (`12.1`–`12.7`), 13 (`13.1`–`13.6`), and 14 (`14.1`–`14.5` complete, `14.6` partially verified) are merged into `main`. Open external/hardware/human gates: multi-hour clean-hardware soak, clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance (including multilingual), physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, native-speaker multilingual review, and Windows Authenticode signing (`signed: false`).
+**WP 15.3 — Signed Release Manifests & Reproducible CI Builds** on `phase-15-release-operations`. Phases 12 (`12.1`–`12.7`), 13 (`13.1`–`13.6`), and 14 (`14.1`–`14.5` complete, `14.6` partially verified) are merged into `main`. Open external/hardware/human gates: live trusted Authenticode cert / SmartScreen (`signed: false`), multi-hour clean-hardware soak, clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance (including multilingual), physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, and native-speaker multilingual review.
 
 ## Outstanding blockers and limits
 

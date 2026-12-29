@@ -66,3 +66,17 @@ Before tagging any public consumer release:
    - [ ] Acquire trusted Windows Authenticode signing identity (SignPath Foundation OSS or approved commercial CA), sign/timestamp all 7 `.exe` files, unpacked `.dll`/`.node` binaries, and both NSIS installers, regenerate `SHA256SUMS.txt` + signed `release-manifest.json`, and pass `scripts/check-release-signatures.ps1`.
    - [ ] Execute clean Windows 10/11 VM install, online onboarding download, upgrade-in-place, uninstall, and air-gapped Offline installation + voice dictation (`docs/evaluation.md` WP 11.10).
    - [ ] Execute and record owner physical-microphone accuracy & noise-floor acceptance (`docs/evaluation.md` WP 11.2 / 11.10).
+
+## SignPath Foundation OSS Signing Readiness (WP 15.2)
+
+- **Eligibility:** Latham is licensed under **Apache-2.0** (`LICENSE`, `package.json`), an OSI-approved open-source license eligible for SignPath Foundation's `$0` OSS signing program.
+- **Required artifact inventory** (enforced identically by `scripts/sign-release.ps1` and `scripts/check-release-signatures.ps1`):
+  1. `Latham.exe`
+  2. 6 native C# helpers under `resources/app.asar.unpacked/native/` (or `resources/app/native/`): `Latham.NativeHost.exe`, `Latham.DesktopAgent.exe`, `Latham.ComputerAgent.exe`, `Latham.ControlKey.exe`, `Latham.SpeechDetector.exe`, `Latham.ImageOcr.exe`
+  3. All `.dll` and `.node` binaries under `resources/native/speech/`
+  4. `resources/native/reasoning/llama-server.exe` and all `.dll` binaries under `resources/native/reasoning/`
+  5. Optional `-InstallerPath` (`Latham-Setup-0.9.0-x64.exe` / `Latham-Offline-Setup-0.9.0-x64.exe`)
+- **CI / operator invocation:**
+  - Dry-run inventory validation: `powershell.exe -NoProfile -File scripts/sign-release.ps1 -PackageDirectory <win-unpacked> -InstallerPath <installer.exe> -DryRun`
+  - Real signing (with RFC-3161 SHA-256 timestamp + mandatory fail-closed post-sign `check-release-signatures.ps1`): supply `-PublisherThumbprint <40-hex>` (and optional `-PfxPath`, reading password strictly from `env:LATHAM_SIGNING_PFX_PASSWORD`). Never self-sign or bypass SmartScreen.
+- **Current status:** `signed: false` — live trusted certificate provisioning (SignPath Foundation OSS application/approval) and clean Windows 11 VM SmartScreen verification remain **open external gates**.

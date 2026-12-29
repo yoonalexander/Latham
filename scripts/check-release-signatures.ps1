@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$PackageDirectory,
-    [Parameter(Mandatory=$true)][ValidatePattern('^[A-Fa-f0-9]{40}$')][string]$PublisherThumbprint
+    [Parameter(Mandatory=$true)][ValidatePattern('^[A-Fa-f0-9]{40}$')][string]$PublisherThumbprint,
+    [string]$InstallerPath = ''
 )
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $PackageDirectory).Path
@@ -68,4 +69,15 @@ foreach ($file in $files) {
         throw "Release blocked: missing valid timestamped expected-publisher signature on $file"
     }
 }
-Write-Output "All $($files.Count) product executables and native binaries have valid timestamped expected-publisher signatures. Review archive hashes after signing."
+$verifiedCount = $files.Count
+if (-not [string]::IsNullOrWhiteSpace($InstallerPath)) {
+    if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
+        throw "Release blocked: required installer missing: $InstallerPath"
+    }
+    $installerSignature = Get-AuthenticodeSignature -LiteralPath $InstallerPath
+    if ($installerSignature.Status -ne 'Valid' -or $installerSignature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or $null -eq $installerSignature.TimeStamperCertificate) {
+        throw "Release blocked: missing valid timestamped expected-publisher signature on installer $InstallerPath"
+    }
+    $verifiedCount += 1
+}
+Write-Output "All $verifiedCount product executables, native binaries, and installer artifacts have valid timestamped expected-publisher signatures. Review archive hashes after signing."
