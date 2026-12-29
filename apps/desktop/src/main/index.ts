@@ -15,6 +15,7 @@ import { registerOnboardingIpc } from "./onboarding-ipc";
 import { Voice } from "./voice";
 import { inspectLocalModel } from "../../../../packages/speech/src/providers";
 import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
+import { LocalReasoningWorker } from "./local-reasoning-worker";
 import { ModelManager, ModelManagerError } from "./model-manager";
 import { registerModelIpc } from "./model-ipc";
 import { ChromeBridge, extensionId } from "./native-bridge";
@@ -92,6 +93,7 @@ async function boot(): Promise<void> {
   });
   let voice: Voice;
   let localSpeechWorker: LocalSpeechWorker;
+  let localReasoningWorker: LocalReasoningWorker;
   let modelManager: ModelManager | null = null;
   let initialModelStatus: ModelStatus | null = null;
   // Controllers referenced by setupState() are constructed before this gate is
@@ -254,6 +256,7 @@ async function boot(): Promise<void> {
   });
   visual = new VisualController(chrome, (image, signal) => imageOcr(nativeHelper("Latham.ImageOcr.exe"), image, signal), () => providerStore.key(), setupSend);
   const stopAll = (): void => { if (handsfree.active) handsfree.end(); else stopExecutors(); };
+  localReasoningWorker = new LocalReasoningWorker({ appRoot: resolve(__dirname, "..") });
   modelManager = new ModelManager({
     packaged: app.isPackaged,
     appRoot: resolve(__dirname, ".."),
@@ -272,6 +275,14 @@ async function boot(): Promise<void> {
         try { stopAll(); } finally { mutationStopping = false; }
         try {
           await releaseSpeechWorkerForMutation(localSpeechWorker);
+        } catch (error) {
+          if (error instanceof ModelManagerError) throw error;
+          throw new ModelManagerError("model_worker_unconfirmed");
+        }
+      },
+      releaseReasoningWorkerForMutation: async () => {
+        try {
+          await localReasoningWorker.releaseForMutation();
         } catch (error) {
           if (error instanceof ModelManagerError) throw error;
           throw new ModelManagerError("model_worker_unconfirmed");
@@ -588,6 +599,7 @@ async function boot(): Promise<void> {
         stopAll();
         await modelManager?.cancelAndWait().catch(() => {});
         await localSpeechWorker?.shutdown();
+        await localReasoningWorker?.shutdown();
         chrome.close();
         desktop.close();
       } catch (error) {

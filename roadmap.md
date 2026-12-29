@@ -334,7 +334,7 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 |---|---|---|
 | 12.1 | Upstream runtime & model feasibility spike (`llama.cpp` / `llama-server` CPU + Vulkan, 1.5B–4B GGUF benchmarks) | Complete — reviewed |
 | 12.2 | Hardware tiering & reasoning model manifest (`compact` 8 GB/CPU, `standard` 16 GB+/Vulkan, `1.5x` headroom, explicit consent) | Complete — reviewed |
-| 12.3 | Isolated `LocalReasoningWorker` sidecar (loopback + bearer token or stdio JSON-RPC, idle unload, zero orphaned PIDs) | Not started |
+| 12.3 | Isolated `LocalReasoningWorker` sidecar (loopback + bearer token or stdio JSON-RPC, idle unload, zero orphaned PIDs) | Complete — reviewed |
 | 12.4 | Turn-fenced cancellation (`<= 250 ms` budget -> hard kill) & strict GBNF structured output + prompt-injection resistance | Not started |
 | 12.5 | `reasoningProvider: "local_managed"` integration (`computer.ts`, `browser-controller.ts`, preserve `"ollama"`, zero silent cloud fallback) | Not started |
 | 12.6 | Onboarding Screen 6 & Settings UX (activate "Local intelligent control" card, live privacy banner, Model Storage, zero raw paths) | Not started |

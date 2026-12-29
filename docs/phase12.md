@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `In progress — WP 12.1–12.2 complete — reviewed`
+**Status:** `In progress — WP 12.1–12.3 complete — reviewed`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -64,7 +64,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 - **Known risks:** Multi-GB download interruptions on slow connections; Vulkan adapter false positives on integrated GPUs with limited shared memory.
 
 ### WP 12.3 — Isolated `LocalReasoningWorker` Sidecar
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-12-local-reasoning`). Added `apps/desktop/src/main/local-reasoning-worker.ts` (lazy loopback-only `127.0.0.1` ephemeral port + 32-byte hex per-launch bearer token, single-flight `warm()`, configurable idle unload, bounded `complete()`, crash containment with no auto-retry/cloud fallback, zero prompt/token logging, persistent pending-exit-check `releaseForMutation()` and terminal `shutdown()` with Windows `taskkill` fallback). Wired lazily into `apps/desktop/src/main/index.ts` (`ModelManager` `releaseReasoningWorkerForMutation` hook and `before-quit` shutdown). Added `tests/security/local-reasoning-worker-lifecycle.test.ts` and `tests/security/local-reasoning-worker-integration.test.ts`.
 - **Dependencies:** `12.2`.
 - **Objective:** Run `llama-server` inside a dedicated, isolated, non-elevated child process lifecycle mirroring `LocalSpeechWorker`.
 - **Scope:**
