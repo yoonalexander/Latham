@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `In progress — WP 12.1 complete — reviewed`
+**Status:** `In progress — WP 12.1–12.2 complete — reviewed`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -50,7 +50,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 - **Known risks:** CPU-only latency on older laptops; MSVC runtime DLL availability on clean Windows; small-model abstention errors on ambiguous UI candidate lists.
 
 ### WP 12.2 — Hardware Tiering & Reasoning Model Manifest
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-12-local-reasoning`). Extended `packages/contracts/src/models.ts` (`asr-model | reasoning-model`, `Q5_K_M | Q4_K_M`, `REASONING_MODEL_COMPONENT_IDS`, `PINNED_REASONING_SOURCE_REPOSITORIES`, `recommendReasoningTier()`), regenerated `packages/contracts/src/model-manifest.generated.ts` via `scripts/generate-model-manifest.mjs`, added read-only `detectReasoningHardware()` + reasoning-component handling + optional `releaseReasoningWorkerForMutation` hook in `apps/desktop/src/main/model-manager.ts`, and added `tests/security/reasoning-model-manifest.test.ts` (zero live downloads).
 - **Dependencies:** `12.1`.
 - **Objective:** Extend `ModelManager` (`apps/desktop/src/main/model-manager.ts`) and the embedded manifest schema with tiered local reasoning models and explicit user download consent.
 - **Scope:**

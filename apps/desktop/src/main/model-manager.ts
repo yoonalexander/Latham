@@ -24,16 +24,19 @@ import {
   mkdir, open, lstat, readFile, realpath, rename, rm, statfs
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import os from "node:os";
 import {
   deepFreezeModelManifest,
   isSafeRelativeInstallPath,
+  recommendReasoningTier,
   validateModelManifest,
   MANAGED_MODEL_COMPONENT_ID,
   type ModelComponent,
   type ModelErrorCode,
   type ModelManifest,
   type ModelSource,
-  type ModelStatus
+  type ModelStatus,
+  type ReasoningTierRecommendation
 } from "../../../../packages/contracts/src/models";
 import { generatedModelManifest } from "../../../../packages/contracts/src/model-manifest.generated";
 
@@ -71,9 +74,35 @@ export type ModelRuntimePaths = {
 
 export type ModelManagerHooks = {
   beforeMutation: (componentId: string, kind: ModelMutationKind) => Promise<void>;
+  releaseReasoningWorkerForMutation?: (componentId: string, kind: ModelMutationKind) => Promise<void>;
   afterMutation?: () => void | Promise<void>;
   onStatusChange?: () => void;
 };
+
+export type ReasoningHardwareInfo = {
+  totalRamMb: number;
+  vulkanAvailable: boolean;
+  recommendation: ReasoningTierRecommendation;
+};
+
+// Read-only local hardware tier detection: inspects total system RAM and checks
+// for the Vulkan loader DLL without executing native code or emitting telemetry.
+export function detectReasoningHardware(deps: {
+  totalMemBytes?: () => number;
+  vulkanAvailable?: () => boolean;
+  systemRoot?: string;
+} = {}): ReasoningHardwareInfo {
+  const bytes = (deps.totalMemBytes ?? (() => os.totalmem()))();
+  const totalRamMb = Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes / (1024 * 1024)) : 0;
+  const vulkanAvailable = deps.vulkanAvailable
+    ? deps.vulkanAvailable()
+    : existsSync(join(deps.systemRoot ?? process.env.SystemRoot ?? "C:\\Windows", "System32", "vulkan-1.dll"));
+  return {
+    totalRamMb,
+    vulkanAvailable,
+    recommendation: recommendReasoningTier({ totalRamMb, vulkanAvailable })
+  };
+}
 
 export type ModelMutationKind = "install" | "repair" | "remove";
 
@@ -168,6 +197,10 @@ const manifestFromSource = deepFreezeModelManifest(validateModelManifest(generat
 
 function modelRootFromAppRoot(appRoot: string): string {
   return join(appRoot, ".test-artifacts", "local-ai", "asr");
+}
+
+function reasoningRootFromAppRoot(appRoot: string): string {
+  return join(appRoot, ".test-artifacts", "local-ai", "reasoning");
 }
 
 function isWithin(root: string, candidate: string): boolean {
@@ -271,12 +304,16 @@ function validatePinnedSourceUrl(component: ModelComponent): URL {
   const source = component.sources[0];
   if (typeof source !== "string") throw new ModelManagerError("model_manifest_invalid");
   let parsed: URL;
-  try { parsed = new URL(source); } catch { throw new ModelManagerError("model_manifest_invalid"); }
+  let repo: URL;
+  try {
+    parsed = new URL(source);
+    repo = new URL(component.sourceRepository);
+  } catch { throw new ModelManagerError("model_manifest_invalid"); }
   if (parsed.protocol !== "https:" || parsed.hostname !== "huggingface.co" || parsed.port !== "" ||
       parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") {
     throw new ModelManagerError("model_manifest_invalid");
   }
-  const expectedPath = `/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/${component.revision}/${component.sourceFilename}`;
+  const expectedPath = `${repo.pathname}/resolve/${component.revision}/${component.sourceFilename}`;
   if (parsed.pathname !== expectedPath) throw new ModelManagerError("model_manifest_invalid");
   if (parsed.href !== source) throw new ModelManagerError("model_manifest_invalid");
   return parsed;
@@ -687,7 +724,10 @@ export class ModelManager {
 
   private devModelPath(component: ModelComponent): string | null {
     if (this.packaged || !this.allowDevFallback) return null;
-    return resolveSafeRelative(modelRootFromAppRoot(this.appRoot), `models/${component.sourceFilename}`);
+    const base = component.type === "reasoning-model"
+      ? reasoningRootFromAppRoot(this.appRoot)
+      : modelRootFromAppRoot(this.appRoot);
+    return resolveSafeRelative(base, `models/${component.sourceFilename}`);
   }
 
   private partialPaths(component: ModelComponent, paths: ModelPaths): { part: string; meta: string } {
@@ -897,8 +937,9 @@ export class ModelManager {
       if (controller.signal.aborted || this.activeOperation !== operation) throw abortError();
 
       // Removal must still be possible when the runtime is missing/corrupt;
-      // install/repair require a verified pinned runtime before any network.
-      if (kind !== "remove") {
+      // install/repair require a verified pinned runtime for ASR components.
+      // Reasoning models skip the ASR runtime check until WP 12.3/12.7 wires llama-server.
+      if (kind !== "remove" && component.type === "asr-model") {
         try {
           await this.verifyRuntimeLayout(operation);
         } catch (error) {
@@ -912,7 +953,11 @@ export class ModelManager {
       lockAcquired = true;
 
       mutationHookInvoked = true;
-      await this.hooks.beforeMutation!(component.id, kind);
+      if (component.type === "reasoning-model" && typeof this.hooks.releaseReasoningWorkerForMutation === "function") {
+        await this.hooks.releaseReasoningWorkerForMutation(component.id, kind);
+      } else {
+        await this.hooks.beforeMutation!(component.id, kind);
+      }
       if (controller.signal.aborted) throw abortError();
 
       let result: ModelStatus;
@@ -1022,17 +1067,17 @@ export class ModelManager {
     const dev = devPath ? await this.inspectModelFile(component, "dev", devPath, paths, fresh) : { exists: false, valid: false, reason: "missing" as const };
 
     if (installed.valid) {
-      const runtimeError = await this.runtimeErrorForStatus();
+      const runtimeError = component.type === "asr-model" ? await this.runtimeErrorForStatus() : null;
       if (runtimeError) return { id: component.id, state: "failed", expectedBytes: component.expectedBytes, source: "downloaded", error: runtimeError };
       return { id: component.id, state: "installed", expectedBytes: component.expectedBytes, source: "downloaded" };
     }
     if (bundled.valid) {
-      const runtimeError = await this.runtimeErrorForStatus();
+      const runtimeError = component.type === "asr-model" ? await this.runtimeErrorForStatus() : null;
       if (runtimeError) return { id: component.id, state: "failed", expectedBytes: component.expectedBytes, source: "bundled", error: runtimeError };
       return { id: component.id, state: "bundled", expectedBytes: component.expectedBytes, source: "bundled" };
     }
     if (dev.valid) {
-      const runtimeError = await this.runtimeErrorForStatus();
+      const runtimeError = component.type === "asr-model" ? await this.runtimeErrorForStatus() : null;
       if (runtimeError) return { id: component.id, state: "failed", expectedBytes: component.expectedBytes, source: "dev", error: runtimeError };
       return { id: component.id, state: "installed", expectedBytes: component.expectedBytes, source: "dev" };
     }
@@ -1103,8 +1148,11 @@ export class ModelManager {
       }
     } else if (source === "dev" && !this.packaged) {
       // Explicit dev path is outside storage but must still resolve within
-      // the pinned `.test-artifacts/local-ai/asr` tree without reparse points.
-      try { await assertSafeExistingContainment(modelRootFromAppRoot(this.appRoot), path); }
+      // the pinned `.test-artifacts/local-ai/{asr,reasoning}` tree without reparse points.
+      const devRoot = component.type === "reasoning-model"
+        ? reasoningRootFromAppRoot(this.appRoot)
+        : modelRootFromAppRoot(this.appRoot);
+      try { await assertSafeExistingContainment(devRoot, path); }
       catch {
         this.clearVerificationCacheEntry(cacheKey);
         return { exists: true, valid: false, reason: "io" };

@@ -105,11 +105,25 @@ export type ModelRuntimeDescriptor = {
   ffi: ModelRuntimeFfiFile[];
 };
 
+export type ModelComponentType = "asr-model" | "reasoning-model";
+export type ReasoningTier = "compact" | "standard";
+export type ReasoningTierProfile = {
+  totalRamMb: number;
+  vulkanAvailable: boolean;
+};
+export type ReasoningTierRecommendation = {
+  tier: ReasoningTier | "unsupported";
+  componentId: (typeof REASONING_MODEL_COMPONENT_IDS)[ReasoningTier] | null;
+  reason: "insufficient_ram" | "ram_and_vulkan_available" | "ram_below_standard_tier" | "cpu_only_or_no_vulkan";
+};
+
 export type ModelComponent = {
   id: string;
-  type: "asr-model";
+  type: ModelComponentType;
   engine: string;
-  quantization: "Q5_K_M";
+  quantization: "Q5_K_M" | "Q4_K_M";
+  tier?: ReasoningTier;
+  recommendedGpu?: boolean;
   version: string;
   os: "win32";
   arch: "x64";
@@ -135,13 +149,40 @@ export type ModelManifest = {
 };
 
 export const MANAGED_MODEL_COMPONENT_ID = "cohere-transcribe-2-nano-q5_k_m";
+export const REASONING_MODEL_COMPONENT_IDS = {
+  compact: "qwen2.5-1.5b-instruct-q4_k_m",
+  standard: "qwen3-4b-q4_k_m"
+} as const;
 export const PINNED_MODEL_SOURCE_REPOSITORY = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf";
+export const PINNED_REASONING_SOURCE_REPOSITORIES = Object.freeze([
+  "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+  "https://huggingface.co/Qwen/Qwen3-4B-GGUF"
+] as const);
 export const PINNED_RUNTIME_UPSTREAM_REPOSITORY = "https://github.com/handy-computer/transcribe.cpp";
+
+export function recommendReasoningTier(profile: ReasoningTierProfile): ReasoningTierRecommendation {
+  const totalRamMb = Number.isFinite(profile.totalRamMb) ? profile.totalRamMb : 0;
+  if (totalRamMb < 6144) {
+    return { tier: "unsupported", componentId: null, reason: "insufficient_ram" };
+  }
+  if (totalRamMb >= 14336 && profile.vulkanAvailable === true) {
+    return {
+      tier: "standard",
+      componentId: REASONING_MODEL_COMPONENT_IDS.standard,
+      reason: "ram_and_vulkan_available"
+    };
+  }
+  return {
+    tier: "compact",
+    componentId: REASONING_MODEL_COMPONENT_IDS.compact,
+    reason: profile.vulkanAvailable === true ? "ram_below_standard_tier" : "cpu_only_or_no_vulkan"
+  };
+}
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const REVISION_PATTERN = /^[0-9a-f]{40}$/;
 const INTEGRITY_PATTERN = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
-const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const RUNTIME_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,95}$/;
 const VERSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const RUNTIME_VERSION_PATTERN = /^transcribe-cpp-[0-9]+\.[0-9]+\.[0-9]+$/;
@@ -277,41 +318,62 @@ export function validateModelManifest(input: unknown): ModelManifest {
   const bundledPaths = new Set<string>();
   const components = input.components.map(raw => {
     if (!isRecord(raw)) invalid();
-    if (typeof raw.id !== "string" || !ID_PATTERN.test(raw.id) || ids.has(raw.id)) invalid();
-    if (raw.type !== "asr-model") invalid();
-    if (typeof raw.engine !== "string" || raw.engine !== runtime.engine) invalid();
-    if (raw.quantization !== "Q5_K_M") invalid();
+    if (typeof raw.id !== "string" || !ID_PATTERN.test(raw.id) || raw.id.includes("..") || raw.id.endsWith(".") || ids.has(raw.id)) invalid();
+    if (raw.type !== "asr-model" && raw.type !== "reasoning-model") invalid();
+    const isReasoning = raw.type === "reasoning-model";
+    if (isReasoning) {
+      if (raw.engine !== "llama-server") invalid();
+      if (raw.quantization !== "Q4_K_M") invalid();
+      if (raw.tier !== "compact" && raw.tier !== "standard") invalid();
+      if (raw.recommendedGpu !== undefined && typeof raw.recommendedGpu !== "boolean") invalid();
+    } else {
+      if (typeof raw.engine !== "string" || raw.engine !== runtime.engine) invalid();
+      if (raw.quantization !== "Q5_K_M") invalid();
+    }
     if (typeof raw.version !== "string" || !VERSION_PATTERN.test(raw.version)) invalid();
     if (raw.os !== "win32" || raw.arch !== "x64") invalid();
     if (typeof raw.minRamMb !== "number" || !Number.isInteger(raw.minRamMb) || raw.minRamMb < 1 || raw.minRamMb > 65_536) invalid();
     if (typeof raw.requiresAvx2 !== "boolean") invalid();
     if (typeof raw.revision !== "string" || !REVISION_PATTERN.test(raw.revision)) invalid();
-    if (raw.sourceRepository !== PINNED_MODEL_SOURCE_REPOSITORY) invalid();
+    const allowedRepos: readonly string[] = isReasoning ? PINNED_REASONING_SOURCE_REPOSITORIES : [PINNED_MODEL_SOURCE_REPOSITORY];
+    if (typeof raw.sourceRepository !== "string" || !allowedRepos.includes(raw.sourceRepository)) invalid();
     if (!validLeafName(raw.sourceFilename, [".gguf"])) invalid();
     if (!Array.isArray(raw.sources) || raw.sources.length !== 1) invalid();
-    const expectedSource = `${PINNED_MODEL_SOURCE_REPOSITORY}/resolve/${raw.revision}/${raw.sourceFilename}`;
+    const expectedSource = `${raw.sourceRepository}/resolve/${raw.revision}/${raw.sourceFilename}`;
     if (raw.sources[0] !== expectedSource) invalid();
     let parsedSource: URL;
-    try { parsedSource = new URL(expectedSource); } catch { invalid(); }
+    let parsedRepo: URL;
+    try {
+      parsedSource = new URL(expectedSource);
+      parsedRepo = new URL(raw.sourceRepository);
+    } catch { invalid(); }
     if (parsedSource.protocol !== "https:" || parsedSource.hostname !== "huggingface.co" || parsedSource.port !== "" ||
         parsedSource.username !== "" || parsedSource.password !== "" || parsedSource.search !== "" || parsedSource.hash !== "" ||
-        parsedSource.pathname !== `/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/${raw.revision}/${raw.sourceFilename}`) invalid();
+        parsedSource.pathname !== `${parsedRepo.pathname}/resolve/${raw.revision}/${raw.sourceFilename}`) invalid();
     if (!validBytes(raw.expectedBytes) || raw.expectedBytes > 4 * 1024 * 1024 * 1024 || !validSha256(raw.sha256)) invalid();
     if (typeof raw.license !== "string" || raw.license.length === 0 || raw.license.length > 64) invalid();
     if (typeof raw.convertedFrom !== "string" || raw.convertedFrom.length === 0 || raw.convertedFrom.length > 240) invalid();
-    if (raw.requiredRuntimeVersion !== runtime.version) invalid();
-    if (!isSafeRelativeInstallPath(raw.installRelativePath, ".gguf") || !raw.installRelativePath.startsWith("models/")) invalid();
-    if (!isSafeRelativeInstallPath(raw.bundledRelativePath, ".gguf") || !raw.bundledRelativePath.startsWith("bundled-models/")) invalid();
+    if (isReasoning) {
+      if (typeof raw.requiredRuntimeVersion !== "string" || !/^llama-cpp-[A-Za-z0-9._-]{1,32}$/.test(raw.requiredRuntimeVersion)) invalid();
+    } else if (raw.requiredRuntimeVersion !== runtime.version) {
+      invalid();
+    }
+    const installPrefix = isReasoning ? "models/reasoning/" : "models/";
+    const bundledPrefix = isReasoning ? "bundled-models/reasoning/" : "bundled-models/";
+    if (!isSafeRelativeInstallPath(raw.installRelativePath, ".gguf") || !raw.installRelativePath.startsWith(installPrefix)) invalid();
+    if (!isSafeRelativeInstallPath(raw.bundledRelativePath, ".gguf") || !raw.bundledRelativePath.startsWith(bundledPrefix)) invalid();
     if (raw.installRelativePath.split("/").at(-1) !== raw.sourceFilename || raw.bundledRelativePath.split("/").at(-1) !== raw.sourceFilename) invalid();
     if (installPaths.has(raw.installRelativePath) || bundledPaths.has(raw.bundledRelativePath)) invalid();
     ids.add(raw.id);
     installPaths.add(raw.installRelativePath);
     bundledPaths.add(raw.bundledRelativePath);
-    return {
+    const component: ModelComponent = {
       id: raw.id,
-      type: "asr-model" as const,
-      engine: raw.engine,
-      quantization: "Q5_K_M" as const,
+      type: raw.type,
+      engine: raw.engine as string,
+      quantization: raw.quantization as "Q5_K_M" | "Q4_K_M",
+      ...(raw.tier === "compact" || raw.tier === "standard" ? { tier: raw.tier } : {}),
+      ...(typeof raw.recommendedGpu === "boolean" ? { recommendedGpu: raw.recommendedGpu } : {}),
       version: raw.version,
       os: "win32" as const,
       arch: "x64" as const,
@@ -325,10 +387,11 @@ export function validateModelManifest(input: unknown): ModelManifest {
       sha256: raw.sha256,
       license: raw.license,
       convertedFrom: raw.convertedFrom,
-      requiredRuntimeVersion: raw.requiredRuntimeVersion,
+      requiredRuntimeVersion: raw.requiredRuntimeVersion as string,
       installRelativePath: raw.installRelativePath,
       bundledRelativePath: raw.bundledRelativePath
     };
+    return component;
   });
 
   return { manifestVersion: 1, runtime, components };

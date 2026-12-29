@@ -52,9 +52,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 12.1 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** isolated `llama.cpp` `b13793` (`e7cf044795a45a80a7882f2399a462ab7135e521`, MIT) CPU/Vulkan runtime + Apache-2.0 GGUF feasibility spike (`qwen2.5-1.5b-instruct-q4_k_m` `compact` 1.12 GB; `qwen3-4b-q4_k_m` `standard` 2.50 GB; `Qwen2.5-3B-Instruct-GGUF` excluded due to `license:other`). Pinned in `scripts/local-reasoning-manifest.mjs`, verified offline via `scripts/setup-local-reasoning-runtime.mjs --verify` (49/49 artifacts), benchmarked via `npm run reasoning:benchmark` (100% GBNF validity, Vulkan 309.9/586.5 ms median vs. CPU 5,136.7/11,049.4 ms median, 2/2 injection resist, 0/2 duplicate-label abstention — deterministic controller ambiguity gate required in WP 12.4; zero orphaned PIDs). Evidence in [evaluation.md](evaluation.md#phase-121--local-reasoning-feasibility--benchmark-evidence-2026-12-29) and [dependencies.md](dependencies.md).
 
+- **WP 12.2 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** extended `packages/contracts/src/models.ts` (`reasoning-model` type, `Q4_K_M`, `REASONING_MODEL_COMPONENT_IDS`, `PINNED_REASONING_SOURCE_REPOSITORIES`, `recommendReasoningTier()`), regenerated `packages/contracts/src/model-manifest.generated.ts` via `scripts/generate-model-manifest.mjs`, and updated `apps/desktop/src/main/model-manager.ts` with read-only `detectReasoningHardware()`, reasoning-model dev/status/install/repair/remove handling (skipping ASR runtime check for `reasoning-model`), and optional `releaseReasoningWorkerForMutation` hook. Added `tests/security/reasoning-model-manifest.test.ts`. Zero live downloads; zero automatic downloads.
+
 ## Next eligible task
 
-**WP 12.2 — Hardware tiering & reasoning model manifest** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 12.3 — Isolated `LocalReasoningWorker` sidecar** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 
