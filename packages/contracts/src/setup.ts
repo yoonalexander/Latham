@@ -40,7 +40,7 @@ export function languagesForProvider(provider: SpeechProviderId): readonly strin
 export const providerSettingsVersion = 3;
 export const speechProviders = ["cohere_nano", "whisper_cpp", "gemini_live", "managed"] as const;
 export type SpeechProviderId = (typeof speechProviders)[number];
-export const reasoningProviders = ["deterministic", "ollama", "gemini", "managed"] as const;
+export const reasoningProviders = ["deterministic", "local_managed", "ollama", "gemini", "managed"] as const;
 export type ReasoningProviderId = (typeof reasoningProviders)[number];
 export type ProviderSettings = { mode: "local" | "cloud" | "managed"; speechProvider: SpeechProviderId; reasoningProvider: ReasoningProviderId; microphoneId: string; whisperExecutable: string; whisperModel: string; ollamaModel: string; speechLanguage: string; speechVocabulary: string; speechThreads: number; speechStyle: "verbatim" | "clean" };
 export const providerDefaults: ProviderSettings = { mode: "local", speechProvider: "cohere_nano", reasoningProvider: "deterministic", microphoneId: "", whisperExecutable: "", whisperModel: "", ollamaModel: "qwen2.5:1.5b", speechLanguage: "en", speechVocabulary: "", speechThreads: 2, speechStyle: "verbatim" };

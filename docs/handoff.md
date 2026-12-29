@@ -58,9 +58,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 12.4 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added generation-fenced `cancel()` (`<= 250 ms` engineering budget: 200 ms cooperative wait -> hard kill) in `apps/desktop/src/main/local-reasoning-worker.ts` wired into `stopExecutors()` in `apps/desktop/src/main/index.ts`; added `packages/decisions/src/local-reasoning-grammar.ts` (exported from `packages/decisions/src/index.ts`) with per-snapshot `buildSelectionGrammar()`, strict `parseReasoningDecision()` blocking excluded/consequential/secure effects, deterministic `detectDuplicateLabelAmbiguity()` (addressing WP 12.1's `0/2` duplicate-label finding), and `sanitizeCandidateLabelForPrompt()`. Added `tests/security/local-reasoning-cancellation.test.ts` and `tests/security/local-reasoning-grammar.test.ts`.
 
+- **WP 12.5 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added `"local_managed"` to `reasoningProviders` in `packages/contracts/src/setup.ts`; added shared `apps/desktop/src/main/local-managed-reasoning.ts` connecting `LocalReasoningWorker` to WP 12.4's GBNF grammar, deterministic duplicate-label ambiguity gate, and authoritative policy parser; wired into `browser-controller.ts`, `computer.ts`, `voice.ts`, `index.ts`, and `apps/desktop/src/renderer/disclosures.ts`. Preserved `"ollama"`, kept deterministic commands strictly zero-model/zero-network, and verified zero silent cloud fallback (`fetchCalls === 0`). Added `tests/security/local-managed-reasoning.test.ts`.
+
 ## Next eligible task
 
-**WP 12.5 — `reasoningProvider: "local_managed"` integration** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 12.6 — Onboarding Screen 6 & Settings UX** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

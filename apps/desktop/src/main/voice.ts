@@ -5,6 +5,8 @@ import { ProviderStore } from "./provider-store";
 import type { ManagedClient } from "./managed-client";
 import type { SpeechPreview } from "./speech-preview";
 import type { LocalSpeechWorker } from "./local-speech-worker";
+import type { LocalReasoningWorker } from "./local-reasoning-worker";
+import { selectWithLocalManagedReasoning } from "./local-managed-reasoning";
 import type { SpeechProviderId } from "../../../../packages/contracts/src/setup";
 
 type TurnSpeechConfig = {
@@ -45,7 +47,7 @@ function sameSpeechConfig(a: TurnSpeechConfig | null, b: TurnSpeechConfig): bool
 
 const managedErrors = ["managed_sign_in_required", "service_cancelled", "service_busy"];
 
-const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "cohere_nano_unavailable", "reasoning_provider_required", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response", "model_missing", "model_corrupt", "model_bundled_corrupt", "model_checksum_mismatch", "model_size_mismatch", "model_download_failed", "model_download_timeout", "model_network_error", "model_disk_space_insufficient", "model_runtime_missing", "model_runtime_incompatible", "model_runtime_integrity_failed", "model_storage_unavailable", "model_busy", "model_cancelled", "model_unsupported_platform", "model_worker_unconfirmed"]);
+const errors = new Set([...managedErrors, "authentication_failed", "quota_or_rate_limit", "provider_unavailable", "model_unavailable", "no_usable_transcript", "cohere_nano_unavailable", "reasoning_provider_required", "reasoning_worker_unavailable", "reasoning_worker_crashed", "reasoning_worker_timeout", "reasoning_worker_cancelled", "reasoning_worker_disposed", "reasoning_worker_invalid_response", "excluded_effect_blocked", "local_asr_setup_required", "local_asr_unavailable", "local_asr_failed", "local_model_required", "local_model_unavailable_or_invalid", "english_model_language_mismatch", "invalid_speech_options", "key_setup_required", "key_unavailable", "invalid_selection", "provider_abstained", "invalid_provider_response", "model_missing", "model_corrupt", "model_bundled_corrupt", "model_checksum_mismatch", "model_size_mismatch", "model_download_failed", "model_download_timeout", "model_network_error", "model_disk_space_insufficient", "model_runtime_missing", "model_runtime_incompatible", "model_runtime_integrity_failed", "model_storage_unavailable", "model_busy", "model_cancelled", "model_unsupported_platform", "model_worker_unconfirmed"]);
 export class Voice {
   status: SetupState["voice"] = "idle";
   transcript = ""; error = ""; notice = "";
@@ -62,7 +64,7 @@ export class Voice {
   // cancellation is only requested when an active inference is being
   // invalidated; resetting Voice for a new recording must not cancel a warm worker.
   private activeInference: { turn: number; provider: SpeechProviderId } | undefined;
-  constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview, private speechWorker?: LocalSpeechWorker) {}
+  constructor(readonly store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private preview?: SpeechPreview, private speechWorker?: LocalSpeechWorker, private reasoningWorker?: LocalReasoningWorker) {}
   async prepareSession(): Promise<void> {
     const settings = this.store.settings;
     switch (settings.speechProvider) {
@@ -205,6 +207,11 @@ export class Voice {
       let result: { candidateId: string | null };
       switch (provider) {
         case "deterministic": throw new Error("reasoning_provider_required");
+        case "local_managed": {
+          const outcome = await selectWithLocalManagedReasoning(this.reasoningWorker, "Choose the Search button", candidates, signal);
+          result = { candidateId: outcome.kind === "select" ? outcome.candidateId : null };
+          break;
+        }
         case "managed": result = await this.managedSelect("Choose the Search button", candidates, signal); break;
         case "ollama": result = await selectCandidate({ mode: "local", model: this.store.settings.ollamaModel }, "Choose the Search button", candidates, signal); break;
         case "gemini": result = await selectCandidate({ mode: "cloud", key: this.store.key() }, "Choose the Search button", candidates, signal); break;

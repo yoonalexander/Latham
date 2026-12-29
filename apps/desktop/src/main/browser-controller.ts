@@ -4,12 +4,19 @@ import { selectCandidate } from "../../../../packages/speech/src/providers";
 import { ChromeBridge } from "./native-bridge";
 import { ProviderStore } from "./provider-store";
 import type { ManagedClient } from "./managed-client";
+import type { LocalReasoningWorker } from "./local-reasoning-worker";
+import { selectWithLocalManagedReasoning } from "./local-managed-reasoning";
 import { randomUUID } from "node:crypto";
 import { searchDestination, filterDestination } from "../../../../packages/contracts/src/sites";
 
 const reasons: Record<string, string> = {
   managed_sign_in_required: "Sign in to the managed service or explicitly select a different AI route.",
   reasoning_provider_required: "This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.",
+  reasoning_worker_unavailable: "Managed local AI is unavailable or its model is not installed. Nothing fell back to the cloud.",
+  reasoning_worker_crashed: "Managed local AI stopped unexpectedly. Nothing fell back to the cloud.",
+  reasoning_worker_timeout: "Managed local AI timed out. Nothing fell back to the cloud.",
+  reasoning_worker_cancelled: "Cancelled. No pending command will be replayed.",
+  excluded_effect_blocked: "This control is blocked by local safety policy. Nothing was dispatched.",
   reasoning_not_available: "This reasoning provider does not support this browser target. Enable Gemini or local AI in Settings.",
   page_loading: "Wait for the page to finish loading, then try again.",
   scope_denied: "Approve this supported website and start a Chrome session first.", unsupported_page: "This page is outside the reviewed public search/read profiles.",
@@ -35,7 +42,7 @@ export class BrowserController {
   private binding: PageScope | null = null;
   bindingId: string | null = null;
   private clarification: { scope: PageScope; targets: PageTarget[]; kind: "click" | "focus" } | null = null;
-  constructor(private chrome: ChromeBridge, private store: ProviderStore, private changed: () => void, private managed?: ManagedClient) { chrome.onInvalidate = () => this.stop(); }
+  constructor(private chrome: ChromeBridge, private store: ProviderStore, private changed: () => void, private managed?: ManagedClient, private reasoningWorker?: LocalReasoningWorker) { chrome.onInvalidate = () => this.stop(); }
   stop(): void { this.generation++; this.abort.abort(); this.abort = new AbortController(); this.binding = null; this.bindingId = null; this.clarification = null; this.state = { ...this.state, dictation: null, clarification: [], targets: [], status: "Page session paused" }; this.changed(); }
   private async reply(request: object, mutation = false): Promise<Record<string, unknown>> {
     const value = await this.chrome.request(request, mutation);
@@ -93,6 +100,17 @@ export class BrowserController {
               let selection: { candidateId: string | null };
               switch (provider) {
                 case "deterministic": throw new Error("reasoning_provider_required");
+                case "local_managed": {
+                  const outcome = await selectWithLocalManagedReasoning(this.reasoningWorker, `${kind} ${intent.label}`, options, signal);
+                  if (outcome.kind === "clarify") {
+                    const clarifyTargets = candidates.filter(target => outcome.candidateIds.includes(target.id));
+                    this.clarification = { scope, targets: clarifyTargets, kind: kind === "bind" ? "focus" : kind };
+                    this.state.clarification = clarifyTargets.map((target, index) => `${index + 1}. ${target.name}`);
+                    throw new Error("ambiguous_target");
+                  }
+                  selection = { candidateId: outcome.kind === "select" ? outcome.candidateId : null };
+                  break;
+                }
                 case "managed":
                   if (!this.managed) throw new Error("managed_sign_in_required");
                   selection = await this.managed.select(`${kind} ${intent.label}`, options, signal);

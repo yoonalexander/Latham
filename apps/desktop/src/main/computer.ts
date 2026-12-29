@@ -7,7 +7,11 @@ import { emptyComputer, computerAgreementVersion, parseComputerAction, parseComp
 import type { ReasoningProviderId } from "../../../../packages/contracts/src/setup";
 import { boundedJson, cloudModel } from "../../../../packages/speech/src/providers";
 
-export type ComputerProviders = { reasoningProvider(): ReasoningProviderId; ollamaModel(): string };
+export type ComputerProviders = {
+  reasoningProvider(): ReasoningProviderId;
+  ollamaModel(): string;
+  localManagedDecide?: (goal: string, observation: ComputerObservation, history: string[], signal: AbortSignal) => Promise<unknown>;
+};
 const directKeys = ["Tab", "Shift+Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Ctrl+f", "Ctrl+l", "Ctrl+a"] as const;
 
 export interface ComputerBroker { observe(images: boolean, browserAllowed: boolean, deniedApps: string[], siteBlocked: boolean, signal: AbortSignal): Promise<ComputerObservation>; launch(app: "notepad" | "calculator", options: ComputerState, signal: AbortSignal): Promise<void>; act(observation: ComputerObservation, action: ComputerAction, options: ComputerState, signal: AbortSignal): Promise<void>; restore(observation: ComputerObservation, options: ComputerState, signal: AbortSignal): Promise<void>; stop(): Promise<void>; }
@@ -16,6 +20,10 @@ function computerFailureMessage(error: unknown, signal: AbortSignal): string {
   if (signal.aborted) return "Task stopped or timed out. No pending action will be replayed.";
   const code = error instanceof Error ? error.message : "";
   if (code === "reasoning_provider_required") return "This multi-step request needs an AI reasoning engine. Enable Gemini or local AI in Settings.";
+  if (code === "reasoning_worker_unavailable" || code === "reasoning_worker_crashed" || code === "reasoning_worker_timeout") {
+    return "Managed local AI is unavailable right now. Nothing fell back to the cloud.";
+  }
+  if (code === "excluded_effect_blocked") return "This action is blocked by local safety policy. Nothing was dispatched.";
   if (code === "managed_computer_unavailable") return "Managed AI supports speech and page-target selection only. Enable Gemini or local AI in Settings for universal computer tasks.";
   if (code === "local_model_required") return "Choose a valid saved local Ollama model in Settings before running AI tasks.";
   if (code === "computer_tree_limit") return "This window exposes too many accessibility controls for Latham to scan. Try a simpler window. Direct open Notepad and open Calculator commands are still available.";
@@ -220,6 +228,9 @@ export class Computer {
     let options: ComputerState;
     switch (this.providers.reasoningProvider()) {
       case "deterministic": throw new Error("reasoning_provider_required");
+      case "local_managed":
+        if (!this.providers.localManagedDecide) throw new Error("reasoning_worker_unavailable");
+        return parseComputerAction(await this.providers.localManagedDecide(goal, observation, history, signal), observation);
       case "gemini": options = { ...this.state, route: "cloud", model: cloudModel }; break;
       case "ollama": options = { ...this.state, route: "local", model: this.localModel() }; break;
       case "managed": throw new Error("managed_computer_unavailable");

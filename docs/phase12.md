@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `In progress — WP 12.1–12.4 complete — reviewed`
+**Status:** `In progress — WP 12.1–12.5 complete — reviewed`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -89,7 +89,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 - **Known risks:** Hard kill during GPU/Vulkan shader execution can take longer than CPU abort on some drivers; the 250 ms target remains an engineering acceptance budget, not an unconditional hard real-time guarantee.
 
 ### WP 12.5 — `reasoningProvider: "local_managed"` Integration
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-12-local-reasoning`). Added `"local_managed"` to `reasoningProviders` in `packages/contracts/src/setup.ts`, added shared `apps/desktop/src/main/local-managed-reasoning.ts` (duplicate-label ambiguity gate -> sanitized labels + per-snapshot GBNF -> `LocalReasoningWorker` -> authoritative `parseReasoningDecision()`), wired into `browser-controller.ts`, `computer.ts`, `voice.ts`, `index.ts`, and `apps/desktop/src/renderer/disclosures.ts`. Preserved `"ollama"`, kept deterministic commands strictly zero-model/zero-network, and verified zero silent cloud fallback (`fetchCalls === 0`). Added `tests/security/local-managed-reasoning.test.ts`.
 - **Dependencies:** `12.4`.
 - **Objective:** Add `"local_managed"` as a first-class reasoning provider without breaking existing providers, deterministic commands, or privacy boundaries.
 - **Scope:**

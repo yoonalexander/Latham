@@ -16,6 +16,7 @@ import { Voice } from "./voice";
 import { inspectLocalModel } from "../../../../packages/speech/src/providers";
 import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
 import { LocalReasoningWorker } from "./local-reasoning-worker";
+import { selectWithLocalManagedReasoning } from "./local-managed-reasoning";
 import { ModelManager, ModelManagerError } from "./model-manager";
 import { registerModelIpc } from "./model-ipc";
 import { ChromeBridge, extensionId } from "./native-bridge";
@@ -215,17 +216,43 @@ async function boot(): Promise<void> {
   };
   speechPreview = new SpeechPreview(localDetector(nativeHelper("Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
     partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
-  voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker);
+  localReasoningWorker = new LocalReasoningWorker({ appRoot: resolve(__dirname, "..") });
+  voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker, localReasoningWorker);
   // Every controller referenced by setupState() is constructed before the
   // startup gate is marked ready and before ModelManager.initialize() emits
   // status callbacks. Constructors are side-effect safe (listeners are lazy).
   const chrome = new ChromeBridge(providerStore, setupSend);
-  browser = new BrowserController(chrome, providerStore, setupSend, managed);
+  browser = new BrowserController(chrome, providerStore, setupSend, managed, localReasoningWorker);
   workflow = new WorkflowController(chrome, setupSend);
   const nativeTesting = !app.isPackaged && process.argv.includes("--latham-test") && process.env.LATHAM_TEST_NATIVE_FIXTURE === "1";
   const nativeApp = nativeTesting ? "fixture" : "notepad";
   desktop = new DesktopController(app.getPath("userData"), nativeHelper("Latham.DesktopAgent.exe"), () => Number(win.getNativeWindowHandle().readBigUInt64LE()), setupSend, nativeTesting);
-  computer = new Computer(app.getPath("userData"), new WindowsComputer(nativeHelper("Latham.ComputerAgent.exe")), computerDecision(() => providerStore.key()), setupSend, () => desktop.state.denied, { reasoningProvider: () => providerStore.settings.reasoningProvider, ollamaModel: () => providerStore.settings.ollamaModel });
+  computer = new Computer(
+    app.getPath("userData"),
+    new WindowsComputer(nativeHelper("Latham.ComputerAgent.exe")),
+    computerDecision(() => providerStore.key()),
+    setupSend,
+    () => desktop.state.denied,
+    {
+      reasoningProvider: () => providerStore.settings.reasoningProvider,
+      ollamaModel: () => providerStore.settings.ollamaModel,
+      localManagedDecide: async (goal, observation, _history, signal) => {
+        const candidates = observation.targets.map(el => ({
+          id: el.id,
+          label: el.name,
+          role: el.role
+        }));
+        const outcome = await selectWithLocalManagedReasoning(localReasoningWorker, goal, candidates, signal);
+        if (outcome.kind === "clarify") {
+          return { kind: "ask", target: "", text: "", x: 0, y: 0, verifiedPrevious: true, reason: "Several controls match. Please be more specific." };
+        }
+        if (outcome.kind === "abstain") {
+          return { kind: "blocked", target: "", text: "", x: 0, y: 0, verifiedPrevious: true, reason: "Managed local AI could not identify one safe target." };
+        }
+        return { kind: "click", target: outcome.candidateId, text: "", x: 0, y: 0, verifiedPrevious: true, reason: "Selected by managed local AI." };
+      }
+    }
+  );
   chrome.onRevoke = origins => origins.forEach(origin => computer.blockOrigin(origin));
   desktop.onInvalidate = () => { if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "desktop") handsfree.end("Editor binding changed. Microphone off; prepare the editor again."); };
   chrome.onInvalidate = () => { workflow.cancel("workflow_interrupted"); visual?.stop(); browser.stop(); if (handsfree?.state.target !== "computer") voice.cancel(); if (handsfree?.state.target === "chrome") handsfree.end("Chrome context changed. Microphone off; inspect Chrome before restarting."); };
@@ -257,7 +284,6 @@ async function boot(): Promise<void> {
   });
   visual = new VisualController(chrome, (image, signal) => imageOcr(nativeHelper("Latham.ImageOcr.exe"), image, signal), () => providerStore.key(), setupSend);
   const stopAll = (): void => { if (handsfree.active) handsfree.end(); else stopExecutors(); };
-  localReasoningWorker = new LocalReasoningWorker({ appRoot: resolve(__dirname, "..") });
   modelManager = new ModelManager({
     packaged: app.isPackaged,
     appRoot: resolve(__dirname, ".."),

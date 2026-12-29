@@ -19,6 +19,7 @@ function speechPrivacy(provider: SpeechProviderId, managedOrigin: string): strin
 function reasoningPrivacy(provider: ReasoningProviderId, managedOrigin: string): string {
   switch (provider) {
     case "deterministic": return "Command decisions run locally without an AI reasoning model.";
+    case "local_managed": return "Candidate labels stay local with Latham's managed AI sidecar on this PC.";
     case "ollama": return "Candidate labels stay local with Ollama at 127.0.0.1:11434.";
     case "gemini": return "Candidate labels go to Google Gemini.";
     case "managed": return `Candidate labels go to ${managedOrigin}, then Google Gemini.`;
@@ -27,6 +28,7 @@ function reasoningPrivacy(provider: ReasoningProviderId, managedOrigin: string):
 export function reasoningRoute(provider: ReasoningProviderId): string {
   switch (provider) {
     case "deterministic": return "deterministic commands only";
+    case "local_managed": return "managed local AI (llama.cpp sidecar)";
     case "ollama": return "local Ollama at 127.0.0.1:11434";
     case "gemini": return "Google Gemini";
     case "managed": return "Latham-managed AI (speech and page-target selection only)";
@@ -43,6 +45,7 @@ export function speechProviderLabel(provider: SpeechProviderId): string {
 export function reasoningProviderLabel(provider: ReasoningProviderId): string {
   switch (provider) {
     case "deterministic": return "Deterministic commands";
+    case "local_managed": return "Local AI (Managed)";
     case "ollama": return "Local Ollama";
     case "gemini": return "Google Gemini";
     case "managed": return "Managed reasoning preview";
@@ -61,6 +64,7 @@ export function speechProviderStatus(provider: SpeechProviderId, status: { keySt
 export function reasoningProviderStatus(provider: ReasoningProviderId, status: { keyStored: boolean; managedSignedIn: boolean; ollamaModel?: string }): string {
   switch (provider) {
     case "deterministic": return "Ready for exact commands offline · complex requests need another reasoning provider.";
+    case "local_managed": return "Managed local AI · runs on-device with no cloud fallback.";
     case "ollama": return `${status.ollamaModel || "Local model"} saved · run the decision test to verify Ollama availability.`;
     case "gemini": return status.keyStored ? "Gemini key saved · run the decision test to verify availability." : "Gemini API key required.";
     case "managed": return status.managedSignedIn ? "Managed session saved · page-target selection only; universal computer tasks are unavailable." : "Managed sign-in required.";
@@ -74,6 +78,7 @@ export function providerPersistenceMessage(code: string): string {
 export function computerAgreementPrivacy(provider: ReasoningProviderId): string {
   switch (provider) {
     case "deterministic": return "Deterministic commands run locally without an AI reasoning model. Multi-step requests wait for Gemini or local AI to be enabled in Settings.";
+    case "local_managed": return "Complex AI tasks share visible app text and field values with your managed local AI model on this PC.";
     case "ollama": return "Complex AI tasks share visible app text and field values with your local Ollama model at 127.0.0.1:11434.";
     case "gemini": return "Complex AI tasks share visible app text and field values with Google Gemini.";
     case "managed": return "Managed AI supports speech and page-target selection only; universal computer tasks wait until you enable Gemini or local AI in Settings.";
@@ -82,6 +87,7 @@ export function computerAgreementPrivacy(provider: ReasoningProviderId): string 
 export function computerImagePrivacy(provider: ReasoningProviderId): string {
   switch (provider) {
     case "deterministic": return "Window images stay on this device; no AI reasoning model receives them.";
+    case "local_managed": return "Window images stay on this device; managed local AI uses text labels only.";
     case "ollama": return "Ollama can process an image of the active window locally.";
     case "gemini": return "Gemini can receive an image of the active window.";
     case "managed": return "Managed AI does not receive window images for universal computer tasks.";
@@ -106,6 +112,13 @@ export function privacySummaryBanner(
       detail: "Speech recognition and exact deterministic commands run locally without cloud fallback."
     };
   }
+  if (localSpeech && settings.reasoningProvider === "local_managed") {
+    return {
+      tone: "local",
+      headline: "100% On-Device · Audio and window context stay on your PC.",
+      detail: "Speech recognition and managed local AI reasoning run on this PC without cloud fallback."
+    };
+  }
   if (localSpeech && settings.reasoningProvider === "ollama") {
     return {
       tone: "local",
@@ -124,9 +137,11 @@ export function privacySummaryBanner(
     return {
       tone: "hybrid",
       headline: `Hybrid · Active speech audio goes to ${speechDest}. Window context stays on your PC.`,
-      detail: settings.reasoningProvider === "ollama"
-        ? "Only active speech audio goes to the cloud; Ollama reasoning stays on your PC."
-        : "Only active speech audio goes to the cloud; deterministic commands run locally."
+      detail: settings.reasoningProvider === "local_managed"
+        ? "Only active speech audio goes to the cloud; managed local AI reasoning stays on your PC."
+        : settings.reasoningProvider === "ollama"
+          ? "Only active speech audio goes to the cloud; Ollama reasoning stays on your PC."
+          : "Only active speech audio goes to the cloud; deterministic commands run locally."
     };
   }
   const combinedDest = settings.speechProvider === "managed" || settings.reasoningProvider === "managed"
