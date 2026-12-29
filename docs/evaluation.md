@@ -1,5 +1,35 @@
 # Evaluation and acceptance
 
+## Phase 15.5 — Release Candidate Verification & Clean-VM Certification Runbook (2026-12-29)
+
+**Status:** `Partially verified — reviewed` (branch `phase-15-release-operations`; automated RC verification harness complete, signed clean-VM RC matrix & external signing/key gates open).
+
+### Automated RC verification results (`npm run verify:rc`)
+
+Harness: `scripts/verify-release-candidate.mjs`. Report: `.test-artifacts/releases/rc-verification-report.json`.
+
+| Mode | Result | Exit | Notes |
+|---|---|---:|---|
+| Strict RC (`node scripts/verify-release-candidate.mjs`) | **FAIL (expected fail-closed)** | `1` | Blocked both editions: `rc_unsigned_blocked`, `rc_signed_manifest_missing`, `rc_thumbprint_missing`. |
+| Preview (`node scripts/verify-release-candidate.mjs --allow-unsigned-preview`) | **PASS** | `0` | Standard `147,843,430 B` (SHA-256 `44fd3098…07e6d`, 45 signing targets); Offline `495,444,425 B` (`< 600 MB`, SHA-256 `f510ec1b…7592`, 45 signing targets); zero `Latham.NativeFixture.exe`. |
+
+Note: the pre-WP-15.1 cached installers report `licenseBundled: false`; rebuilding via `npm run package:standard` / `npm run package:offline` will include root `LICENSE` (`extraResources`).
+
+### Clean Windows 10/11 VM RC certification matrix (OPEN — execute on signed RC)
+
+1. **Standard online install (Win 10 & Win 11 clean VM):** verify SmartScreen publisher identity, complete onboarding, opt-in download Cohere Nano Q5_K_M, run `"Open Notepad"`, verify `tempAudioFiles === 0`.
+2. **Offline air-gapped install (Win 10 & Win 11 clean VM, network disabled):** verify SmartScreen publisher identity, complete onboarding with zero network, run `"Open Notepad"` immediately (`fetchCalls === 0`).
+3. **Upgrade & rollback:** upgrade over prior release; confirm settings, permissions/denials, DPAPI keys, downloaded models, and `uncertain: true` recovery flag survive untouched.
+4. **Uninstall & optional cleanup:** clean uninstall removes app binaries & native host registration; optional cleanup removes `%APPDATA%\Latham` and `%LOCALAPPDATA%\Latham`.
+5. **Physical microphone & Stop:** verify live speech command, `Ctrl+Alt+.` independent Stop cancellation, and zero post-Stop actions.
+
+### Honest open external gates
+
+- SignPath Foundation OSS / trusted Windows Authenticode certificate provisioning (`signed: false`).
+- Offline production Ed25519 keypair generation & enrollment in `PINNED_RELEASE_PUBLIC_KEYS`.
+- Clean Windows 10/11 VM signed-RC certification matrix above + physical-microphone acceptance.
+- **WP 15.6 (Optional Hosted Managed AI):** `Deferred (owner decision — $0 budget)`.
+
 ## Phase 14.6 — Longitudinal Reliability & Soak Evidence (2026-12-29)
 
 **Status:** `Partially verified — reviewed` (branch `phase-14-compatibility-accessibility`; automated bounded soak complete, multi-hour overnight & physical-microphone gates open).

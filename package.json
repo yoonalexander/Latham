@@ -45,6 +45,7 @@
     "package:standard": "npm run build && node scripts/package-installer.mjs --edition=standard",
     "package:offline": "npm run build && node scripts/package-installer.mjs --edition=offline",
     "verify:phase11": "node scripts/verify-phase11-acceptance.mjs",
+    "verify:rc": "node scripts/verify-release-candidate.mjs",
     "test:visual": "npm run build && powershell.exe -NoProfile -File scripts/generate-visual-fixtures.ps1 && playwright test --project=chrome-and-fixture --no-deps --grep visual"
   },
   "devDependencies": {

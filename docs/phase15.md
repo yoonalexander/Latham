@@ -1,6 +1,6 @@
 # Phase 15 — Trusted Public Distribution & Release Operations
 
-**Status:** `In progress — WP 15.1, 15.3 & 15.4 complete — reviewed; WP 15.2 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
+**Status:** `WP 15.1, 15.3 & 15.4 complete — reviewed; WP 15.2 & 15.5 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)` (external cert/key/clean-VM gates open)
 **Dependencies:** WP 11.11 (security, privacy, and dependency provenance review), WP 11.12 (documentation alignment), WP 11.10 clean-VM acceptance, and explicit Owner decisions on licensing, code signing, and optional hosting budget.
 **Related documents:** [Roadmap](../roadmap.md), [Release Operations](release-operations.md), [Distribution](distribution.md), [Phase 8 Managed AI](phase8.md), [Threat Model](threat-model.md), [Decisions](decisions.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -83,7 +83,7 @@ Transition Latham from unsigned developer/consumer previews to a trusted, verifi
 - **Known risks:** Interrupted installer rollback leaving mismatched helper versions between app and native-messaging host.
 
 ### WP 15.5 — Clean-Machine Release Candidate Certification
-- **Status:** `Not started`
+- **Status:** `Partially verified — reviewed` (2026-12-29; branch `phase-15-release-operations`). Added `scripts/verify-release-candidate.mjs` (`npm run verify:rc`). Strict mode fails closed (`exit 1`: `rc_unsigned_blocked`, `rc_signed_manifest_missing`, `rc_thumbprint_missing`); `--allow-unsigned-preview` passes both Standard (`147,843,430 B`, 45 signing targets) and Offline (`495,444,425 B`, `< 600 MB`, 45 signing targets). Clean Windows 10/11 VM signed-RC certification runbook published in `docs/evaluation.md` and `docs/release-operations.md`; live cert/key provisioning & clean-VM execution remain open external gates.
 - **Dependencies:** `15.4` and WP 11.10.
 - **Objective:** Certify the signed release candidate on clean Windows 10 and Windows 11 environments before public tagging.
 - **Scope:**

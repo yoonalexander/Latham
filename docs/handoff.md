@@ -96,9 +96,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 15.4 complete — reviewed (2026-12-29; branch `phase-15-release-operations`):** added `apps/desktop/src/main/update-checker.ts` enforcing opt-in, Ed25519 + Authenticode dual-signature verification, anti-downgrade, explicit approval, and `uncertain: true` recovery protection; added `tests/security/update-verification.test.ts` and rollback docs in `docs/release-operations.md`.
 
+- **WP 15.5 partially verified — reviewed (2026-12-29; branch `phase-15-release-operations`):** added `scripts/verify-release-candidate.mjs` (`npm run verify:rc`). Strict mode fails closed (`exit 1`) on unsigned builds; `--allow-unsigned-preview` passes Standard (`147.8 MB`, 45 signing targets) and Offline (`495.4 MB`, `< 600 MB`, 45 signing targets). Clean Windows 10/11 VM signed-RC runbook published in `docs/evaluation.md` and `docs/release-operations.md`.
+
 ## Next eligible task
 
-**WP 15.5 — Release Candidate Verification Harness & Clean-VM Certification Runbook** on `phase-15-release-operations` (final Phase 15 work package; WP 15.6 is deferred under `$0` budget). Phases 12 (`12.1`–`12.7`), 13 (`13.1`–`13.6`), and 14 (`14.1`–`14.5` complete, `14.6` partially verified) are merged into `main`. Open external/hardware/human gates: live trusted Authenticode cert / SmartScreen (`signed: false`), offline Ed25519 key provisioning, multi-hour clean-hardware soak, clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance (including multilingual), physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, and native-speaker multilingual review.
+**Phase 15 software-implementable work complete — reviewed on `phase-15-release-operations`** (ready for owner/TL fast-forward merge to `main`; do not merge until authorized). All Phases 12–15 software work is complete! Open external/hardware/human gates: SignPath Foundation OSS / Authenticode cert (`signed: false`), offline Ed25519 production key enrollment, clean Windows 10/11 VM signed-RC certification, multi-hour clean-hardware soak, physical-microphone acceptance (including multilingual), physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, and native-speaker multilingual review. WP 15.6 remains `Deferred (owner decision — $0 budget)`.
 
 ## Outstanding blockers and limits
 

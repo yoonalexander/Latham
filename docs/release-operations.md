@@ -92,3 +92,9 @@ Before tagging any public consumer release:
 
 - **Verifier module:** `apps/desktop/src/main/update-checker.ts` enforces strict opt-in (`optIn !== true` -> `disabled`), Ed25519 manifest signature verification, `signed === true`, edition match, anti-downgrade semver check, explicit `userApproved === true`, uncertain-recovery block (`uncertainRecoveryActive === true` -> `update_blocked_uncertain_recovery`), exact installer SHA-256 + byte size check, and timestamped Windows Authenticode verification (`update_authenticode_invalid`).
 - **State preservation & manual rollback:** Updates never run silently and never clear or overwrite `uncertain: true` recovery state, user settings, permissions/denials, DPAPI credentials, or `%LOCALAPPDATA%\Latham\models`. Manual rollback reinstalls a previously verified installer of the same edition while preserving user data directories.
+
+## Release Candidate Verification Gate & Clean-VM Runbook (WP 15.5)
+
+- **Automated RC gate:** `npm run verify:rc` (`scripts/verify-release-candidate.mjs`) enforces `SHA256SUMS.txt` + `release-manifest.json` parity, Offline `< 600 MB`, `THIRD-PARTY-NOTICES.txt` + `edition.json`, zero `Latham.NativeFixture.exe`, `sign-release.ps1 -DryRun` inventory completeness (45 targets/edition), `signed === true`, `release-manifest.signed.json`, and `check-release-signatures.ps1`.
+- **Preview check only:** `node scripts/verify-release-candidate.mjs --allow-unsigned-preview` validates non-signature invariants on unsigned local preview builds (never waives signing for tagged releases).
+- **Clean-VM matrix:** See [Evaluation §Phase 15.5](evaluation.md#phase-155--release-candidate-verification--clean-vm-certification-runbook-2026-12-29).
