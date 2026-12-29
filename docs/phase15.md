@@ -1,6 +1,6 @@
 # Phase 15 — Trusted Public Distribution & Release Operations
 
-**Status:** `In progress — WP 15.1 & 15.3 complete — reviewed; WP 15.2 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
+**Status:** `In progress — WP 15.1, 15.3 & 15.4 complete — reviewed; WP 15.2 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
 **Dependencies:** WP 11.11 (security, privacy, and dependency provenance review), WP 11.12 (documentation alignment), WP 11.10 clean-VM acceptance, and explicit Owner decisions on licensing, code signing, and optional hosting budget.
 **Related documents:** [Roadmap](../roadmap.md), [Release Operations](release-operations.md), [Distribution](distribution.md), [Phase 8 Managed AI](phase8.md), [Threat Model](threat-model.md), [Decisions](decisions.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -71,7 +71,7 @@ Transition Latham from unsigned developer/consumer previews to a trusted, verifi
 - **Known risks:** Ed25519 signing key compromise or loss without an offline backup/rotation plan.
 
 ### WP 15.4 — Verified Opt-In In-App Updates & Safe Rollback
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-15-release-operations`). Added `apps/desktop/src/main/update-checker.ts` (`compareSemver`, `evaluateUpdateManifest`, `verifyUpdateBeforeLaunch`) requiring opt-in, Ed25519 signature, `signed: true`, edition match, anti-downgrade, `userApproved: true`, `!uncertainRecoveryActive`, disk SHA-256/bytes, and timestamped Authenticode signature. Added `tests/security/update-verification.test.ts` (3/3) and documented rollback/preservation invariants in `docs/release-operations.md`.
 - **Dependencies:** `15.3`.
 - **Objective:** Deliver safe, user-approved updates that preserve user data, DPAPI keys, models, and safety recovery state.
 - **Scope:**

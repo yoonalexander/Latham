@@ -94,9 +94,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 15.3 complete — reviewed (2026-12-29; branch `phase-15-release-operations`):** added `apps/desktop/src/main/release-manifest.ts` (`PINNED_RELEASE_PUBLIC_KEYS = {}`), CLI `scripts/sign-release-manifest.mjs` & `scripts/verify-release-manifest.mjs`, `.github/workflows/release.yml` (blocks unsigned `v*` tags), `tests/security/release-manifest.test.ts`, and Ed25519 key-custody/rotation docs in `docs/release-operations.md`.
 
+- **WP 15.4 complete — reviewed (2026-12-29; branch `phase-15-release-operations`):** added `apps/desktop/src/main/update-checker.ts` enforcing opt-in, Ed25519 + Authenticode dual-signature verification, anti-downgrade, explicit approval, and `uncertain: true` recovery protection; added `tests/security/update-verification.test.ts` and rollback docs in `docs/release-operations.md`.
+
 ## Next eligible task
 
-**WP 15.4 — Verified Opt-In In-App Updates & Safe Rollback** on `phase-15-release-operations`. Phases 12 (`12.1`–`12.7`), 13 (`13.1`–`13.6`), and 14 (`14.1`–`14.5` complete, `14.6` partially verified) are merged into `main`. Open external/hardware/human gates: live trusted Authenticode cert / SmartScreen (`signed: false`), offline Ed25519 key provisioning, multi-hour clean-hardware soak, clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance (including multilingual), physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, and native-speaker multilingual review.
+**WP 15.5 — Release Candidate Verification Harness & Clean-VM Certification Runbook** on `phase-15-release-operations` (final Phase 15 work package; WP 15.6 is deferred under `$0` budget). Phases 12 (`12.1`–`12.7`), 13 (`13.1`–`13.6`), and 14 (`14.1`–`14.5` complete, `14.6` partially verified) are merged into `main`. Open external/hardware/human gates: live trusted Authenticode cert / SmartScreen (`signed: false`), offline Ed25519 key provisioning, multi-hour clean-hardware soak, clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance (including multilingual), physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, and native-speaker multilingual review.
 
 ## Outstanding blockers and limits
 
