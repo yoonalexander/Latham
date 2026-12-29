@@ -1,6 +1,6 @@
 # Phase 13 — Local Vision and Desktop Understanding
 
-**Status:** `In progress — WP 13.1 complete — reviewed`
+**Status:** `In progress — WP 13.1–13.2 complete — reviewed`
 **Dependencies:** Phase 12 (`LocalReasoningWorker` / `llama.cpp` sidecar and extended `ModelManager`) and Phase 10D (native desktop focus, consent, and display acceptance baselines).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 12 Specification](phase12.md), [Phase 5 Visual Setup](phase5.md), [Universal Desktop](universal-desktop.md), [Model Management](model-management.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -48,7 +48,7 @@ Add an optional, automatically managed local multimodal vision pack (`mmproj` + 
 - **Known risks:** Multi-second image prefill on CPU-only laptops; excessive memory pressure when running speech + reasoning + vision simultaneously.
 
 ### WP 13.2 — Pixel Redaction & Privacy-by-Construction Capture
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-13-local-vision`). Added pure in-memory `packages/observations/src/vision-redaction.ts` (kept separate from the browser-targeted `packages/observations/src/index.ts` barrel so `node:zlib` stays Node-only; zero new npm dependencies, zero temp image files) with fail-closed `validateVisionCaptureScope()`, `computeRedactionRects()`, `decodePngToRgba()` / `encodeRgbaToPng()` (`node:zlib`), `redactRgbaPixels()` / `redactPngBuffer()` / `redactVisionCapture()`, and `zeroImageBuffer()`. Added `tests/security/vision-redaction.test.ts`.
 - **Dependencies:** `13.1`.
 - **Objective:** Exclude sensitive, elevated, denied, and non-consented pixels before any image buffer ever reaches VLM inference.
 - **Scope:**

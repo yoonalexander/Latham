@@ -66,9 +66,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 13.1 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** pinned Apache-2.0 `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (`Q4_K_M` 1.11 GB + `mmproj-Q8_0` 592.5 MB) reusing `llama.cpp` `b13793` (`mtmd.dll`) in `scripts/local-vision-manifest.mjs`. Verified offline via `scripts/setup-local-vision-runtime.mjs --verify` and benchmarked CPU vs. Vulkan & OCR-only vs. VLM-only vs. Hybrid via `npm run vision:benchmark` (Vulkan VLM 234 ms / 1.5 GB RAM / 3/3; CPU VLM 5.3 s / 2.9 GB RAM / 3/3; OCR-only 0/3; Hybrid 2/3; `ZERO_ORPHANS`). Evidence in [evaluation.md](evaluation.md#phase-131--local-vision-mmproj--imageocr-fusion-feasibility-evidence-2026-12-29) and [dependencies.md](dependencies.md).
 
+- **WP 13.2 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added pure in-memory `packages/observations/src/vision-redaction.ts` (kept separate from the browser-targeted `packages/observations/src/index.ts` barrel so `node:zlib` stays Node-only; zero new npm dependencies, zero temp image files) with fail-closed `validateVisionCaptureScope()`, `computeRedactionRects()`, `node:zlib` 8-bit RGB/RGBA PNG decode/encode, solid opaque black `(0,0,0,255)` redaction, and `zeroImageBuffer()`. Added `tests/security/vision-redaction.test.ts`.
+
 ## Next eligible task
 
-**WP 13.2 — Pixel redaction & privacy-by-construction capture** (awaiting authorization; do not start until assigned). Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 13.3 — Managed vision pack (`ModelManager` + shared worker)** (awaiting authorization; do not start until assigned). Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 
