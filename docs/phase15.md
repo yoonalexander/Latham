@@ -1,6 +1,6 @@
 # Phase 15 — Trusted Public Distribution & Release Operations
 
-**Status:** `In progress — WP 15.1 complete — reviewed; WP 15.2 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
+**Status:** `In progress — WP 15.1 & 15.3 complete — reviewed; WP 15.2 partially verified — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
 **Dependencies:** WP 11.11 (security, privacy, and dependency provenance review), WP 11.12 (documentation alignment), WP 11.10 clean-VM acceptance, and explicit Owner decisions on licensing, code signing, and optional hosting budget.
 **Related documents:** [Roadmap](../roadmap.md), [Release Operations](release-operations.md), [Distribution](distribution.md), [Phase 8 Managed AI](phase8.md), [Threat Model](threat-model.md), [Decisions](decisions.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -60,7 +60,7 @@ Transition Latham from unsigned developer/consumer previews to a trusted, verifi
 - **Known risks:** Private key custody and CI secret scoping; new certificates may still accrue SmartScreen reputation over initial downloads.
 
 ### WP 15.3 — Signed Release Manifests & Reproducible CI Builds
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-15-release-operations`). Added Node-only `apps/desktop/src/main/release-manifest.ts` (`PINNED_RELEASE_PUBLIC_KEYS = {}` failing closed until owner provisions offline Ed25519 key), CLI `scripts/sign-release-manifest.mjs` & `scripts/verify-release-manifest.mjs`, `.github/workflows/release.yml` (blocks unsigned `v*` tags), `tests/security/release-manifest.test.ts` (4/4), and key-custody/rotation docs in `docs/release-operations.md`.
 - **Dependencies:** `15.2`.
 - **Objective:** Publish cryptographically verifiable, tamper-evident release artifacts from CI.
 - **Scope:**

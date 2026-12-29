@@ -1,0 +1,90 @@
+name: Release (Windows x64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      allow_unsigned_preview:
+        description: "Allow unsigned preview artifacts (disallowed for tagged releases)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run typecheck, unit/security tests, and build
+        run: npm run check
+
+      - name: Verify embedded model manifest drift
+        run: node scripts/generate-model-manifest.mjs --check
+
+      - name: Enforce signing policy for tagged releases
+        shell: pwsh
+        run: |
+          $isTag = "${{ github.ref }}" -like "refs/tags/v*"
+          $allowUnsigned = "${{ github.event.inputs.allow_unsigned_preview }}" -eq "true"
+          $hasThumbprint = -not [string]::IsNullOrWhiteSpace("${{ secrets.LATHAM_SIGNING_THUMBPRINT }}")
+          if ($isTag -and -not $hasThumbprint) {
+            throw "Release blocked: tagged releases require LATHAM_SIGNING_THUMBPRINT for trusted Authenticode signing."
+          }
+          if (-not $isTag -and -not $hasThumbprint -and -not $allowUnsigned) {
+            throw "Release blocked: unsigned build requires allow_unsigned_preview=true on workflow_dispatch."
+          }
+
+      - name: Package Standard & Offline installers
+        run: |
+          npm run package:standard
+          npm run package:offline
+
+      - name: Sign & verify Authenticode signatures (when provisioned)
+        if: ${{ secrets.LATHAM_SIGNING_THUMBPRINT != '' }}
+        shell: pwsh
+        env:
+          LATHAM_SIGNING_PFX_PASSWORD: ${{ secrets.LATHAM_SIGNING_PFX_PASSWORD }}
+        run: |
+          powershell.exe -NoProfile -File scripts/sign-release.ps1 `
+            -PackageDirectory .test-artifacts/releases/standard/win-unpacked `
+            -InstallerPath .test-artifacts/releases/standard/Latham-Setup-0.9.0-x64.exe `
+            -PublisherThumbprint "${{ secrets.LATHAM_SIGNING_THUMBPRINT }}"
+          powershell.exe -NoProfile -File scripts/sign-release.ps1 `
+            -PackageDirectory .test-artifacts/releases/offline/win-unpacked `
+            -InstallerPath .test-artifacts/releases/offline/Latham-Offline-Setup-0.9.0-x64.exe `
+            -PublisherThumbprint "${{ secrets.LATHAM_SIGNING_THUMBPRINT }}"
+
+      - name: Sign Ed25519 release manifests (when provisioned)
+        if: ${{ secrets.LATHAM_RELEASE_SIGNING_KEY_PEM != '' && secrets.LATHAM_RELEASE_KEY_ID != '' }}
+        env:
+          LATHAM_RELEASE_SIGNING_KEY_PEM: ${{ secrets.LATHAM_RELEASE_SIGNING_KEY_PEM }}
+        run: |
+          node scripts/sign-release-manifest.mjs --manifest=.test-artifacts/releases/standard/release-manifest.json --out=.test-artifacts/releases/standard/release-manifest.signed.json --key-id=${{ secrets.LATHAM_RELEASE_KEY_ID }}
+          node scripts/sign-release-manifest.mjs --manifest=.test-artifacts/releases/offline/release-manifest.json --out=.test-artifacts/releases/offline/release-manifest.signed.json --key-id=${{ secrets.LATHAM_RELEASE_KEY_ID }}
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: latham-windows-x64-release
+          path: |
+            .test-artifacts/releases/standard/*.exe
+            .test-artifacts/releases/standard/SHA256SUMS.txt
+            .test-artifacts/releases/standard/release-manifest*.json
+            .test-artifacts/releases/offline/*.exe
+            .test-artifacts/releases/offline/SHA256SUMS.txt
+            .test-artifacts/releases/offline/release-manifest*.json

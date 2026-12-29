@@ -386,7 +386,7 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 |---|---|---|
 | 15.1 | Owner legal, licensing & privacy governance (`docs/decisions.md`, contributor terms, privacy policy, `SECURITY.md`, notices) | Complete — reviewed |
 | 15.2 | Trusted Windows Authenticode signing pipeline (SignPath OSS or CA; all 7 `.exe`, `.dll`/`.node`, NSIS installers, SmartScreen) | Partially verified — reviewed |
-| 15.3 | Signed release manifests & reproducible CI builds (`SHA256SUMS.txt` + Ed25519-signed `release-manifest.json`, pinned public key) | Not started |
+| 15.3 | Signed release manifests & reproducible CI builds (`SHA256SUMS.txt` + Ed25519-signed `release-manifest.json`, pinned public key) | Complete — reviewed |
 | 15.4 | Verified opt-in in-app updates & safe rollback (Ed25519 + Authenticode required, preserve settings/DPAPI/models/`uncertain: true`) | Not started |
 | 15.5 | Clean-machine release candidate certification (signed-RC Windows 10/11 VM matrix: Standard, Offline, upgrade, uninstall, mic) | Not started |
 | 15.6 | Optional hosted managed AI launch (strictly owner-gated on hosting budget; TLS, quotas, rotation, ceilings; local/BYOK independent) | Deferred (owner decision — $0 budget) |
