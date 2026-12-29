@@ -57,8 +57,8 @@ The existing `0.9.0` packager (`scripts/package-preview.mjs`):
 **Size guardrails (speech components measured 2026-12-12):**
 - Speech runtime payload: **56,750,723 B (54.1 MiB)** with Vulkan (`ggml-vulkan.dll` is 43,355,648 B of it); CPU-only dispatch is ~14 MB; Koffi addon 1,357,312 B.
 - Model weights: Q5_K_M **385,788,960 B (367.9 MiB)** default, Q4_K_M 334,728,224 B, Q8_0 527,797,280 B.
-- Standard NSIS installer (`Latham-Setup-<ver>-x64.exe`): shell (unmeasured, previously estimated **150–250 MB**) + 54 MB runtime; the 386 MB model is a separate consented onboarding download, so the installer itself stays in that band.
-- Offline NSIS installer (`Latham-Offline-Setup-<ver>-x64.exe`): shell + runtime + Q5_K_M -> **~540–640 MB raw**, ~500–600 MB after LZMA (GGUF weights are high-entropy and compress only ~5–15%). A Q8_0 variant would add another 142 MB. Both remain far under the **2 GB NSIS compiler limit** and the **2 GB GitHub Releases per-file limit**.
+- Standard NSIS installer (`Latham-Setup-0.9.0-x64.exe`, rebuilt with `LICENSE` bundled): **147,867,515 B (~141.0 MiB)** (`SHA-256: c8135c5057a7e10eaa428a8a2bef989b3e4e37c2588024f088f68652636c2245`, `licenseBundled: true`); downloads the verified 386 MB Q5_K_M ASR model on user consent during onboarding and bundles only the lightweight `llama.cpp` `b13793` runtime (zero multi-GB LLM/VLM weights).
+- Offline NSIS installer (`Latham-Offline-Setup-0.9.0-x64.exe`, rebuilt with `LICENSE` bundled): **495,468,466 B (~472.5 MiB)** (`< 600 MB`, `SHA-256: 0eee662abde0c1c2ca61b0e8ed22c99e8a6c762ae2ca84143c3caa2be492e554`, `licenseBundled: true`); bundles the verified Q5_K_M ASR model + lightweight `llama.cpp` `b13793` runtime. Both remain far under the **2 GB NSIS compiler limit** and the **2 GB GitHub Releases per-file limit**.
 - **Decision:** Q5_K_M, not Q8_0. Q8_0 cost 142 MB more, produced *lower* command intent accuracy (93.8% vs. 95.0%), and did not improve silence behaviour (3/5 hallucinated probes either way).
 
 ---
@@ -102,7 +102,7 @@ Windows Defender SmartScreen blocks or warns users ("Windows protected your PC")
 | Signing path | Cost | Feasibility & conditions |
 |---|---|---|
 | **Self-signed certificate** | $0 | **NOT ACCEPTABLE** for consumer distribution; triggers SmartScreen warnings and fails untrusted-publisher checks. Never bypass SmartScreen. |
-| **SignPath Foundation** | **$0** | Free HSM-backed trusted code signing **exclusively for qualified Open Source projects** (requires an OSI-approved open-source license, public repo, reproducible/CI build provenance, and SignPath Foundation approval). **Blocked right now** because Latham's source license and public/commercial terms are currently unselected. |
+| **SignPath Foundation** | **$0** | Free HSM-backed trusted code signing **exclusively for qualified Open Source projects** (requires an OSI-approved open-source license, public repo, reproducible/CI build provenance, and SignPath Foundation approval). **Eligible:** Latham adopted **Apache-2.0** (`LICENSE`, WP 15.1); `signed: false` remains open until SignPath Foundation approval and certificate provisioning. |
 | **Azure Trusted Signing / Commercial OV-EV CA** | **~$120–$500+/yr** | Violates the $0 budget unless explicitly approved by the project owner. |
 
 **Release Blocker Status:**
@@ -110,7 +110,7 @@ Trusted consumer Windows distribution is **BLOCKED** until the owner decides bet
 1. Selecting an OSI-approved open-source license and applying to **SignPath Foundation** ($0), **OR**
 2. Approving a paid code-signing identity (e.g., **Azure Trusted Signing**) when ready for public launch.
 
-**Required preflight fix before any signed release:** Update `scripts/check-release-signatures.ps1` to validate **all** bundled executables (`Latham.exe`, `Latham.NativeHost.exe`, `Latham.DesktopAgent.exe`, `Latham.ComputerAgent.exe`, `Latham.ControlKey.exe`, `Latham.SpeechDetector.exe`, `Latham.ImageOcr.exe`, and any unpacked `.dll`/`.node` binaries in `resources/app.asar.unpacked/`).
+**Preflight status (resolved in WP 11.8, WP 12.7 & WP 15.2):** `scripts/check-release-signatures.ps1` and `scripts/sign-release.ps1` cover **all 45 targets** per edition (`Latham.exe`, 6 C# helpers, speech `.dll`/`.node`, `resources/native/reasoning/llama-server.exe` + reasoning `.dll`s, and the NSIS installer `.exe`).
 
 ---
 

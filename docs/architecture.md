@@ -3,7 +3,7 @@
 Status (implemented `0.9.0` + Phase 10 preview): fixture, voice/providers, eight-site Chrome/Edge catalog, scoped Notepad, hands-free, thumbnails, reviewed workflows, optional local managed accounts, and the universal Windows computer-use engine.
 See [coverage](phase6.md), [workflows](phase7.md), [managed AI](phase8.md), and [universal desktop](universal-desktop.md).
 
-**Proposed Phase 11 consumer-ready architecture (not yet implemented):** see [Section: Proposed Independent Provider, ASR Sidecar & Model Manager Architecture](#proposed-phase-11-architecture-not-yet-implemented) below, [Model Management](model-management.md), and [Onboarding](onboarding.md).
+**Phase 11–15 consumer-ready architecture (implemented — unsigned preview):** see [Section: Independent Provider, Sidecar & Model Manager Architecture (Phases 11–15)](#independent-provider-sidecar--model-manager-architecture-phases-1115) below, [Model Management](model-management.md), [Onboarding](onboarding.md), and [Phase 12–15 specifications](phase12.md).
 
 ## Phase 9 browser and display scope
 
@@ -225,7 +225,7 @@ merely a pre-existing success label.
 
 ---
 
-## Proposed Phase 11 Architecture (Not Yet Implemented)
+## Independent Provider, Sidecar & Model Manager Architecture (Phases 11–15)
 
 This section specifies how Latham evolves from `0.9.0` into a zero-configuration consumer architecture without breaking existing contracts.
 

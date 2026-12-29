@@ -1,5 +1,15 @@
 # Evaluation and acceptance
 
+## Closure Slice 1 — Live Runtime Wiring & Rebuilt Installers (2026-12-29)
+
+**Status:** `Complete — reviewed` (`fe1537b` on `closure-runtime-wiring-and-docs`).
+
+- **Live runtime wiring:** multilingual deterministic commands (`speechLanguage`) and Windows app profile consequential-action enforcement (`outlook.exe` `Send`/`Delete` -> `computer_consequential_blocked`) wired into `Computer`; `resolveMmprojPath` wired in `index.ts` and `runLocalVisionGrounding()` added in `apps/desktop/src/main/local-vision-pipeline.ts`; opt-in `setup:check-update` IPC + **Updates** panel wired in `Advanced settings` (`PINNED_RELEASE_PUBLIC_KEYS = {}`, zero automatic background checks).
+- **Verification:** `npm run check` passed (**56/56 Vitest files, 574/574 tests**, typecheck, production build).
+- **Rebuilt installers (`node scripts/verify-release-candidate.mjs --allow-unsigned-preview` -> PASS, `licenseBundled: true` on both, `45` signing targets each):**
+  - Standard: `Latham-Setup-0.9.0-x64.exe` — **147,867,515 B**, SHA-256 `c8135c5057a7e10eaa428a8a2bef989b3e4e37c2588024f088f68652636c2245` (`signed: false`).
+  - Offline: `Latham-Offline-Setup-0.9.0-x64.exe` — **495,468,466 B** (`< 600 MB`), SHA-256 `0eee662abde0c1c2ca61b0e8ed22c99e8a6c762ae2ca84143c3caa2be492e554` (`signed: false`).
+
 ## Phase 15.5 — Release Candidate Verification & Clean-VM Certification Runbook (2026-12-29)
 
 **Status:** `Partially verified — reviewed` (branch `phase-15-release-operations`; automated RC verification harness complete, signed clean-VM RC matrix & external signing/key gates open).

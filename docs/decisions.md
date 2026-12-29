@@ -41,15 +41,15 @@ the [roadmap](../roadmap.md) defines sequence.
 | Stop and wake | Separate Windows System.Speech en-US processes; local fixed grammars; no idle cloud audio; detector/mic failure cancels | phase4.md |
 | Speech resources | Two CPU threads by default; preflight installed GGML model; configurable language and vocabulary; no resident ASR server or auto-download | phase4.md |
 | Planned Handy speech upgrade | Superseded/extended by Phase 11 plan: use `transcribe.cpp` (v0.6.0+) + Koffi in a Latham-owned isolated ASR child process, targeting Cohere Transcribe 2 Nano as primary local candidate after Phase 11.2 benchmarks; retain Whisper fallback | Design 6.1.1, model-management.md, handy-upstream-review.md |
-| Local-first consumer speech (Phase 11 planned) | Default consumer experience targets local speech + deterministic commands at $0 recurring cost and zero mandatory API keys or developer runtimes | phase11.md and model-management.md |
-| Independent speech & reasoning (Phase 11 planned) | Decouple `speechProvider` (`cohere_nano`/`whisper_cpp`/`gemini_live`/`managed`) from `reasoningProvider` (`deterministic`/`ollama`/`gemini`/`managed`) with schema v3 migration and zero silent cloud fallback | architecture.md |
-| Cohere Nano adoption criteria (Phase 11 planned) | Conditionally adopt `CohereLabs/cohere-transcribe-2.0-nano` as default local ASR: WP 11.2 measured warm p95 198–275 ms CPU / 40–42 ms Vulkan and exactly 95.0% command intent (Q5_K_M/Q4_K_M), but silence probes hallucinate and names WER is 56.3% — production wiring requires a pre-model energy/VAD gate and homophone-tolerant command grammar; preserve `System.Speech` provisional preview and disclose no custom vocabulary support | model-management.md and evaluation.md |
-| Native ASR runtime selection (Phase 11 planned) | Select `transcribe.cpp` v0.6.0+ isolated sidecar as primary runtime (`CrispASR` backup, `whisper.cpp` legacy fallback, `transformers` excluded from consumer install); verified payload 56.8 MB with Vulkan / ~14 MB CPU-only, not the earlier 2–8 MB estimate | model-management.md |
+| Local-first consumer speech (Phase 11 implemented) | Default consumer experience targets local speech + deterministic commands at $0 recurring cost and zero mandatory API keys or developer runtimes | phase11.md and model-management.md |
+| Independent speech & reasoning (Phase 11–12 implemented) | Decouple `speechProvider` (`cohere_nano`/`whisper_cpp`/`gemini_live`/`managed`) from `reasoningProvider` (`deterministic`/`local_managed`/`ollama`/`gemini`/`managed`) with schema v3 migration and zero silent cloud fallback | architecture.md |
+| Cohere Nano adoption criteria (Phase 11 implemented) | Adopted `CohereLabs/cohere-transcribe-2.0-nano` Q5_K_M as default local ASR with pre-model energy gate (0.002 RMS), homophone-tolerant command grammar, `System.Speech` provisional preview, and disclosed no custom vocabulary support | model-management.md and evaluation.md |
+| Native ASR runtime selection (Phase 11 implemented) | Selected `transcribe.cpp` v0.6.0+ isolated sidecar as primary runtime (`CrispASR` backup, `whisper.cpp` legacy fallback, `transformers` excluded from consumer install); verified payload 56.8 MB with Vulkan / ~14 MB CPU-only | model-management.md |
 | Local speech quantisation (Phase 11 measured) | Q5_K_M default (386 MB, 95.0% intent, 448 MB CPU peak); Q4_K_M fallback for constrained machines (335 MB, 95.0%); Q8_0 not default (528 MB, 93.8% intent) | evaluation.md and distribution.md |
-| Local speech worker boundary (Phase 11 prototype) | Plain Node child process with bounded JSON-line protocol, generation fence, cooperative cancel then hard kill, idle unload, crash containment; never loaded into Electron main and holds no mic/network/OS authority | services/local-speech-worker |
-| Standard & Offline editions (Phase 11 planned) | Single codebase packaged as per-user Windows NSIS installers via `electron-builder`; both bundle native runtime; Standard downloads verified GGUF weights on onboarding, Offline bundles weights; trusted signing remains an explicit $0 blocker | distribution.md and release-operations.md |
-| Automatic component management (Phase 11 planned) | `ModelManager` verifies pinned manifest SHA-256 + byte size before atomic install into `%LOCALAPPDATA%/Latham/`; never downloads executable code during onboarding or from arbitrary URLs | model-management.md and threat-model.md |
-| Consumer onboarding (Phase 11 planned) | Guided light UI wizard (Welcome, Voice Choice, Preparing Engine, Mic Test, Ready + `Open Notepad`, optional Intelligent Control) with zero jargon and explicit consent | onboarding.md |
+| Local speech worker boundary (Phase 11 implemented) | Plain Node child process with bounded JSON-line protocol, generation fence, cooperative cancel then hard kill, idle unload, crash containment; never loaded into Electron main and holds no mic/network/OS authority | services/local-speech-worker |
+| Standard & Offline editions (Phase 11–12 implemented) | Single codebase packaged as per-user Windows NSIS installers via `electron-builder`; both bundle native speech & lightweight `llama.cpp` runtimes plus `LICENSE`; Standard downloads verified GGUF weights on onboarding, Offline bundles ASR weights; trusted signing remains open (`signed: false`) | distribution.md and release-operations.md |
+| Automatic component management (Phase 11–13 implemented) | `ModelManager` verifies pinned manifest SHA-256 + byte size before atomic install into `%LOCALAPPDATA%/Latham/` for ASR, reasoning, and opt-in vision packs; never downloads executable code during onboarding or from arbitrary URLs | model-management.md and threat-model.md |
+| Consumer onboarding (Phase 11–12 implemented) | Guided light UI wizard (Welcome, Voice Choice, Preparing Engine, Mic Test, Ready + `Open Notepad`, active Screen 6 Local Intelligent Control) with zero jargon and explicit consent | onboarding.md |
 | Playback | No assistant TTS output while hands-free is active; no speaker-identity guarantee | phase4.md |
 
 ## Phase 0 provenance and release checkpoint
@@ -59,12 +59,13 @@ The application, fixtures, UI and icon were implemented independently. No
 reference-app code/assets or models are included. Dependency/runtime downloads
 are explicit development setup; generated bundles and test data are not committed.
 
-This checkpoint establishes provenance records, not a new distribution license.
-Latham's source license, contributor terms and installer distribution terms
-remain unselected. Review them before accepting external contributions,
-advertising a licensed public release, distributing a packaged installer, or
-adding third-party/model material. The user's requested source commit/push
-does not imply a choice of license or completion of a legal review.
+Historical Phase 0 context: at that early checkpoint, Latham's distribution
+license and contributor terms had not yet been selected. **Superseded by WP 15.1 (2026-12-29):**
+the owner adopted **Apache-2.0** (`LICENSE`, `package.json`), published
+[CONTRIBUTING.md](../CONTRIBUTING.md), [PRIVACY.md](../PRIVACY.md), and
+[SECURITY.md](../SECURITY.md), selected **SignPath Foundation OSS** (`$0`) for
+future Windows Authenticode signing (`signed: false` until certificate provisioned),
+and deferred optional hosted managed AI (WP 15.6) under the `$0` budget.
 
 The Phase 2 preview's site-task set and local package/recovery mechanics are
 published in [phase2.md](phase2.md). Remaining decisions include proven minimum

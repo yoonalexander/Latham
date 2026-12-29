@@ -252,7 +252,8 @@ Explains clearly: *For multi-step or ambiguous requests (such as "Find the setti
 1. **Basic computer control (Active now)**
    - Works offline for deterministic commands, app launches, scrolling, and uniquely named buttons/fields.
    - Zero extra downloads or keys required.
-2. **Local intelligent control (Future Phase 12 — Preview status)**
+2. **Local intelligent control (Active in WP 12.6 — opt-in via `llama.cpp`)**
+   - Recommends `compact` (`Qwen2.5-1.5B-Instruct`, 8 GB/CPU) or `standard` (`Qwen3-4B`, 16 GB+/Vulkan) locally with transparent size/RAM disclosures and explicit opt-in download/enable controls (`reasoningProvider: "local_managed"`). Manual Ollama configuration remains available in **Advanced settings**.
    - Runs an AI reasoning model on your PC (`Ollama` currently manual in Advanced Settings; automatic local reasoning manager planned in Phase 12).
    - Shows hardware note: `Requires 8 GB+ RAM (16 GB recommended) or compatible GPU.`
    - *Current behavior:* If Ollama + a local model are not installed, explains honestly that automatic local reasoning setup is planned and links to Advanced Settings if the user already runs Ollama.
