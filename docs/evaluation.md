@@ -1,5 +1,18 @@
 # Evaluation and acceptance
 
+## Phase 14.5 — Multilingual Command Grammar Corpus Evidence (2026-12-29)
+
+**Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).
+
+- **Implementation:** Browser-safe `packages/decisions/src/multilingual-grammar.ts` (re-exported from `packages/decisions/src/index.ts` and `apps/desktop/src/renderer/disclosures.ts`), surfaced under Speech language in Advanced Settings (`data-testid="speech-grammar-disclosure"`).
+- **Automated corpus results (`tests/security/multilingual-grammar.test.ts`):**
+  - Enabled command-grammar languages (6): `en`, `es`, `fr`, `de`, `pt`, `it`.
+  - Positive intent corpus (`stop`, `undo`, `scroll`, `open_app`): **42/42 matched (100%)**.
+  - False-trigger & homophone corpus: **0/18 false triggers (0%)**.
+  - Cross-language isolation: **4/4 cross-language inputs rejected** (`null`).
+  - Remaining 8 Cohere Transcribe 2 Nano languages (`el`, `nl`, `pl`, `zh`, `ja`, `ko`, `vi`, `ar`): **8/8 return `null`** with honest `"ASR-only; no silent cloud fallback"` disclosure.
+- **Honest open limit:** Native-speaker phrasing review and physical-microphone multilingual speech acceptance across accents and room noise remain **open hardware/human gates**.
+
 ## Phase 14.4 — Assistive-Technology & Keyboard Audit Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).

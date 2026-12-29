@@ -1,4 +1,5 @@
 import type { ProviderSettings, ReasoningProviderId, SpeechProviderId } from "../../../../packages/contracts/src/setup";
+export { commandGrammarLanguageDisclosure } from "../../../../packages/decisions/src/multilingual-grammar";
 
 export function speechRoute(provider: SpeechProviderId): string {
   switch (provider) {

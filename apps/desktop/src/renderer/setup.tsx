@@ -10,7 +10,7 @@ import { ManagedPanel } from "./managed";
 import { CompatibilityPanel } from "./compatibility";
 import { ComputerPanel, ComputerStart } from "./computer";
 import { OnboardingWizard } from "./onboarding";
-import { providerPrivacy, privacySummaryBanner, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "./disclosures";
+import { providerPrivacy, privacySummaryBanner, commandGrammarLanguageDisclosure, speechProviderLabel, reasoningProviderLabel, speechProviderStatus, reasoningProviderStatus, providerPersistenceMessage } from "./disclosures";
 import { browsers, type BrowserId } from "../../../../packages/contracts/src/compatibility";
 import { workflowActive } from "../../../../packages/contracts/src/workflow";
 declare global { interface Window { setup: SetupBridge } }
@@ -510,6 +510,7 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
         {(draft.speechProvider === "gemini_live" || draft.reasoningProvider === "gemini") && <button className="settings-fit" onClick={() => showPage("Voice", true)}>Manage Gemini key</button>}
         <details><summary>Speech recognition options</summary>
           <label>Speech language<select value={draft.speechLanguage} onChange={event => patch({ speechLanguage: event.target.value })}>{languagesForProvider(draft.speechProvider).map(language => <option key={language} value={language}>{language === "auto" ? "Detect language" : language}</option>)}</select></label>
+          <p className="mini" role="status" data-testid="speech-grammar-disclosure">{commandGrammarLanguageDisclosure(draft.speechLanguage)}</p>
           <label>Vocabulary hints<input value={draft.speechVocabulary} disabled={draft.speechProvider === "cohere_nano"} maxLength={400} onChange={event => patch({ speechVocabulary: event.target.value })} /></label>
           {draft.speechProvider === "cohere_nano" && draft.speechVocabulary.trim() !== "" && (
             <div role="status">

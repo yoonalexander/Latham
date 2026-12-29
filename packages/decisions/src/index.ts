@@ -49,3 +49,11 @@ export {
   type VlmTargetProposal,
   type WindowGeometryBinding
 } from "./vision-grounding";
+
+export {
+  SUPPORTED_COMMAND_GRAMMAR_LANGUAGES,
+  commandGrammarLanguageDisclosure,
+  parseLocalizedCommand,
+  type CommandGrammarLanguage,
+  type LocalizedCommand
+} from "./multilingual-grammar";

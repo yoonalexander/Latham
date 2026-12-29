@@ -1,6 +1,6 @@
 # Phase 14 — Broader Windows App Compatibility & Accessibility
 
-**Status:** `In progress — WP 14.1–14.4 complete — reviewed`
+**Status:** `In progress — WP 14.1–14.5 complete — reviewed`
 **Dependencies:** Phase 10D (native desktop acceptance gates) and Phase 11 (consumer onboarding, independent providers, and local Cohere Nano ASR).
 **Related documents:** [Roadmap](../roadmap.md), [Universal Desktop](universal-desktop.md), [Phase 10D Checklist](../roadmap.md#phase-10d-acceptance-checklist), [Phase 9 Compatibility](phase9.md), [Evaluation](evaluation.md), [Threat Model](threat-model.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -86,7 +86,7 @@ Close persistent Windows focus and UIA discovery reliability gaps (`10D.2`), exp
 - **Known risks:** Rapid live-transcript updates flooding screen-reader speech queues if ARIA live regions are overly verbose.
 
 ### WP 14.5 — Multilingual Command Grammar & Cohere 14-Language Expansion
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-14-compatibility-accessibility`). Added browser-safe `packages/decisions/src/multilingual-grammar.ts` (`SUPPORTED_COMMAND_GRAMMAR_LANGUAGES = ["en", "es", "fr", "de", "pt", "it"]`, `parseLocalizedCommand()`, `commandGrammarLanguageDisclosure()`), wired disclosure into `setup.tsx` (`data-testid="speech-grammar-disclosure"`), and added `tests/security/multilingual-grammar.test.ts` (42/42 positive, 0/18 false triggers, cross-language isolation, 8/8 ASR-only honest disclosures). Native-speaker & physical-mic multilingual verification remains open in `docs/evaluation.md`.
 - **Dependencies:** Phase 11 (Cohere Transcribe 2 Nano local ASR).
 - **Objective:** Expand deterministic local command grammars beyond English across supported Cohere Nano languages with rigorous false-trigger testing and transparent disclosures.
 - **Scope:**
