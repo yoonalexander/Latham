@@ -56,9 +56,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 12.3 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added `apps/desktop/src/main/local-reasoning-worker.ts` (strictly lazy, loopback-only `127.0.0.1` ephemeral port + random 32-byte hex per-launch bearer token, single-flight `warm()`, configurable idle unload, crash containment, zero prompt/token logging, persistent pending-exit-check `releaseForMutation()` and terminal `shutdown()` with `taskkill` fallback). Wired lazily into `apps/desktop/src/main/index.ts` (`ModelManager` `releaseReasoningWorkerForMutation` hook + `before-quit` shutdown). Added `tests/security/local-reasoning-worker-lifecycle.test.ts` and `tests/security/local-reasoning-worker-integration.test.ts`.
 
+- **WP 12.4 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added generation-fenced `cancel()` (`<= 250 ms` engineering budget: 200 ms cooperative wait -> hard kill) in `apps/desktop/src/main/local-reasoning-worker.ts` wired into `stopExecutors()` in `apps/desktop/src/main/index.ts`; added `packages/decisions/src/local-reasoning-grammar.ts` (exported from `packages/decisions/src/index.ts`) with per-snapshot `buildSelectionGrammar()`, strict `parseReasoningDecision()` blocking excluded/consequential/secure effects, deterministic `detectDuplicateLabelAmbiguity()` (addressing WP 12.1's `0/2` duplicate-label finding), and `sanitizeCandidateLabelForPrompt()`. Added `tests/security/local-reasoning-cancellation.test.ts` and `tests/security/local-reasoning-grammar.test.ts`.
+
 ## Next eligible task
 
-**WP 12.4 — Turn-fenced cancellation & GBNF structured output** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 12.5 — `reasoningProvider: "local_managed"` integration** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

@@ -58,6 +58,15 @@ export type ReasoningCompletionResult = {
   elapsedMs: number;
 };
 
+export type ReasoningCancelResult = {
+  reason: string;
+  turnInvalidatedMs: number;
+  cooperativeCancellationMs: number;
+  hardKillInitiationMs: number | null;
+  killed: boolean;
+  rejected: number;
+};
+
 export type ReasoningChildHandle = {
   pid?: number | undefined;
   exitCode: number | null;
@@ -76,6 +85,8 @@ export type LocalReasoningWorkerOptions = {
   healthPollMs?: number;
   exitGraceMs?: number;
   killTimeoutMs?: number;
+  cancelFenceMs?: number;
+  cancelKillReserveMs?: number;
   contextSize?: number;
   threads?: number;
   resolvePaths?: () => Promise<ReasoningPaths>;
@@ -91,6 +102,8 @@ const DEFAULT_HEALTH_TIMEOUT_MS = 60_000;
 const DEFAULT_HEALTH_POLL_MS = 100;
 const DEFAULT_EXIT_GRACE_MS = 500;
 const DEFAULT_KILL_TIMEOUT_MS = 5_000;
+const DEFAULT_CANCEL_FENCE_MS = 250;
+const DEFAULT_CANCEL_KILL_RESERVE_MS = 50;
 const DEFAULT_COMPLETION_TIMEOUT_MS = 30_000;
 const DEFAULT_CONTEXT_SIZE = 2048;
 const DEFAULT_MAX_TOKENS = 192;
@@ -133,6 +146,38 @@ function defaultKillTree(pid: number): Promise<boolean> {
   } catch (error) {
     return Promise.resolve((error as NodeJS.ErrnoException).code === "ESRCH");
   }
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    const reason = signal.reason;
+    return Promise.reject(reason instanceof ReasoningWorkerError ? reason : new ReasoningWorkerError("reasoning_worker_cancelled"));
+  }
+  return new Promise<T>((resolveRace, rejectRace) => {
+    let settled = false;
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      const reason = signal.reason;
+      rejectRace(reason instanceof ReasoningWorkerError ? reason : new ReasoningWorkerError("reasoning_worker_cancelled"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolveRace(value);
+      },
+      error => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        rejectRace(error);
+      }
+    );
+  });
 }
 
 function isExited(child: ReasoningChildHandle): boolean {
@@ -180,6 +225,8 @@ export class LocalReasoningWorker {
   private readonly healthPollMs: number;
   private readonly exitGraceMs: number;
   private readonly killTimeoutMs: number;
+  private readonly cancelFenceMs: number;
+  private readonly cancelKillReserveMs: number;
   private readonly contextSize: number;
   private readonly threads: number;
   private readonly resolvePathsImpl: () => Promise<ReasoningPaths>;
@@ -194,8 +241,10 @@ export class LocalReasoningWorker {
   private warmPromise: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
+  private turnGeneration = 0;
   private disposed = false;
   private readonly activeRequests = new Set<AbortController>();
+  private readonly activeInFlight = new Set<Promise<void>>();
   private readonly pendingExitChecks: PendingExitRecord[] = [];
 
   constructor(options: LocalReasoningWorkerOptions = {}) {
@@ -207,6 +256,8 @@ export class LocalReasoningWorker {
     this.healthPollMs = options.healthPollMs ?? DEFAULT_HEALTH_POLL_MS;
     this.exitGraceMs = options.exitGraceMs ?? DEFAULT_EXIT_GRACE_MS;
     this.killTimeoutMs = options.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS;
+    this.cancelFenceMs = options.cancelFenceMs ?? DEFAULT_CANCEL_FENCE_MS;
+    this.cancelKillReserveMs = options.cancelKillReserveMs ?? DEFAULT_CANCEL_KILL_RESERVE_MS;
     this.contextSize = options.contextSize ?? DEFAULT_CONTEXT_SIZE;
     this.threads = options.threads ?? Math.max(1, Math.min(8, Math.floor(os.cpus().length / 2)));
     this.resolvePathsImpl = options.resolvePaths ?? (() => this.defaultResolvePaths());
@@ -416,7 +467,11 @@ export class LocalReasoningWorker {
     if (this.disposed) throw new ReasoningWorkerError("reasoning_worker_disposed");
     if (request.signal?.aborted) throw new ReasoningWorkerError("reasoning_worker_cancelled");
 
+    const myTurnGeneration = this.turnGeneration;
     await this.warm();
+    if (this.disposed || this.turnGeneration !== myTurnGeneration) {
+      throw new ReasoningWorkerError(this.disposed ? "reasoning_worker_disposed" : "reasoning_worker_cancelled");
+    }
     const instance = this.instance;
     if (!instance || this.state !== "ready" || isExited(instance.child)) {
       throw new ReasoningWorkerError("reasoning_worker_crashed");
@@ -438,7 +493,12 @@ export class LocalReasoningWorker {
     };
     request.signal?.addEventListener("abort", onCallerAbort, { once: true });
 
+    let resolveInFlight!: () => void;
+    const inFlightPromise = new Promise<void>(resolveDone => {
+      resolveInFlight = resolveDone;
+    });
     this.activeRequests.add(controller);
+    this.activeInFlight.add(inFlightPromise);
     this.clearIdleTimer();
     const started = performance.now();
 
@@ -456,7 +516,7 @@ export class LocalReasoningWorker {
         body.grammar = request.grammar;
       }
 
-      const response = await this.fetchImpl(`http://${LOOPBACK_HOST}:${instance.port}/v1/chat/completions`, {
+      const fetchPromise = this.fetchImpl(`http://${LOOPBACK_HOST}:${instance.port}/v1/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -465,14 +525,39 @@ export class LocalReasoningWorker {
         body: JSON.stringify(body),
         signal: controller.signal
       });
+      // Keep the raw transport promise tracked so cancel() only treats the
+      // turn as cooperatively cancelled once the underlying transport settles.
+      let resolveTransport!: () => void;
+      const transportDone = new Promise<void>(resolveDone => {
+        resolveTransport = resolveDone;
+      });
+      this.activeInFlight.delete(inFlightPromise);
+      this.activeInFlight.add(transportDone);
+      fetchPromise.then(
+        () => {
+          this.activeInFlight.delete(transportDone);
+          resolveTransport();
+        },
+        () => {
+          this.activeInFlight.delete(transportDone);
+          resolveTransport();
+        }
+      );
 
-      if (this.disposed || this.generation !== myGeneration) {
+      const response = await raceWithAbort(fetchPromise, controller.signal);
+
+      if (this.disposed || this.generation !== myGeneration || this.turnGeneration !== myTurnGeneration) {
         throw new ReasoningWorkerError(this.disposed ? "reasoning_worker_disposed" : "reasoning_worker_cancelled");
       }
       if (!response.ok) {
         throw new ReasoningWorkerError("reasoning_worker_invalid_response");
       }
-      const data = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+      const data = (await raceWithAbort(response.json(), controller.signal)) as {
+        choices?: Array<{ message?: { content?: unknown } }>;
+      };
+      if (this.disposed || this.generation !== myGeneration || this.turnGeneration !== myTurnGeneration) {
+        throw new ReasoningWorkerError(this.disposed ? "reasoning_worker_disposed" : "reasoning_worker_cancelled");
+      }
       const content = data?.choices?.[0]?.message?.content;
       if (typeof content !== "string") {
         throw new ReasoningWorkerError("reasoning_worker_invalid_response");
@@ -483,6 +568,7 @@ export class LocalReasoningWorker {
       };
     } catch (error) {
       if (error instanceof ReasoningWorkerError) throw error;
+      if (this.turnGeneration !== myTurnGeneration) throw new ReasoningWorkerError("reasoning_worker_cancelled");
       if (timedOut) throw new ReasoningWorkerError("reasoning_worker_timeout");
       if (request.signal?.aborted) throw new ReasoningWorkerError("reasoning_worker_cancelled");
       if (controller.signal.aborted) {
@@ -498,15 +584,87 @@ export class LocalReasoningWorker {
       clearTimeout(timer);
       request.signal?.removeEventListener("abort", onCallerAbort);
       this.activeRequests.delete(controller);
+      this.activeInFlight.delete(inFlightPromise);
+      resolveInFlight();
       if (this.state === "ready" && this.instance === instance && !this.disposed) {
         this.scheduleIdleUnload();
       }
     }
   }
 
+  /** Generation-fenced cancellation meeting the <= 250 ms budget via cooperative
+   * wait followed by hard kill if an in-flight request does not yield. */
+  async cancel(reason = "stop"): Promise<ReasoningCancelResult> {
+    const started = performance.now();
+    this.turnGeneration += 1;
+    const rejected = this.activeRequests.size;
+    const pending = [...this.activeInFlight];
+    this.abortActiveRequests("reasoning_worker_cancelled");
+    const turnInvalidatedMs = Number((performance.now() - started).toFixed(2));
+
+    if (pending.length === 0 && !this.warmPromise) {
+      return {
+        reason,
+        turnInvalidatedMs,
+        cooperativeCancellationMs: turnInvalidatedMs,
+        hardKillInitiationMs: null,
+        killed: false,
+        rejected
+      };
+    }
+
+    const cooperativeBudgetMs = Math.max(1, this.cancelFenceMs - this.cancelKillReserveMs);
+    const settled = await new Promise<boolean>(resolveSettled => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        resolveSettled(false);
+      }, cooperativeBudgetMs);
+      timer.unref?.();
+      Promise.allSettled(pending).then(() => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolveSettled(this.activeInFlight.size === 0 && !this.warmPromise);
+      });
+    });
+
+    const cooperativeCancellationMs = Number((performance.now() - started).toFixed(2));
+    if (settled) {
+      return {
+        reason,
+        turnInvalidatedMs,
+        cooperativeCancellationMs,
+        hardKillInitiationMs: null,
+        killed: false,
+        rejected
+      };
+    }
+
+    const hardKillInitiationMs = Number((performance.now() - started).toFixed(2));
+    this.clearIdleTimer();
+    this.generation += 1;
+    const instance = this.instance;
+    this.instance = null;
+    if (!this.disposed) this.state = "stopped";
+    if (instance) {
+      await this.terminateChild(instance.child);
+    }
+    return {
+      reason,
+      turnInvalidatedMs,
+      cooperativeCancellationMs,
+      hardKillInitiationMs,
+      killed: instance !== null,
+      rejected
+    };
+  }
+
   async unload(options: { terminate?: boolean } = {}): Promise<{ unloaded: boolean; exited: boolean }> {
     this.clearIdleTimer();
     this.generation += 1;
+    this.turnGeneration += 1;
     this.abortActiveRequests("reasoning_worker_cancelled");
 
     const instance = this.instance;
@@ -560,6 +718,7 @@ export class LocalReasoningWorker {
     this.state = "disposed";
     this.clearIdleTimer();
     this.generation += 1;
+    this.turnGeneration += 1;
     this.abortActiveRequests("reasoning_worker_disposed");
     const instance = this.instance;
     this.instance = null;

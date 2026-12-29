@@ -22,3 +22,13 @@ export function select(step: Step, observation: Snapshot): Element | Reason {
   if ("ordinal" in step && step.ordinal !== undefined) return candidates[step.ordinal] ?? "target_missing";
   return candidates.length === 1 ? candidates[0]! : candidates.length === 0 ? "target_missing" : "ambiguous_target";
 }
+
+export {
+  buildSelectionGrammar,
+  detectDuplicateLabelAmbiguity,
+  parseReasoningDecision,
+  sanitizeCandidateLabelForPrompt,
+  type ParsedReasoningDecision,
+  type ParseReasoningResult,
+  type ReasoningCandidate
+} from "./local-reasoning-grammar";

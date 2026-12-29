@@ -240,6 +240,7 @@ async function boot(): Promise<void> {
     // the mutation's cancel("model_mutation") and unload/exit confirmation.
     if (mutationStopping) voice.cancel(false, true, false); else voice.cancel();
     if (!mutationStopping) void localSpeechWorker.cancel("stop").catch(() => {});
+    if (!mutationStopping) void localReasoningWorker.cancel("stop").catch(() => {});
     chrome.pause(); desktop.pause(); if (finalSpeech) speechPreview.final(finalSpeech);
   };
   handsfree = new Handsfree(localDetector(nativeHelper("Latham.SpeechDetector.exe")), {

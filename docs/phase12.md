@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `In progress — WP 12.1–12.3 complete — reviewed`
+**Status:** `In progress — WP 12.1–12.4 complete — reviewed`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -77,7 +77,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 - **Known risks:** Windows Job Object / process-tree edge cases leaving `llama-server` orphaned after abrupt parent crash; antivirus false positives on newly bundled native executables.
 
 ### WP 12.4 — Turn-Fenced Cancellation & GBNF Structured Output
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-12-local-reasoning`). Added generation-fenced `cancel()` (`turnGeneration` fence, `cancelFenceMs - cancelKillReserveMs` cooperative wait defaulting to 200 ms -> hard kill within `<= 250 ms` engineering budget, zero auto-retry/cloud fallback) in `apps/desktop/src/main/local-reasoning-worker.ts`, wired into `stopExecutors()` in `apps/desktop/src/main/index.ts`. Added `packages/decisions/src/local-reasoning-grammar.ts` (exported from `packages/decisions/src/index.ts`) with per-snapshot `buildSelectionGrammar()`, strict `parseReasoningDecision()` blocking excluded/consequential/secure candidates, deterministic `detectDuplicateLabelAmbiguity()`, and `sanitizeCandidateLabelForPrompt()`. Added `tests/security/local-reasoning-cancellation.test.ts` and `tests/security/local-reasoning-grammar.test.ts`.
 - **Dependencies:** `12.3`.
 - **Objective:** Guarantee responsive interruption and strictly bounded, prompt-injection-resistant structured reasoning output.
 - **Scope:**
