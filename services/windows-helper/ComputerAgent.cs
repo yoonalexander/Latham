@@ -36,6 +36,13 @@ static class ComputerAgent {
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    static readonly IntPtr DpiAwarenessPerMonitorV2 = new IntPtr(-4);
+    static void EnablePerMonitorDpiV2() {
+        try { if (SetProcessDpiAwarenessContext(DpiAwarenessPerMonitorV2)) return; }
+        catch (EntryPointNotFoundException) {}
+        SetProcessDPIAware();
+    }
     [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
@@ -270,7 +277,7 @@ static class ComputerAgent {
     }
     [MTAThread] static int Main(string[] args) {
         try {
-            Controller = int.Parse(args[0]); Check(Safe(Process.GetCurrentProcess()), "elevated_helper_denied"); SetProcessDPIAware();
+            Controller = int.Parse(args[0]); Check(Safe(Process.GetCurrentProcess()), "elevated_helper_denied"); EnablePerMonitorDpiV2();
             var parent = new Thread(() => { try { Process.GetProcessById(Controller).WaitForExit(); } catch {} Environment.Exit(1); }); parent.IsBackground = true; parent.Start();
             string line = Console.ReadLine(); Check(line != null && line.Length <= 100000, "invalid_request"); Request = Json.Deserialize<Dictionary<string, object>>(line);
             string kind = S(Request, "kind"); IntPtr hwnd = GetForegroundWindow();

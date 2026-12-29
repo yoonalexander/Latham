@@ -11,6 +11,14 @@ static class ControlKey {
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    static readonly IntPtr DpiAwarenessPerMonitorV2 = new IntPtr(-4);
+    static void EnablePerMonitorDpiV2() {
+        try { if (SetProcessDpiAwarenessContext(DpiAwarenessPerMonitorV2)) return; }
+        catch (EntryPointNotFoundException) {}
+        SetProcessDPIAware();
+    }
     [DllImport("kernel32.dll", CharSet = CharSet.Auto)] static extern IntPtr GetModuleHandle(string name);
     static readonly Hook KeyboardCallback = Keyboard, MouseCallback = Mouse;
     static readonly object Gate = new object();
@@ -57,6 +65,7 @@ static class ControlKey {
     }
     [STAThread] static int Main() {
         try {
+            EnablePerMonitorDpiV2();
             // Require a fresh press if either mouse button is already down at startup.
             Chord.Reconcile(ButtonsDown());
             IntPtr module = GetModuleHandle(Process.GetCurrentProcess().MainModule.ModuleName);

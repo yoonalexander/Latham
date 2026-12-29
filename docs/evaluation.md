@@ -1,5 +1,17 @@
 # Evaluation and acceptance
 
+## Phase 14.3 — Mixed-DPI & Multi-Monitor Grounding Evidence (2026-12-29)
+
+**Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).
+
+- **Host display configuration (measured via `System.Windows.Forms.Screen.AllScreens`):**
+  - `\\.\DISPLAY2` (secondary): `Bounds {X=-1920,Y=-58,Width=1920,Height=1080}`, `WorkingArea {X=-1920,Y=-58,Width=1920,Height=1032}`, 32 bpp (negative virtual-screen origin to the left/above primary).
+  - `\\.\DISPLAY1` (primary): `Bounds {X=0,Y=0,Width=1920,Height=1080}`, `WorkingArea {X=0,Y=0,Width=1920,Height=1032}`, 32 bpp.
+  - Applied Windows DPI: `96` (**100%** on this host; **mixed-DPI hardware is NOT attached**).
+- **Changes:** Added `EnablePerMonitorDpiV2()` (`SetProcessDpiAwarenessContext((IntPtr)(-4))` with `EntryPointNotFoundException` fallback to `SetProcessDPIAware()`) in both `services/windows-helper/ComputerAgent.cs` and `services/windows-helper/ControlKey.cs`; verified `displaysChanged` cancels via `stopAll()` and re-fits the window on `display-added`, `display-removed`, and `display-metrics-changed` in `apps/desktop/src/main/index.ts`.
+- **Automated verification:** `tests/security/mixed-dpi-grounding.test.ts` (3/3 covering Per-Monitor V2 startup, negative coordinates `x: -1920, y: -200` + DPI `1.0`/`1.5`/`2.0` across `vision-grounding.ts` and `vision-redaction.ts`, `stale_dpi`/`stale_rect` rejection, and display hot-plug cancellation).
+- **Honest hardware limit:** Physical mixed-DPI (e.g., 100% + 150%/200% across two monitors) and live monitor hot-plugging remain **unverified on physical hardware**.
+
 ## Phase 14.1 — Focus & UIA Scan Reliability Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).

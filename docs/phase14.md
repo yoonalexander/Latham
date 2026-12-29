@@ -1,6 +1,6 @@
 # Phase 14 — Broader Windows App Compatibility & Accessibility
 
-**Status:** `In progress — WP 14.1–14.2 complete — reviewed`
+**Status:** `In progress — WP 14.1–14.3 complete — reviewed`
 **Dependencies:** Phase 10D (native desktop acceptance gates) and Phase 11 (consumer onboarding, independent providers, and local Cohere Nano ASR).
 **Related documents:** [Roadmap](../roadmap.md), [Universal Desktop](universal-desktop.md), [Phase 10D Checklist](../roadmap.md#phase-10d-acceptance-checklist), [Phase 9 Compatibility](phase9.md), [Evaluation](evaluation.md), [Threat Model](threat-model.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -64,7 +64,7 @@ Close persistent Windows focus and UIA discovery reliability gaps (`10D.2`), exp
 - **Known risks:** Windows app store updates changing UIA automation IDs or control trees; Electron/Chromium apps disabling accessibility trees unless requested.
 
 ### WP 14.3 — Mixed-DPI & Multi-Monitor Grounding (`10D.8`)
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-14-compatibility-accessibility`). Added `EnablePerMonitorDpiV2()` (`SetProcessDpiAwarenessContext((IntPtr)(-4))` with `SetProcessDPIAware()` fallback) to `ComputerAgent.cs` and `ControlKey.cs`; verified `display-added`/`display-removed`/`display-metrics-changed` -> `stopAll()` in `index.ts`; added `tests/security/mixed-dpi-grounding.test.ts` covering negative virtual-screen coords (`x: -1920, y: -200`) and mixed DPI (`1.0`/`1.5`/`2.0`). Recorded exact dual-monitor host config (`DISPLAY2` at `-1920,-58`, `DISPLAY1` at `0,0`, both `96` DPI) in `docs/evaluation.md` — physical mixed-DPI remains honestly unverified.
 - **Dependencies:** `14.1`.
 - **Objective:** Ensure accurate companion positioning and target/coordinate mapping across mixed-DPI and multi-monitor Windows setups.
 - **Scope:**

@@ -80,9 +80,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 14.2 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** added `packages/contracts/src/app-profiles.ts` (`WINDOWS_APP_PROFILES`, `findAppProfile`, `isConsequentialActionBlocked`, `isHardExcludedProcess`), `tests/security/app-profiles.test.ts`, and the **Verified Windows App Profile Catalog (WP 14.2)** matrix in `docs/universal-desktop.md` distinguishing live-verified apps (Notepad, Calculator) from profile-bounded/read-only-draft contracts.
 
+- **WP 14.3 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** upgraded `ComputerAgent.cs` and `ControlKey.cs` to Per-Monitor V2 DPI awareness (`EnablePerMonitorDpiV2()` with `SetProcessDPIAware()` fallback), verified `displaysChanged` -> `stopAll()` in `index.ts`, added `tests/security/mixed-dpi-grounding.test.ts`, and recorded host dual-monitor negative-origin config (`DISPLAY2 -1920,-58`, `DISPLAY1 0,0`, both 100%/96 DPI) in `docs/evaluation.md` (physical mixed-DPI remains open).
+
 ## Next eligible task
 
-**WP 14.3 — Mixed-DPI & Multi-Monitor Grounding (`10D.8`)** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 14.4 — Assistive-Technology (Narrator / NVDA) & Keyboard Audit** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 
