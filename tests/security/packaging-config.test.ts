@@ -52,6 +52,8 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
     expect(script).toContain("resources/app.asar.unpacked/native");
     expect(script).toContain("resources/app/native");
     expect(script).toContain("resources/native/speech");
+    expect(script).toContain("resources/native/reasoning");
+    expect(script).toContain("llama-server.exe");
     expect(script).toContain(".dll");
     expect(script).toContain(".node");
 
@@ -60,6 +62,7 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
     try {
       mkdirSync(join(fixture, "resources/app.asar.unpacked/native"), { recursive: true });
       mkdirSync(join(fixture, "resources/native/speech/runtime"), { recursive: true });
+      mkdirSync(join(fixture, "resources/native/reasoning"), { recursive: true });
       writeFileSync(join(fixture, "Latham.exe"), "unsigned");
       for (const helper of [
         "Latham.NativeHost.exe",
@@ -72,6 +75,8 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
         writeFileSync(join(fixture, "resources/app.asar.unpacked/native", helper), "unsigned");
       }
       writeFileSync(join(fixture, "resources/native/speech/runtime/dummy.dll"), "unsigned");
+      writeFileSync(join(fixture, "resources/native/reasoning/llama-server.exe"), "unsigned");
+      writeFileSync(join(fixture, "resources/native/reasoning/llama.dll"), "unsigned");
 
       let failed = false;
       let output = "";
@@ -102,7 +107,11 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
       "React",
       "transcribe-cpp",
       "koffi",
-      "Cohere Transcribe 2 Nano"
+      "Cohere Transcribe 2 Nano",
+      "llama.cpp",
+      "LLVM OpenMP",
+      "Qwen2.5-1.5B-Instruct",
+      "Qwen3-4B"
     ]) {
       expect(notices).toContain(token);
     }
@@ -130,6 +139,7 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
       stageAppDir: "C:\\stage\\app",
       outputDir: "C:\\out\\standard",
       speechResourcesDir: "C:\\stage\\speech",
+      reasoningResourcesDir: "C:\\stage\\reasoning",
       noticesPath: "C:\\repo\\THIRD-PARTY-NOTICES.txt",
       editionMetadataPath: "C:\\stage\\edition.json",
       nsisIncludePath: "C:\\repo\\scripts\\nsis\\installer.nsh",
@@ -147,6 +157,7 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
     expect(standardConfig.win.artifactName).toBe("Latham-Setup-${version}-x64.exe");
     expect(standardConfig.extraResources.some(item => item.to === "bundled-models")).toBe(false);
     expect(standardConfig.extraResources.some(item => item.to === "native/speech")).toBe(true);
+    expect(standardConfig.extraResources.some(item => item.to === "native/reasoning")).toBe(true);
     expect(standardConfig.extraResources.some(item => item.to === "THIRD-PARTY-NOTICES.txt")).toBe(true);
     expect(standardConfig.extraResources.some(item => item.to === "edition.json")).toBe(true);
 
@@ -157,6 +168,7 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
       stageAppDir: "C:\\stage\\app",
       outputDir: "C:\\out\\offline",
       speechResourcesDir: "C:\\stage\\speech",
+      reasoningResourcesDir: "C:\\stage\\reasoning",
       noticesPath: "C:\\repo\\THIRD-PARTY-NOTICES.txt",
       editionMetadataPath: "C:\\stage\\edition.json",
       nsisIncludePath: "C:\\repo\\scripts\\nsis\\installer.nsh",
@@ -173,6 +185,7 @@ describe("WP 11.8 Standard Edition packaging configuration and security gates", 
       stageAppDir: "C:\\stage\\app",
       outputDir: "C:\\out\\offline",
       speechResourcesDir: "C:\\stage\\speech",
+      reasoningResourcesDir: "C:\\stage\\reasoning",
       noticesPath: "C:\\repo\\THIRD-PARTY-NOTICES.txt",
       editionMetadataPath: "C:\\stage\\edition.json",
       nsisIncludePath: "C:\\repo\\scripts\\nsis\\installer.nsh",

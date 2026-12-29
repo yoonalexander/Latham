@@ -40,6 +40,24 @@ foreach ($binary in $nativeBinaries) {
     $files += $relative
 }
 
+$reasoningRuntimeDir = Join-Path $packageRoot 'resources/native/reasoning'
+if (-not (Test-Path -LiteralPath $reasoningRuntimeDir -PathType Container)) {
+    throw "Release blocked: missing bundled reasoning runtime directory at resources/native/reasoning"
+}
+$reasoningServer = Join-Path $reasoningRuntimeDir 'llama-server.exe'
+if (-not (Test-Path -LiteralPath $reasoningServer -PathType Leaf)) {
+    throw "Release blocked: missing bundled reasoning executable at resources/native/reasoning/llama-server.exe"
+}
+$files += 'resources/native/reasoning/llama-server.exe'
+$reasoningDlls = Get-ChildItem -LiteralPath $reasoningRuntimeDir -Recurse -File | Where-Object { $_.Extension -eq '.dll' }
+if ($reasoningDlls.Count -eq 0) {
+    throw "Release blocked: no native .dll binaries found under resources/native/reasoning"
+}
+foreach ($dll in $reasoningDlls) {
+    $relative = $dll.FullName.Substring($packageRoot.Length + 1).Replace('\', '/')
+    $files += $relative
+}
+
 foreach ($file in $files) {
     $targetPath = Join-Path $packageRoot $file
     if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {

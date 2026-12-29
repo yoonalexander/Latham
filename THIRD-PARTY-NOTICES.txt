@@ -45,6 +45,32 @@ provenance details.
    explicit user consent during onboarding or Settings. In the Offline edition,
    these weights are bundled in application resources.
 
+6. llama.cpp (b13793, commit e7cf044795a45a80a7882f2399a462ab7135e521)
+   License: MIT
+   Source: https://github.com/ggml-org/llama.cpp
+   Bundled as the lightweight isolated local reasoning sidecar
+   (resources/native/reasoning/llama-server.exe and required CPU/Vulkan DLLs).
+   Includes LLVM OpenMP runtime (libomp.dll, LICENSE-LLVM-OpenMP) under
+   Apache-2.0 WITH LLVM-exception.
+
+7. Qwen2.5-1.5B-Instruct (compact tier, opt-in download only — NOT bundled)
+   License: Apache-2.0
+   Upstream model: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
+   Pinned revision: 91cad51170dc346986eccefdc2dd33a9da36ead9
+   Pinned artifact: qwen2.5-1.5b-instruct-q4_k_m.gguf
+   Exact size: 1,117,320,736 bytes
+   SHA-256: 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+   Notice: Never bundled in installers; downloaded only with explicit user consent.
+
+8. Qwen3-4B (standard tier, opt-in download only — NOT bundled)
+   License: Apache-2.0
+   Upstream model: https://huggingface.co/Qwen/Qwen3-4B-GGUF
+   Pinned revision: bc640142c66e1fdd12af0bd68f40445458f3869b
+   Pinned artifact: Qwen3-4B-Q4_K_M.gguf
+   Exact size: 2,497,280,256 bytes
+   SHA-256: 7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
+   Notice: Never bundled in installers; downloaded only with explicit user consent.
+
 -------------------------------------------------------------------------------
 MIT License Summary
 Permission is hereby granted, free of charge, to any person obtaining a copy of

@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `In progress — WP 12.1–12.6 complete — reviewed`
+**Status:** `Complete — reviewed (WP 12.1–12.7 complete on phase-12-local-reasoning; ready for owner review/merge to main)`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -115,7 +115,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 - **Known risks:** Confusing users who expect full reasoning inside the base installer before downloading the optional reasoning pack.
 
 ### WP 12.7 — Packaging & Acceptance
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-12-local-reasoning`). Bundles only the lightweight pinned `llama.cpp` `b13793` Vulkan+CPU runtime under `resources/native/reasoning/` in both Standard (**147,843,430 B**) and Offline (**495,444,425 B**, `< 600 MB`) NSIS installers (`scripts/package-installer.mjs`); zero reasoning `.gguf` weights bundled. Updated `LocalReasoningWorker` packaged path resolution, `THIRD-PARTY-NOTICES.txt`, `docs/dependencies.md`, `scripts/check-release-signatures.ps1`, `tests/security/packaging-config.test.ts`, `docs/distribution.md`, `docs/release-operations.md`, and `docs/evaluation.md`. Verified `npm run verify:phase11` PASS and packaged `llama-server.exe` loopback `401`/`200` GBNF + `0` orphans in both editions.
 - **Dependencies:** `12.6`.
 - **Objective:** Ship the lightweight `llama.cpp` runtime binary in the installer without bloating installer size with multi-GB LLM weights, and verify release integrity.
 - **Scope:**

@@ -189,15 +189,15 @@ Audited **2026-12-28** across `package.json`, `scripts/local-speech-manifest.mjs
 
 ---
 
-## Phase 12.1 Local Reasoning Feasibility Spike Provenance (`.test-artifacts/` ONLY — NOT Bundled)
+## Phase 12 Local Reasoning Runtime & Opt-In Model Provenance
 
-Installed and verified on **2026-12-29** into gitignored `.test-artifacts/local-ai/reasoning/` via `scripts/setup-local-reasoning-runtime.mjs` (`npm run reasoning:setup`). **None of these binaries or GGUF weights are workspace dependencies in `package.json`, committed to git, or bundled in any shipped installer yet** (installer bundling of only the lightweight runtime binary belongs to WP 12.7).
+Starting in WP 12.7 (`scripts/package-installer.mjs`), the lightweight pinned `ggml-org/llama.cpp` `b13793` Vulkan+CPU runtime (`llama-server.exe` + required DLLs + `LICENSE-LLVM-OpenMP`, verified per-file against `scripts/local-reasoning-manifest.mjs`) is **bundled under `resources/native/reasoning/` in both Standard and Offline installers** (adding ~17.0 MB compressed). **Multi-GB reasoning `.gguf` weights are NEVER bundled in either installer** — they remain opt-in user downloads managed by `ModelManager` with explicit consent and SHA-256 verification. Full attributions are shipped in [`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt).
 
-| Component | Pinned version / revision | Declared license | Measured footprint | Verified SHA-256 |
-|---|---|---|---|---|
-| `ggml-org/llama.cpp` Windows x64 CPU archive | tag `b13793`, commit `e7cf044795a45a80a7882f2399a462ab7135e521` | **MIT** | 27,820,144 B zip (23 runtime files extracted) | `e99a7a8c4a5e202fc4e6f50c5aee971fbec8d798e76e8627b721b955b195ed08` |
-| `ggml-org/llama.cpp` Windows x64 Vulkan archive | tag `b13793`, commit `e7cf044795a45a80a7882f2399a462ab7135e521` | **MIT** | 31,223,423 B zip (24 runtime files incl. `ggml-vulkan.dll`) | `28b10b5de1dda70fd482254c165fc43b081ff696482aab792651de31e6ef547d` |
-| `Qwen/Qwen2.5-1.5B-Instruct-GGUF` (`compact` tier) | rev `91cad51170dc346986eccefdc2dd33a9da36ead9` / `qwen2.5-1.5b-instruct-q4_k_m.gguf` | **Apache-2.0** | 1,117,320,736 B | `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` |
-| `Qwen/Qwen3-4B-GGUF` (`standard` tier) | rev `bc640142c66e1fdd12af0bd68f40445458f3869b` / `Qwen3-4B-Q4_K_M.gguf` | **Apache-2.0** | 2,497,280,256 B | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` |
+| Component | Pinned version / revision | Declared license | Measured footprint | Verified SHA-256 | Delivery |
+|---|---|---|---|---|---|
+| `ggml-org/llama.cpp` Windows x64 Vulkan+CPU runtime | tag `b13793`, commit `e7cf044795a45a80a7882f2399a462ab7135e521` | **MIT** | 24 runtime files (60.4 MB extracted; ~17.0 MB compressed delta) | per-file hashes in `scripts/local-reasoning-manifest.mjs` | **Bundled** (`resources/native/reasoning/`) |
+| LLVM OpenMP runtime (`libomp.dll`, `LICENSE-LLVM-OpenMP`) | bundled with `llama.cpp` `b13793` | **Apache-2.0 WITH LLVM-exception** | 856,064 B (`libomp.dll`) | `1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40` | **Bundled** (`resources/native/reasoning/`) |
+| `Qwen/Qwen2.5-1.5B-Instruct-GGUF` (`compact` tier) | rev `91cad51170dc346986eccefdc2dd33a9da36ead9` / `qwen2.5-1.5b-instruct-q4_k_m.gguf` | **Apache-2.0** | 1,117,320,736 B | `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` | Opt-in download only (**NOT bundled**) |
+| `Qwen/Qwen3-4B-GGUF` (`standard` tier) | rev `bc640142c66e1fdd12af0bd68f40445458f3869b` / `Qwen3-4B-Q4_K_M.gguf` | **Apache-2.0** | 2,497,280,256 B | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` | Opt-in download only (**NOT bundled**) |
 
 Note: `Qwen/Qwen2.5-3B-Instruct-GGUF` was explicitly evaluated and **excluded** because Hugging Face metadata declares `license:other` (Qwen Research License) rather than Apache-2.0. Per-file runtime hashes and PE-audited MSVC/Vulkan DLL dependencies are recorded in [`scripts/local-reasoning-manifest.mjs`](../scripts/local-reasoning-manifest.mjs) and tested by `tests/security/local-reasoning-manifest.test.ts`.

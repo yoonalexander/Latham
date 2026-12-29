@@ -36,9 +36,9 @@ compatibility and open platform/hardware/language/accessibility acceptance.
 
 ---
 
-## Phase 11 Consumer Distribution & Zero-Cost Release Blockers (Updated Dec 28, 2026)
+## Phase 11–12 Consumer Distribution & Zero-Cost Release Blockers (Updated Dec 29, 2026)
 
-See [docs/distribution.md](distribution.md) for the Standard (**130,795,015 B** / ~124.7 MiB measured unsigned) and Offline (**478,396,135 B** / ~456.2 MiB measured unsigned) Windows x64 NSIS edition specification. Both installers stay well under the 2 GB NSIS and GitHub Releases per-asset limit.
+See [docs/distribution.md](distribution.md) for the Standard (**147,843,430 B** / ~141.0 MiB measured unsigned) and Offline (**495,444,425 B** / ~472.5 MiB measured unsigned, `< 600 MB` Phase 12 gate) Windows x64 NSIS edition specification. Both installers bundle the lightweight `transcribe.cpp` speech runtime (`resources/native/speech/`) and `llama.cpp` `b13793` reasoning runtime (`resources/native/reasoning/`, verified by `scripts/check-release-signatures.ps1`) and stay well under the 2 GB NSIS and GitHub Releases per-asset limit; multi-GB reasoning `.gguf` weights remain opt-in user downloads.
 
 - **Zero-cost constraint:** Releases use free public infrastructure (GitHub Releases `<= 2 GB/asset`, Hugging Face Hub pinned revisions with validated CDN redirects) and zero paid mandatory services.
 - **Trusted Windows Authenticode signing blocker ($0 constraint):**

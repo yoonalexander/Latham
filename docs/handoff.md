@@ -62,9 +62,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 12.6 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added path-free `reasoningModel` + `reasoningHardware` to `SetupState` (`packages/contracts/src/setup.ts`, `apps/desktop/src/main/index.ts`); scoped `verifyRuntime()`'s runtime-version check to `asr-model` (`apps/desktop/src/main/model-manager.ts`); activated Onboarding Screen 6 "Local intelligent control" card (`apps/desktop/src/renderer/onboarding.tsx`); added `"local_managed"` to General **AI Reasoning** selector and extended **Storage & Model Status** card with voice + reasoning health/install/cancel/repair/remove controls and zero raw paths (`apps/desktop/src/renderer/setup.tsx`). Extended `tests/security/model-ipc.test.ts`, `tests/e2e/settings-privacy.spec.ts`, and `tests/e2e/onboarding.spec.ts`.
 
+- **WP 12.7 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** bundled lightweight pinned `llama.cpp` `b13793` Vulkan+CPU runtime under `resources/native/reasoning/` in both Standard (**147,843,430 B**) and Offline (**495,444,425 B**, `< 600 MB`) NSIS installers (`scripts/package-installer.mjs`; zero reasoning `.gguf` weights bundled). Updated `LocalReasoningWorker` packaged path resolution (`apps/desktop/src/main/local-reasoning-worker.ts`, `index.ts`), `THIRD-PARTY-NOTICES.txt`, `docs/dependencies.md`, `scripts/check-release-signatures.ps1`, `tests/security/packaging-config.test.ts`, `docs/distribution.md`, `docs/release-operations.md`, and `docs/evaluation.md`. Verified `npm run verify:phase11` PASS and packaged `llama-server.exe` loopback `401`/`200` GBNF + `0` orphaned PIDs in both editions.
+
 ## Next eligible task
 
-**WP 12.7 — Packaging & acceptance** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**Phase 12 software implementation complete — ready for owner review and merge of `phase-12-local-reasoning` to `main`** (all WPs `12.1`–`12.7` complete — reviewed; Phase 13 awaits authorization). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

@@ -4,10 +4,40 @@ import { createHash } from "node:crypto";
 import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { models } from "./local-speech-manifest.mjs";
+import { runtimeVariants as reasoningRuntimeVariants } from "./local-reasoning-manifest.mjs";
 
 export const VALID_EDITIONS = Object.freeze(["standard", "offline"]);
 export const PINNED_OFFLINE_MODEL = models.find(model => model.id === "cohere-transcribe-2-nano-q5_k_m");
 if (!PINNED_OFFLINE_MODEL) throw new Error("Pinned Q5_K_M model entry missing from local-speech-manifest.mjs");
+export const PINNED_REASONING_RUNTIME = reasoningRuntimeVariants.find(variant => variant.id === "vulkan");
+if (!PINNED_REASONING_RUNTIME) throw new Error("Pinned Vulkan reasoning runtime missing from local-reasoning-manifest.mjs");
+
+export async function verifyAndStageReasoningRuntime(sourceDir, targetDir, variant = PINNED_REASONING_RUNTIME) {
+  await mkdir(targetDir, { recursive: true });
+  for (const file of variant.files) {
+    const src = join(sourceDir, file.name);
+    let info;
+    try {
+      info = await stat(src);
+    } catch {
+      throw new Error(`reasoning_runtime_missing: ${file.name}`);
+    }
+    if (!info.isFile() || info.size !== file.bytes) {
+      throw new Error(`reasoning_runtime_size_mismatch: ${file.name} (${info.size} != ${file.bytes})`);
+    }
+    const sha256 = await new Promise((resolveHash, rejectHash) => {
+      const hash = createHash("sha256");
+      const stream = createReadStream(src);
+      stream.on("data", chunk => hash.update(chunk));
+      stream.on("error", rejectHash);
+      stream.on("end", () => resolveHash(hash.digest("hex")));
+    });
+    if (sha256 !== file.sha256) {
+      throw new Error(`reasoning_runtime_checksum_mismatch: ${file.name}`);
+    }
+    await cp(src, join(targetDir, file.name));
+  }
+}
 
 export async function verifyBundledModel(modelPath, expected = PINNED_OFFLINE_MODEL) {
   let info;
@@ -57,6 +87,7 @@ export function buildInstallerConfig({
   stageAppDir,
   outputDir,
   speechResourcesDir,
+  reasoningResourcesDir,
   noticesPath,
   editionMetadataPath,
   nsisIncludePath,
@@ -74,6 +105,9 @@ export function buildInstallerConfig({
     { from: noticesPath, to: "THIRD-PARTY-NOTICES.txt" },
     { from: editionMetadataPath, to: "edition.json" }
   ];
+  if (reasoningResourcesDir) {
+    extraResources.push({ from: reasoningResourcesDir, to: "native/reasoning" });
+  }
 
   if (edition === "offline") {
     if (!bundledModelsDir) throw new Error("Offline edition requires bundledModelsDir");
@@ -135,6 +169,7 @@ export async function packageInstaller(edition = parseEdition()) {
   const stageRoot = join(editionRoot, "_stage");
   const stageAppDir = join(stageRoot, "app");
   const stageSpeechDir = join(stageRoot, "speech");
+  const stageReasoningDir = join(stageRoot, "reasoning");
   const stageBundledModelsDir = join(stageRoot, "bundled-models");
   const editionMetadataPath = join(stageRoot, "edition.json");
 
@@ -169,6 +204,10 @@ export async function packageInstaller(edition = parseEdition()) {
     );
   }
 
+  // Verify and stage lightweight pinned llama.cpp Vulkan+CPU runtime (never multi-GB GGUF weights).
+  const sourceReasoningDir = resolve(".test-artifacts/local-ai/reasoning/vulkan");
+  await verifyAndStageReasoningRuntime(sourceReasoningDir, stageReasoningDir, PINNED_REASONING_RUNTIME);
+
   // Write edition metadata.
   await writeFile(editionMetadataPath, JSON.stringify({ edition, version }, null, 2) + "\n");
 
@@ -188,6 +227,7 @@ export async function packageInstaller(edition = parseEdition()) {
     stageAppDir,
     outputDir: editionRoot,
     speechResourcesDir: stageSpeechDir,
+    reasoningResourcesDir: stageReasoningDir,
     noticesPath: resolve("THIRD-PARTY-NOTICES.txt"),
     editionMetadataPath,
     nsisIncludePath: resolve("scripts/nsis/installer.nsh"),

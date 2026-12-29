@@ -77,9 +77,12 @@ export type ReasoningChildHandle = {
 };
 
 export type LocalReasoningWorkerOptions = {
+  packaged?: boolean;
+  resourcesRoot?: string;
   appRoot?: string;
   backend?: "cpu" | "vulkan";
   modelFilename?: string;
+  resolveModelPath?: () => Promise<string | null>;
   idleUnloadMs?: number;
   healthTimeoutMs?: number;
   healthPollMs?: number;
@@ -217,9 +220,12 @@ type ActiveInstance = {
 };
 
 export class LocalReasoningWorker {
+  private readonly packaged: boolean;
+  private readonly resourcesRoot: string | null;
   private readonly appRoot: string;
   private readonly preferredBackend: "cpu" | "vulkan";
   private readonly modelFilename: string;
+  private readonly resolveModelPathImpl: (() => Promise<string | null>) | null;
   private readonly idleUnloadMs: number;
   private readonly healthTimeoutMs: number;
   private readonly healthPollMs: number;
@@ -248,9 +254,12 @@ export class LocalReasoningWorker {
   private readonly pendingExitChecks: PendingExitRecord[] = [];
 
   constructor(options: LocalReasoningWorkerOptions = {}) {
+    this.packaged = options.packaged ?? false;
+    this.resourcesRoot = options.resourcesRoot ?? (this.packaged ? process.resourcesPath : null);
     this.appRoot = options.appRoot ?? process.cwd();
     this.preferredBackend = options.backend ?? "cpu";
     this.modelFilename = options.modelFilename ?? DEFAULT_MODEL_FILENAME;
+    this.resolveModelPathImpl = options.resolveModelPath ?? null;
     this.idleUnloadMs = options.idleUnloadMs ?? DEFAULT_IDLE_UNLOAD_MS;
     this.healthTimeoutMs = options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
     this.healthPollMs = options.healthPollMs ?? DEFAULT_HEALTH_POLL_MS;
@@ -289,11 +298,22 @@ export class LocalReasoningWorker {
   }
 
   private async defaultResolvePaths(): Promise<ReasoningPaths> {
+    if (this.packaged) {
+      if (!this.resourcesRoot) throw new ReasoningWorkerError("reasoning_worker_unavailable");
+      const exePath = join(this.resourcesRoot, "native", "reasoning", "llama-server.exe");
+      const modelPath = this.resolveModelPathImpl ? await this.resolveModelPathImpl() : null;
+      if (!existsSync(exePath) || !modelPath || !existsSync(modelPath)) {
+        throw new ReasoningWorkerError("reasoning_worker_unavailable");
+      }
+      return { exePath, modelPath, backend: this.preferredBackend };
+    }
     const base = resolve(this.appRoot, ".test-artifacts", "local-ai", "reasoning");
     const backend = this.preferredBackend;
     const exePath = join(base, backend, "llama-server.exe");
-    const modelPath = join(base, "models", this.modelFilename);
-    if (!existsSync(exePath) || !existsSync(modelPath)) {
+    const modelPath = this.resolveModelPathImpl
+      ? await this.resolveModelPathImpl()
+      : join(base, "models", this.modelFilename);
+    if (!existsSync(exePath) || !modelPath || !existsSync(modelPath)) {
       throw new ReasoningWorkerError("reasoning_worker_unavailable");
     }
     return { exePath, modelPath, backend };

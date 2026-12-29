@@ -237,7 +237,20 @@ async function boot(): Promise<void> {
   };
   speechPreview = new SpeechPreview(localDetector(nativeHelper("Latham.SpeechDetector.exe"), () => providerStore.settings.speechLanguage), setupSend,
     partial => createLiveSpeech(providerStore.settings, () => providerStore.key(), partial));
-  localReasoningWorker = new LocalReasoningWorker({ appRoot: resolve(__dirname, "..") });
+  localReasoningWorker = new LocalReasoningWorker({
+    packaged: app.isPackaged,
+    ...(app.isPackaged ? { resourcesRoot: process.resourcesPath } : {}),
+    appRoot: resolve(__dirname, ".."),
+    backend: reasoningHardware.vulkanAvailable ? "vulkan" : "cpu",
+    resolveModelPath: async () => {
+      if (!modelManager || !modelManager.storageRoot) return null;
+      const component = modelManager.manifest.components.find(c => c.id === recommendedReasoningId);
+      if (!component) return null;
+      const st = await modelManager.status(recommendedReasoningId);
+      if (st.state !== "installed" || st.source !== "downloaded") return null;
+      return join(modelManager.storageRoot, ...component.installRelativePath.split("/"));
+    }
+  });
   voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker, localReasoningWorker);
   // Every controller referenced by setupState() is constructed before the
   // startup gate is marked ready and before ModelManager.initialize() emits

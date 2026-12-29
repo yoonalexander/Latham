@@ -1,5 +1,35 @@
 # Evaluation and acceptance
 
+## Phase 12.7 — Packaging & Acceptance Evidence (2026-12-29)
+
+**Status:** `Complete — reviewed` (branch `phase-12-local-reasoning`; open external/hardware gates below remain unverified).
+
+Both Standard and Offline Windows x64 NSIS installers now bundle **only** the lightweight pinned `llama.cpp` `b13793` Vulkan+CPU runtime (`llama-server.exe` + 22 DLLs + `LICENSE-LLVM-OpenMP`, verified per-file byte size + SHA-256 against `scripts/local-reasoning-manifest.mjs`) under `resources/native/reasoning/`. **Zero reasoning `.gguf` weights are bundled in either installer**, keeping Offline well under 600 MB (`495.4 MB`).
+
+### Measured installer artifacts (`npm run package:standard`, `npm run package:offline`)
+
+| Edition | Artifact | Measured bytes | Size (MiB / MB) | SHA-256 | Signed |
+|---|---|---:|---:|---|---|
+| Standard | `Latham-Setup-0.9.0-x64.exe` | **147,843,430** | 141.0 MiB / 147.8 MB | `44fd3098dbc34e921e99efbff0a16ecb03e0e9d10127a15b681c5e3b25407e6d` | `false` |
+| Offline | `Latham-Offline-Setup-0.9.0-x64.exe` | **495,444,425** | 472.5 MiB / 495.4 MB (`< 600 MB` gate PASS) | `f510ec1b32988b7ab312eec15f4682630983b5f5256d978551862414e5a97592` | `false` |
+
+### Automated packaged acceptance results
+
+- `npm run verify:phase11`: **PASS** (zero regressions on Phase 11 Standard & Offline packaged acceptance):
+  - Standard `win-unpacked/Latham.exe`: `edition: "standard"`, `model.state: "missing"`, `onboarding.gate: "onboarding"`, `tempAudioFiles: 0`.
+  - Offline `win-unpacked/Latham.exe`: `edition: "offline"`, `model.state: "bundled"`, `model.source: "bundled"`, `reasoningProvider: "deterministic"`, synthetic `open_notepad-zira.wav` → `"Open Notepad."`, `fetchCalls: 0`, `tempAudioFiles: 0`.
+- Packaged `win-unpacked/resources/native/reasoning/llama-server.exe` smoke test (isolated model path, loopback `127.0.0.1` + per-launch 32-byte bearer token, strict GBNF grammar):
+  - Standard: `unauth=401`, `auth=200`, `text={"decision":"abstain"}`, `0` orphaned PIDs.
+  - Offline: `unauth=401`, `auth=200`, `text={"decision":"abstain"}`, `0` orphaned PIDs.
+- Signature preflight (`scripts/check-release-signatures.ps1`): extended to require valid timestamped Authenticode signatures on `resources/native/reasoning/llama-server.exe` and every `.dll` under `resources/native/reasoning/` (fails closed on missing or unsigned files).
+- Third-party notices: `THIRD-PARTY-NOTICES.txt` updated with `llama.cpp` `b13793` (MIT), LLVM OpenMP (`Apache-2.0 WITH LLVM-exception`), `Qwen2.5-1.5B-Instruct` (Apache-2.0, opt-in download only), and `Qwen3-4B` (Apache-2.0, opt-in download only).
+
+### Open external / hardware gates
+
+- Trusted Windows Authenticode signing & SmartScreen reputation (`signed: false` under $0 budget).
+- Clean-VM NSIS install/upgrade/uninstall and air-gapped Offline VM acceptance.
+- Physical 8 GB RAM / CPU-only laptop profiling and integrated-GPU Vulkan compatibility testing.
+
 ## Phase 12.1 — Local Reasoning Feasibility & Benchmark Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (isolated `.test-artifacts/local-ai/reasoning/` spike only; not yet integrated into `ModelManager`, Electron main, or installers).
