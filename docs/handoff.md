@@ -60,9 +60,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 12.5 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added `"local_managed"` to `reasoningProviders` in `packages/contracts/src/setup.ts`; added shared `apps/desktop/src/main/local-managed-reasoning.ts` connecting `LocalReasoningWorker` to WP 12.4's GBNF grammar, deterministic duplicate-label ambiguity gate, and authoritative policy parser; wired into `browser-controller.ts`, `computer.ts`, `voice.ts`, `index.ts`, and `apps/desktop/src/renderer/disclosures.ts`. Preserved `"ollama"`, kept deterministic commands strictly zero-model/zero-network, and verified zero silent cloud fallback (`fetchCalls === 0`). Added `tests/security/local-managed-reasoning.test.ts`.
 
+- **WP 12.6 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** added path-free `reasoningModel` + `reasoningHardware` to `SetupState` (`packages/contracts/src/setup.ts`, `apps/desktop/src/main/index.ts`); scoped `verifyRuntime()`'s runtime-version check to `asr-model` (`apps/desktop/src/main/model-manager.ts`); activated Onboarding Screen 6 "Local intelligent control" card (`apps/desktop/src/renderer/onboarding.tsx`); added `"local_managed"` to General **AI Reasoning** selector and extended **Storage & Model Status** card with voice + reasoning health/install/cancel/repair/remove controls and zero raw paths (`apps/desktop/src/renderer/setup.tsx`). Extended `tests/security/model-ipc.test.ts`, `tests/e2e/settings-privacy.spec.ts`, and `tests/e2e/onboarding.spec.ts`.
+
 ## Next eligible task
 
-**WP 12.6 — Onboarding Screen 6 & Settings UX** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 12.7 — Packaging & acceptance** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

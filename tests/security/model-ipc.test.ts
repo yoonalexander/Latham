@@ -164,4 +164,37 @@ describe("WP 11.5 guarded model IPC surface", () => {
     }
     expect(await invoke(MODEL_IPC_CHANNELS.cancel, "trusted-event")).toEqual({ cancelled: false });
   });
+
+  test("WP 12.6 accepts pinned reasoning component ids and rejects unknown ids with zero path leakage", async () => {
+    const allowedIds = new Set([
+      "qwen2.5-1.5b-instruct-q4_k_m",
+      "qwen3-4b-q4_k_m"
+    ]);
+    const manager = {
+      status: (id: unknown) => {
+        if (typeof id !== "string" || !allowedIds.has(id)) throw new ModelManagerError("model_component_unknown");
+        return { id, state: "missing", expectedBytes: 1_117_320_736 };
+      },
+      install: (id: unknown) => {
+        if (typeof id !== "string" || !allowedIds.has(id)) throw new ModelManagerError("model_component_unknown");
+        return { id, state: "installed", expectedBytes: 1_117_320_736, source: "downloaded" };
+      },
+      repair: (id: unknown) => {
+        if (typeof id !== "string" || !allowedIds.has(id)) throw new ModelManagerError("model_component_unknown");
+        return { id, state: "installed", expectedBytes: 1_117_320_736, source: "downloaded" };
+      },
+      remove: (id: unknown) => {
+        if (typeof id !== "string" || !allowedIds.has(id)) throw new ModelManagerError("model_component_unknown");
+        return { id, state: "missing", expectedBytes: 1_117_320_736 };
+      },
+      cancel: () => ({ cancelled: true })
+    };
+    const { invoke } = harness(manager);
+    for (const id of allowedIds) {
+      const res = await invoke(MODEL_IPC_CHANNELS.status, "trusted-event", id) as Record<string, unknown>;
+      expect(res.id).toBe(id);
+      expect(JSON.stringify(res)).not.toMatch(/[A-Za-z]:\\|AppData|\.gguf/i);
+    }
+    await expect(invoke(MODEL_IPC_CHANNELS.install, "trusted-event", "untrusted-evil-model")).rejects.toThrow("model_component_unknown");
+  });
 });

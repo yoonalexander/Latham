@@ -337,7 +337,7 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 | 12.3 | Isolated `LocalReasoningWorker` sidecar (loopback + bearer token or stdio JSON-RPC, idle unload, zero orphaned PIDs) | Complete — reviewed |
 | 12.4 | Turn-fenced cancellation (`<= 250 ms` budget -> hard kill) & strict GBNF structured output + prompt-injection resistance | Complete — reviewed |
 | 12.5 | `reasoningProvider: "local_managed"` integration (`computer.ts`, `browser-controller.ts`, preserve `"ollama"`, zero silent cloud fallback) | Complete — reviewed |
-| 12.6 | Onboarding Screen 6 & Settings UX (activate "Local intelligent control" card, live privacy banner, Model Storage, zero raw paths) | Not started |
+| 12.6 | Onboarding Screen 6 & Settings UX (activate "Local intelligent control" card, live privacy banner, Model Storage, zero raw paths) | Complete — reviewed |
 | 12.7 | Packaging & acceptance (bundle lightweight runtime only so Offline stays `< 600 MB`; notices & `check-release-signatures.ps1`) | Not started |
 
 **Gate:** a user can opt into local managed reasoning without Ollama or API keys; deterministic commands remain zero-model/zero-network; Stop cancels active generation within budget with zero post-Stop actions; missing/failed local reasoning never silently falls back to cloud (`fetchCalls === 0`); Offline installer stays `< 600 MB`.

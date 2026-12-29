@@ -17,7 +17,8 @@ import { inspectLocalModel } from "../../../../packages/speech/src/providers";
 import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
 import { LocalReasoningWorker } from "./local-reasoning-worker";
 import { selectWithLocalManagedReasoning } from "./local-managed-reasoning";
-import { ModelManager, ModelManagerError } from "./model-manager";
+import { detectReasoningHardware, ModelManager, ModelManagerError } from "./model-manager";
+import { REASONING_MODEL_COMPONENT_IDS } from "../../../../packages/contracts/src/models";
 import { registerModelIpc } from "./model-ipc";
 import { ChromeBridge, extensionId } from "./native-bridge";
 import { installHost, launchBrowser, browserPath } from "./host-install";
@@ -97,6 +98,26 @@ async function boot(): Promise<void> {
   let localReasoningWorker: LocalReasoningWorker;
   let modelManager: ModelManager | null = null;
   let initialModelStatus: ModelStatus | null = null;
+  const reasoningHardwareInfo = detectReasoningHardware();
+  const reasoningHardware = {
+    totalRamMb: reasoningHardwareInfo.totalRamMb,
+    vulkanAvailable: reasoningHardwareInfo.vulkanAvailable,
+    tier: reasoningHardwareInfo.recommendation.tier,
+    componentId: reasoningHardwareInfo.recommendation.componentId,
+    reason: reasoningHardwareInfo.recommendation.reason
+  };
+  const recommendedReasoningId = reasoningHardware.componentId ?? REASONING_MODEL_COMPONENT_IDS.compact;
+  const setupReasoningModelStatus = (): ModelStatus => {
+    const base = modelManager?.currentStatus(recommendedReasoningId) ?? {
+      id: recommendedReasoningId,
+      state: "missing" as const,
+      expectedBytes: recommendedReasoningId === REASONING_MODEL_COMPONENT_IDS.standard ? 2_497_280_256 : 1_117_320_736
+    };
+    if (reasoningHardware.tier === "unsupported") {
+      return { ...base, state: "unsupported", error: "model_unsupported_hardware" };
+    }
+    return base;
+  };
   // Controllers referenced by setupState() are constructed before this gate is
   // marked ready; callbacks fired during ModelManager.initialize() cannot touch
   // uninitialized controllers. See StartupGate.
@@ -197,7 +218,7 @@ async function boot(): Promise<void> {
   };
   const setupState = (): SetupState => {
     if (!startupGate.ready) throw new Error("controllers_not_ready");
-    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), onboarding: onboardingStore.state(onboardingInputs()), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
+    return { speechPreview: { ...speechPreview.state }, computer: computer.state, providerSettingsLocked: providerStore.locked, providerSettingsPersistenceError: providerStore.persistenceError, providerSettingsNotice: providerStore.migrationNotice, browser: providerStore.browser, browserChoices: (Object.keys(browsers) as BrowserId[]).map(id => ({ id, label: browsers[id], installed: !!browserPath(id) })), evaluation: { trials: evaluation.trials, locked: evaluation.locked }, managed: { ...managed.state }, canImportEnvironmentKey: !app.isPackaged, canInsertTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === browser.bindingId, canInsertDesktopTranscript: !!voice.transcript && !!utteranceBinding && utteranceBinding === desktop.bindingId, desktop: desktop.state, handsfree: handsfree.state, visual: visual.state, workflow: workflow.state, shortcuts: shortcuts.list, shortcutStorageAvailable: shortcuts.available, shortcutStorageLocked: shortcuts.locked, localModel: voice.localModel, model: setupModelStatus(modelManager, initialModelStatus), reasoningModel: setupReasoningModelStatus(), reasoningHardware, onboarding: onboardingStore.state(onboardingInputs()), settings: { ...providerStore.settings }, keyStored: providerStore.keyStored, vaultAvailable: providerStore.available, voice: voice.status, transcript: voice.transcript, error: voice.error, notice: voice.notice, chromeConnected: chrome.connected, chromeActive: chrome.active, chromeFenceConfirmed: chrome.fenceConfirmed, chromeNeedsReview: chrome.needsReview, chromeResult: chrome.result, sites: chrome.siteState, extensionId, page: browser.state };
   };
   const setupSend = (): void => {
     if (quitting) return;
@@ -324,6 +345,7 @@ async function boot(): Promise<void> {
   // in SetupState and is emitted explicitly once initialization finishes.
   startupGate.markReady();
   initialModelStatus = await modelManager.initialize();
+  await modelManager.status(recommendedReasoningId).catch(() => null);
   // Explicit startup legacy migration only; ordinary SetupState reads stay
   // side-effect free and never persist or complete onboarding on their own.
   onboardingStore.refreshLegacy(onboardingInputs());

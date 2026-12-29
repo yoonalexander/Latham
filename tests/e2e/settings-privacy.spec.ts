@@ -49,6 +49,14 @@ test("live privacy banner, General AI Reasoning, Storage card, and Advanced cont
     await expect(banner).toContainText("Hybrid · Speech audio stays on your PC. Final text and active window labels go to Google Gemini.");
     await expect(reasoningCard).toContainText("Speech audio stays on your PC, while final transcripts and permitted active window labels are sent to Google Gemini");
 
+    // Switch AI Reasoning to Local AI (Managed) from General.
+    await reasoningCard.getByLabel("AI reasoning mode", { exact: true }).selectOption("local_managed");
+    await expect(banner).toContainText("100% On-Device · Audio and window context stay on your PC.");
+    const reasoningState = await page.evaluate(() => window.setup.state().then(s => s.reasoningModel.state));
+    if (reasoningState !== "installed" && reasoningState !== "bundled") {
+      await expect(reasoningCard).toContainText("Nothing falls back to the cloud.");
+    }
+
     // Switch AI Reasoning to Local Ollama from General.
     await reasoningCard.getByLabel("AI reasoning mode", { exact: true }).selectOption("ollama");
     await expect(banner).toContainText("100% On-Device · Audio and window context stay on your PC.");
@@ -66,10 +74,15 @@ test("live privacy banner, General AI Reasoning, Storage card, and Advanced cont
     await expect(storageCard).toBeVisible();
     const storageText = await storageCard.innerText();
     expect(storageText).toContain("On-device voice:");
+    expect(storageText).toContain("On-device reasoning (");
     expect(storageText).not.toMatch(/[A-Za-z]:\\|AppData|\.gguf/i);
 
     await storageCard.getByRole("button", { name: "Check health", exact: true }).click();
     await expect(page.getByTestId("model-storage-notice")).toHaveText("Model health checked.");
+    await expect(page.getByTestId("model-storage-error")).toHaveCount(0);
+
+    await storageCard.getByRole("button", { name: "Check reasoning health", exact: true }).click();
+    await expect(page.getByTestId("model-storage-notice")).toHaveText("Reasoning model health checked.");
     await expect(page.getByTestId("model-storage-error")).toHaveCount(0);
 
     // Switch to Advanced settings: live privacy banner stays visible and power-user Whisper/Ollama controls remain intact.

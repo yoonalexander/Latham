@@ -47,6 +47,13 @@ export const providerDefaults: ProviderSettings = { mode: "local", speechProvide
 export type Candidate = { id: string; label: string; role: string };
 export type Selection = { candidateId: string | null };
 export type ChromeCommand = { kind: "new_tab" | "next_tab" | "previous_tab" | "back" | "forward" } | { kind: "navigate"; url: string };
+export type ReasoningHardwareState = {
+  totalRamMb: number;
+  vulkanAvailable: boolean;
+  tier: "compact" | "standard" | "unsupported";
+  componentId: string | null;
+  reason: string;
+};
 export type SetupState = {
   speechPreview: SpeechPreviewState;
   computer: ComputerState;
@@ -69,6 +76,8 @@ export type SetupState = {
   shortcutStorageLocked: boolean;
   localModel: string;
   model: ModelStatus;
+  reasoningModel: ModelStatus;
+  reasoningHardware: ReasoningHardwareState;
   onboarding: OnboardingState;
   settings: ProviderSettings; keyStored: boolean; vaultAvailable: boolean;
   voice: "idle" | "recording" | "transcribing" | "testing"; transcript: string; error: string; notice: string;

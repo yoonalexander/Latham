@@ -358,3 +358,43 @@ test("onboarding wizard fits 680x520 viewport at 100% and 150% zoom with zero ho
     await app.close();
   }
 });
+
+test("WP 12.6 Screen 6 activates Local intelligent control card with tier/size disclosure and opt-in button", async () => {
+  mkdirSync(".test-artifacts", { recursive: true });
+  const directory = mkdtempSync(resolve(".test-artifacts/onboarding-screen6-"));
+  writeAgreement(directory, true);
+  writeFileSync(
+    join(directory, "onboarding.json"),
+    JSON.stringify({
+      version: 1,
+      status: "in_progress",
+      step: "intelligent-control",
+      outcome: null,
+      consent: { agreementAcknowledged: true }
+    })
+  );
+
+  const app = await _electron.launch({
+    args: [resolve("dist/main.cjs"), "--latham-test"],
+    env: launchEnv(directory)
+  });
+
+  try {
+    await expect.poll(() => app.context().pages().some(p => p.url() === "latham://app/index.html")).toBe(true);
+    const page = app.context().pages().find(p => p.url() === "latham://app/index.html")!;
+    await page.evaluate(() => window.setup.onboardingProgress("intelligent-control"));
+
+    await expect(page.getByRole("heading", { name: "Add intelligent computer control (optional)", exact: true })).toBeVisible();
+    const card = page.getByTestId("onboarding-local-reasoning-card");
+    await expect(card).toBeVisible();
+    const text = await card.innerText();
+    expect(text).toContain("Local intelligent control");
+    expect(text).not.toContain("Future");
+    expect(text).toMatch(/GB|MB/);
+    expect(text).toMatch(/RAM detected/i);
+    expect(text).not.toMatch(/[A-Za-z]:\\|AppData|\.gguf/i);
+    await expect(card.getByRole("button", { name: /Download local reasoning model|Enable Local AI|Local AI \(Managed\) enabled|Requires at least 6 GB RAM/ })).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});

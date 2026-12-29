@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `In progress — WP 12.1–12.5 complete — reviewed`
+**Status:** `In progress — WP 12.1–12.6 complete — reviewed`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -102,7 +102,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 - **Known risks:** Subtle regressions in existing `SetupState` serialization or Playwright selectors across Phases 0–11.
 
 ### WP 12.6 — Onboarding Screen 6 & Settings UX
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-12-local-reasoning`). Added safe, path-free `reasoningModel` and `reasoningHardware` to `SetupState` (`packages/contracts/src/setup.ts`, `apps/desktop/src/main/index.ts`), scoped `verifyRuntime()`'s runtime-version check to `asr-model` (`apps/desktop/src/main/model-manager.ts`), activated Onboarding Screen 6 "Local intelligent control" card (`apps/desktop/src/renderer/onboarding.tsx`) with tier badge, size/RAM disclosure, progress/cancel, and opt-in download/enable controls, added `"local_managed"` to General **AI Reasoning** selector and extended **Storage & Model Status** card with voice + reasoning controls and zero raw paths (`apps/desktop/src/renderer/setup.tsx`). Extended `tests/security/model-ipc.test.ts`, `tests/e2e/settings-privacy.spec.ts`, and `tests/e2e/onboarding.spec.ts`.
 - **Dependencies:** `12.5`.
 - **Objective:** Surface local managed reasoning cleanly in onboarding and Settings with transparent resource disclosures and zero raw filesystem paths.
 - **Scope:**

@@ -1282,7 +1282,7 @@ export class ModelManager {
         runtime.version !== `${transcribePkg.name}-${transcribePkg.version}`) {
       throw new ModelManagerError("model_runtime_incompatible");
     }
-    if (this.manifest.components.some(component => component.requiredRuntimeVersion !== runtime.version)) {
+    if (this.manifest.components.some(component => component.type === "asr-model" && component.requiredRuntimeVersion !== runtime.version)) {
       throw new ModelManagerError("model_runtime_incompatible");
     }
     const stamp = stats.join("|");

@@ -563,11 +563,62 @@ export function OnboardingWizard({ state, onOpenSettings }: Props) {
           <p>Works offline for deterministic commands, app launches, scrolling, and uniquely named buttons or fields.</p>
           <p className="mini">Zero extra downloads or keys required.</p>
         </section>
-        <section className="wizard-card" aria-label="Local intelligent control">
-          <h3>Local intelligent control <span className="badge">Future</span></h3>
-          <p>Runs an AI reasoning model on your PC. Automatic local reasoning setup is planned for a future update; Ollama can be configured manually in Advanced settings.</p>
-          <p className="mini">Requires 8 GB+ RAM (16 GB recommended) or a compatible GPU.</p>
-          <button disabled={onboardingDisabled} onClick={() => onOpenSettings("Advanced settings")}>Open Advanced settings</button>
+        <section className="wizard-card" aria-label="Local intelligent control" data-testid="onboarding-local-reasoning-card">
+          <h3>
+            Local intelligent control{" "}
+            <span className="badge">
+              {state.reasoningHardware.tier === "unsupported"
+                ? "Unavailable"
+                : state.reasoningHardware.tier === "standard"
+                  ? "Standard · Vulkan"
+                  : "Compact · CPU"}
+            </span>
+          </h3>
+          <p>Runs Latham&apos;s managed AI reasoning model on your PC with zero cloud fallback.</p>
+          <p className="mini">
+            Recommended pack: {Math.round(state.reasoningModel.expectedBytes / 1_000_000) >= 1000
+              ? `${(state.reasoningModel.expectedBytes / 1_000_000_000).toFixed(1)} GB`
+              : `${Math.round(state.reasoningModel.expectedBytes / 1_000_000)} MB`}{" "}
+            download · {Math.round(state.reasoningHardware.totalRamMb / 1024)} GB RAM detected
+            {state.reasoningHardware.vulkanAvailable ? " · Vulkan available" : " · CPU mode"}.
+          </p>
+          {state.reasoningModel.state === "downloading" && (
+            <div className="setup-buttons">
+              <progress
+                aria-label="Local reasoning model download progress"
+                value={state.reasoningModel.progress?.receivedBytes ?? 0}
+                max={state.reasoningModel.progress?.totalBytes || state.reasoningModel.expectedBytes}
+              />
+              <button disabled={onboardingDisabled} onClick={() => void window.setup.modelCancel()}>Cancel</button>
+            </div>
+          )}
+          {state.reasoningHardware.tier === "unsupported" ? (
+            <button disabled>Requires at least 6 GB RAM</button>
+          ) : state.reasoningModel.state === "installed" || state.reasoningModel.state === "bundled" ? (
+            <button
+              className={state.settings.reasoningProvider === "local_managed" ? "" : "primary"}
+              disabled={onboardingDisabled || state.settings.reasoningProvider === "local_managed"}
+              onClick={() => void window.setup.save({ ...state.settings, reasoningProvider: "local_managed" })}
+            >
+              {state.settings.reasoningProvider === "local_managed" ? "Local AI (Managed) enabled" : "Enable Local AI (Managed)"}
+            </button>
+          ) : state.reasoningModel.state === "corrupt" || state.reasoningModel.state === "failed" ? (
+            <button
+              className="primary"
+              disabled={onboardingDisabled}
+              onClick={() => void window.setup.modelRepair(state.reasoningModel.id)}
+            >
+              Repair local reasoning model
+            </button>
+          ) : (
+            <button
+              className="primary"
+              disabled={onboardingDisabled || state.reasoningModel.state === "downloading"}
+              onClick={() => void window.setup.modelInstall(state.reasoningModel.id)}
+            >
+              Download local reasoning model
+            </button>
+          )}
         </section>
         <section className="wizard-card" aria-label="Cloud intelligent control">
           <h3>Cloud intelligent control (Google Gemini)</h3>

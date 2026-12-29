@@ -282,10 +282,30 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
           onChange={event => saveReasoning(event.target.value as ReasoningProviderId)}
         >
           <option value="deterministic">Basic commands only (offline)</option>
+          <option value="local_managed">Local AI (Managed · on-device)</option>
           <option value="gemini">Cloud reasoning (Gemini)</option>
           <option value="ollama">Local reasoning (Ollama / Advanced)</option>
           {state.settings.reasoningProvider === "managed" && <option value="managed">Managed reasoning preview</option>}
         </select>
+        {state.settings.reasoningProvider === "local_managed" && state.reasoningModel.state !== "installed" && state.reasoningModel.state !== "bundled" && (
+          <>
+            <p className="mini" role="status">
+              Local AI reasoning model is not yet installed ({state.reasoningHardware.tier === "standard" ? "Standard" : "Compact"} tier,{" "}
+              {Math.round(state.reasoningModel.expectedBytes / 1_000_000) >= 1000
+                ? `${(state.reasoningModel.expectedBytes / 1_000_000_000).toFixed(1)} GB`
+                : `${Math.round(state.reasoningModel.expectedBytes / 1_000_000)} MB`}). Nothing falls back to the cloud.
+            </p>
+            {state.reasoningHardware.tier !== "unsupported" && (
+              <button
+                className="settings-fit"
+                disabled={modelActionBusy || manualBusy || state.reasoningModel.state === "downloading"}
+                onClick={() => runModelAction(() => window.setup.modelInstall(state.reasoningModel.id), "Reasoning model downloaded and verified.")}
+              >
+                Download local reasoning model
+              </button>
+            )}
+          </>
+        )}
         {localSpeechActive && state.settings.reasoningProvider === "gemini" && (
           <p className="mini" role="status">Speech audio stays on your PC, while final transcripts and permitted active window labels are sent to Google Gemini for reasoning.</p>
         )}
@@ -299,7 +319,23 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
       <section className="settings-card general-card" aria-label="Storage and model status" data-testid="model-storage-card">
         <h3>Storage &amp; Model Status</h3>
         <p role="status" data-testid="model-storage-summary">{modelStorageSummary(state.model)}</p>
-        <p className="mini">On-device speech models are verified by SHA-256 and stored locally on this PC.</p>
+        <p role="status" data-testid="reasoning-storage-summary">
+          On-device reasoning ({state.reasoningHardware.tier === "unsupported" ? "Unavailable" : state.reasoningHardware.tier === "standard" ? "Standard · Vulkan" : "Compact · CPU"}):{" "}
+          {state.reasoningModel.state === "installed" || state.reasoningModel.state === "bundled"
+            ? "Ready"
+            : state.reasoningModel.state === "downloading"
+              ? "Downloading…"
+              : state.reasoningModel.state === "unsupported"
+                ? "Requires 6 GB+ RAM"
+                : state.reasoningModel.state === "corrupt" || state.reasoningModel.state === "failed"
+                  ? "Needs repair"
+                  : "Not downloaded"}{" "}
+          ·{" "}
+          {Math.round(state.reasoningModel.expectedBytes / 1_000_000) >= 1000
+            ? `${(state.reasoningModel.expectedBytes / 1_000_000_000).toFixed(1)} GB`
+            : `${Math.round(state.reasoningModel.expectedBytes / 1_000_000)} MB`}
+        </p>
+        <p className="mini">On-device voice and reasoning models are verified by SHA-256 and stored locally on this PC.</p>
         {modelActionNotice && <p className="mini" role="status" data-testid="model-storage-notice">{modelActionNotice}</p>}
         {modelActionFailure && <p className="error" role="alert" data-testid="model-storage-error">{modelActionFailure}</p>}
         <div className="setup-buttons">
@@ -314,6 +350,23 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
             <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelRemove(MANAGED_MODEL_COMPONENT_ID), "Downloaded voice model removed.")}>Remove downloaded model</button>
           )}
         </div>
+        {state.reasoningHardware.tier !== "unsupported" && (
+          <div className="setup-buttons">
+            <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelStatus(state.reasoningModel.id), "Reasoning model health checked.")}>Check reasoning health</button>
+            {state.reasoningModel.state === "missing" && (
+              <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelInstall(state.reasoningModel.id), "Reasoning model downloaded and verified.")}>Download reasoning model</button>
+            )}
+            {state.reasoningModel.state === "downloading" && (
+              <button disabled={manualBusy} onClick={() => void window.setup.modelCancel()}>Cancel reasoning download</button>
+            )}
+            {(state.reasoningModel.state === "failed" || state.reasoningModel.state === "corrupt") && (
+              <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelRepair(state.reasoningModel.id), "Reasoning model repaired and verified.")}>Repair reasoning model</button>
+            )}
+            {state.reasoningModel.state === "installed" && (
+              <button disabled={modelActionBusy || manualBusy} onClick={() => runModelAction(() => window.setup.modelRemove(state.reasoningModel.id), "Downloaded reasoning model removed.")}>Remove reasoning model</button>
+            )}
+          </div>
+        )}
       </section>
     </div>
 
