@@ -981,3 +981,50 @@ input[type=range] {
     display: none;
   }
 }
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+  button,
+  select,
+  input,
+  textarea {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+  .settings-card,
+  .privacy-banner,
+  .onboarding-wizard,
+  .wizard-choice,
+  .onboarding-agreement,
+  .onboarding-gate-banner {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid CanvasText;
+    forced-color-adjust: auto;
+  }
+  .settings-rail button[aria-current="page"],
+  .wizard-choice-selected,
+  button.primary {
+    background: Highlight;
+    color: HighlightText;
+    border: 2px solid Highlight;
+  }
+  .privacy-banner-local,
+  .privacy-banner-hybrid,
+  .privacy-banner-cloud {
+    border-left: 4px solid CanvasText;
+  }
+  progress,
+  meter,
+  .wizard-progress-bar {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+  .wizard-progress-fill {
+    background: Highlight;
+  }
+}

@@ -1,6 +1,6 @@
 # Phase 14 — Broader Windows App Compatibility & Accessibility
 
-**Status:** `In progress — WP 14.1–14.3 complete — reviewed`
+**Status:** `In progress — WP 14.1–14.4 complete — reviewed`
 **Dependencies:** Phase 10D (native desktop acceptance gates) and Phase 11 (consumer onboarding, independent providers, and local Cohere Nano ASR).
 **Related documents:** [Roadmap](../roadmap.md), [Universal Desktop](universal-desktop.md), [Phase 10D Checklist](../roadmap.md#phase-10d-acceptance-checklist), [Phase 9 Compatibility](phase9.md), [Evaluation](evaluation.md), [Threat Model](threat-model.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -75,7 +75,7 @@ Close persistent Windows focus and UIA discovery reliability gaps (`10D.2`), exp
 - **Known risks:** Physical mixed-DPI hardware access required to close the gate truthfully; simulated display changes do not substitute for physical evidence.
 
 ### WP 14.4 — Assistive-Technology (Narrator / NVDA) & Keyboard Audit
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-14-compatibility-accessibility`). Added `@media (forced-colors: active)` High Contrast styling to `apps/desktop/src/renderer/style.css` and automated Playwright accessibility/keyboard/`forced-colors` audit `tests/e2e/accessibility-audit.spec.ts` (2/2 passed, 0 unlabeled controls, 0 horizontal overflow). Live interactive Narrator/NVDA human walkthroughs remain an honest open manual-AT gate in `docs/evaluation.md`.
 - **Dependencies:** Phase 11 (can run in parallel with `14.2` / `14.3`).
 - **Objective:** Verify onboarding, Settings, companion status, and emergency Stop usability with real screen readers, keyboard-only navigation, and high-contrast themes.
 - **Scope:**

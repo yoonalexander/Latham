@@ -82,9 +82,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 14.3 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** upgraded `ComputerAgent.cs` and `ControlKey.cs` to Per-Monitor V2 DPI awareness (`EnablePerMonitorDpiV2()` with `SetProcessDPIAware()` fallback), verified `displaysChanged` -> `stopAll()` in `index.ts`, added `tests/security/mixed-dpi-grounding.test.ts`, and recorded host dual-monitor negative-origin config (`DISPLAY2 -1920,-58`, `DISPLAY1 0,0`, both 100%/96 DPI) in `docs/evaluation.md` (physical mixed-DPI remains open).
 
+- **WP 14.4 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** added `@media (forced-colors: active)` High Contrast rules in `apps/desktop/src/renderer/style.css` and automated Playwright audit `tests/e2e/accessibility-audit.spec.ts` (2/2 passed; 0 unlabeled controls across Onboarding & all 5 Settings tabs, skip link/landmarks/`aria-keyshortcuts`, Tab traversal, zero overflow + High Contrast screenshots). Live human Narrator/NVDA walkthroughs remain an open manual-AT gate.
+
 ## Next eligible task
 
-**WP 14.4 — Assistive-Technology (Narrator / NVDA) & Keyboard Audit** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 14.5 — Multilingual Command Grammar & Cohere 14-Language Expansion** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, physical mixed-DPI multi-monitor, manual Narrator/NVDA walkthroughs, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

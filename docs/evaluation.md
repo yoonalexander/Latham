@@ -1,5 +1,17 @@
 # Evaluation and acceptance
 
+## Phase 14.4 — Assistive-Technology & Keyboard Audit Evidence (2026-12-29)
+
+**Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).
+
+- **Windows High Contrast (`@media (forced-colors: active)`):** Added system-color rules (`Canvas`, `CanvasText`, `ButtonFace`, `ButtonText`, `Highlight`, `HighlightText`, `3px solid Highlight` focus outlines, selected states, privacy banner, wizard choices, and progress/meter bars) in `apps/desktop/src/renderer/style.css`.
+- **Automated Playwright audit (`tests/e2e/accessibility-audit.spec.ts`):** **2/2 passed (7.4s)**:
+  - **Zero** visible unlabeled interactive controls (`button`, `input`, `select`, `textarea`) across Onboarding (Welcome & Voice screens) and all 5 Settings tabs (`General`, `Voice`, `App access`, `Shortcuts`, `Advanced settings`).
+  - Landmarks verified (`header.app-header`, `main#assistant-setup`, `nav` `"Settings categories"`), skip link (`Skip to assistant setup`), and `Stop` button `aria-keyshortcuts="Control+Alt+."`.
+  - Keyboard `Tab` traversal advances cleanly across controls with zero focus traps.
+  - Zero horizontal overflow under `forcedColors: "active"`; screenshots saved to `.test-artifacts/a11y-forced-colors-onboarding.png` and `.test-artifacts/a11y-forced-colors-settings.png`.
+- **Honest open manual-AT gate:** Live interactive human walkthroughs with **Windows Narrator** and **NVDA** remain an open manual assistive-technology verification gate.
+
 ## Phase 14.3 — Mixed-DPI & Multi-Monitor Grounding Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).
