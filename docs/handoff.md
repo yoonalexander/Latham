@@ -1,6 +1,6 @@
 # Latham development handoff
 
-**Updated:** December 28, 2026
+**Updated:** December 29, 2026
 
 This file is the concise record of current development state, outstanding blockers and the next eligible task. Work follows the supervised incremental workflow in [AGENTS.md](../AGENTS.md): complete only the assigned task, commit and push, then stop for technical lead review. Detailed requirements live in [roadmap.md](../roadmap.md) and the linked specifications.
 
@@ -50,9 +50,11 @@ This file is the concise record of current development state, outstanding blocke
 
 **Technical lead approval and merge:** WP 11.5 was approved at commit `ef5f381` and merged to `main` 2026-12-23; final WP 11.5 verification (431 tests / 32 files, 128/128 focused, 16/16 mutation fencing, 13/13 hard-kill, 6/6 production speech activation Playwright, packaged runtime transcription/recovery, repeated-removal negative control/restoration, 6/6 previously verified Electron startup scenarios, 26/26 previously verified preview checks, 11/11 safety, 12/12 lifecycle, 5/5 cancellation benchmark with max hard-kill initiation 204.00 ms) is distinct from previously accepted historical benchmark evidence (Q5_K_M CPU gate 79/80 speech intents, 20/20 quiet intents, zero inference errors, zero probe hallucinations).
 
+- **WP 12.1 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** isolated `llama.cpp` `b13793` (`e7cf044795a45a80a7882f2399a462ab7135e521`, MIT) CPU/Vulkan runtime + Apache-2.0 GGUF feasibility spike (`qwen2.5-1.5b-instruct-q4_k_m` `compact` 1.12 GB; `qwen3-4b-q4_k_m` `standard` 2.50 GB; `Qwen2.5-3B-Instruct-GGUF` excluded due to `license:other`). Pinned in `scripts/local-reasoning-manifest.mjs`, verified offline via `scripts/setup-local-reasoning-runtime.mjs --verify` (49/49 artifacts), benchmarked via `npm run reasoning:benchmark` (100% GBNF validity, Vulkan 309.9/586.5 ms median vs. CPU 5,136.7/11,049.4 ms median, 2/2 injection resist, 0/2 duplicate-label abstention — deterministic controller ambiguity gate required in WP 12.4; zero orphaned PIDs). Evidence in [evaluation.md](evaluation.md#phase-121--local-reasoning-feasibility--benchmark-evidence-2026-12-29) and [dependencies.md](dependencies.md).
+
 ## Next eligible task
 
-**Phase 11 software implementation complete — ready for owner review and fast-forward merge of `wp-11-6-onboarding` to `main`** ([Phase 11 spec](phase11.md), [release operations](release-operations.md)). All Phase 11 work packages (`11.1`–`11.9`, `11.11` `c1b6c96`, `11.12`, plus `11.10` `a04c846` automated packaged & failure-recovery checks) are reviewed. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 12.2 — Hardware tiering & reasoning model manifest** (awaiting authorization; do not start until assigned). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

@@ -1,6 +1,6 @@
 # Phase 12 — Automatically Managed Local Reasoning (`llama.cpp` Sidecar)
 
-**Status:** `Planned — not started`
+**Status:** `In progress — WP 12.1 complete — reviewed`
 **Dependencies:** Phase 11 (independent speech/reasoning providers, `LocalSpeechWorker` sidecar pattern, `ModelManager`, consumer onboarding, and Standard/Offline packaging).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 11 Specification](phase11.md), [Technical Design](../Latham_Design_Document.md), [Model Management](model-management.md), [Onboarding UX](onboarding.md), [Distribution](distribution.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -39,7 +39,7 @@ Eliminate manual Ollama installation and configuration by integrating an optiona
 ## 2. Work Packages
 
 ### WP 12.1 — Upstream Runtime & Model Feasibility Spike
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; isolated feasibility & benchmark evidence on `phase-12-local-reasoning`). Evidence: pinned `ggml-org/llama.cpp` `b13793` (`e7cf0447…5e521`, MIT) CPU/Vulkan archives + 23/24 extracted files, PE DLL import audit, and official Apache-2.0 GGUF candidates `qwen2.5-1.5b-instruct-q4_k_m` (`compact`, 1.12 GB) and `qwen3-4b-q4_k_m` (`standard`, 2.50 GB) in `scripts/local-reasoning-manifest.mjs`; verified 49/49 artifacts offline; benchmarked via `npm run reasoning:benchmark` (100% GBNF validity, Vulkan 309.9/586.5 ms median vs. CPU 5,136.7/11,049.4 ms median, 2/2 injection resistance, duplicate-label abstention 0/2 requiring deterministic controller check in WP 12.4). See [Evaluation §Phase 12.1](evaluation.md#phase-121--local-reasoning-feasibility--benchmark-evidence-2026-12-29).
 - **Dependencies:** Phase 11.
 - **Objective:** Validate official `llama.cpp` / `llama-server` Windows x64 CPU and Vulkan binaries (MIT license) alongside candidate 1.5B–4B Apache-2.0 or equivalent permissive GGUF instruction models.
 - **Scope:**

@@ -332,7 +332,7 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 
 | Work Package | Scope | Status |
 |---|---|---|
-| 12.1 | Upstream runtime & model feasibility spike (`llama.cpp` / `llama-server` CPU + Vulkan, 1.5B–4B GGUF benchmarks) | Not started |
+| 12.1 | Upstream runtime & model feasibility spike (`llama.cpp` / `llama-server` CPU + Vulkan, 1.5B–4B GGUF benchmarks) | Complete — reviewed |
 | 12.2 | Hardware tiering & reasoning model manifest (`compact` 8 GB/CPU, `standard` 16 GB+/Vulkan, `1.5x` headroom, explicit consent) | Not started |
 | 12.3 | Isolated `LocalReasoningWorker` sidecar (loopback + bearer token or stdio JSON-RPC, idle unload, zero orphaned PIDs) | Not started |
 | 12.4 | Turn-fenced cancellation (`<= 250 ms` budget -> hard kill) & strict GBNF structured output + prompt-injection resistance | Not started |

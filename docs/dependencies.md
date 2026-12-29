@@ -186,3 +186,18 @@ Audited **2026-12-28** across `package.json`, `scripts/local-speech-manifest.mjs
 - [x] **Bundled runtime & model notices:** `THIRD-PARTY-NOTICES.txt` is shipped in `resources/THIRD-PARTY-NOTICES.txt` in both Standard and Offline installers and covers Electron, React, `transcribe-cpp`, `@transcribe-cpp/win32-x64-cpu-vulkan`, `koffi`, `@koromix/koffi-win32-x64`, and Cohere Transcribe 2 Nano (Apache-2.0, pinned revision & SHA-256).
 - [x] **Zero unattributed or paid dependencies:** Zero paid APIs, paid SDKs, subscriptions, or reference-app code imports; zero `.env*` or test fixtures (`Latham.NativeFixture.exe`) in packaged outputs.
 - [ ] **Open owner legal/release gate:** Latham's own public source license and Windows Authenticode signing path (SignPath Foundation OSS vs. paid CA) remain pending owner decision in [decisions.md](decisions.md) and [release-operations.md](release-operations.md).
+
+---
+
+## Phase 12.1 Local Reasoning Feasibility Spike Provenance (`.test-artifacts/` ONLY — NOT Bundled)
+
+Installed and verified on **2026-12-29** into gitignored `.test-artifacts/local-ai/reasoning/` via `scripts/setup-local-reasoning-runtime.mjs` (`npm run reasoning:setup`). **None of these binaries or GGUF weights are workspace dependencies in `package.json`, committed to git, or bundled in any shipped installer yet** (installer bundling of only the lightweight runtime binary belongs to WP 12.7).
+
+| Component | Pinned version / revision | Declared license | Measured footprint | Verified SHA-256 |
+|---|---|---|---|---|
+| `ggml-org/llama.cpp` Windows x64 CPU archive | tag `b13793`, commit `e7cf044795a45a80a7882f2399a462ab7135e521` | **MIT** | 27,820,144 B zip (23 runtime files extracted) | `e99a7a8c4a5e202fc4e6f50c5aee971fbec8d798e76e8627b721b955b195ed08` |
+| `ggml-org/llama.cpp` Windows x64 Vulkan archive | tag `b13793`, commit `e7cf044795a45a80a7882f2399a462ab7135e521` | **MIT** | 31,223,423 B zip (24 runtime files incl. `ggml-vulkan.dll`) | `28b10b5de1dda70fd482254c165fc43b081ff696482aab792651de31e6ef547d` |
+| `Qwen/Qwen2.5-1.5B-Instruct-GGUF` (`compact` tier) | rev `91cad51170dc346986eccefdc2dd33a9da36ead9` / `qwen2.5-1.5b-instruct-q4_k_m.gguf` | **Apache-2.0** | 1,117,320,736 B | `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` |
+| `Qwen/Qwen3-4B-GGUF` (`standard` tier) | rev `bc640142c66e1fdd12af0bd68f40445458f3869b` / `Qwen3-4B-Q4_K_M.gguf` | **Apache-2.0** | 2,497,280,256 B | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` |
+
+Note: `Qwen/Qwen2.5-3B-Instruct-GGUF` was explicitly evaluated and **excluded** because Hugging Face metadata declares `license:other` (Qwen Research License) rather than Apache-2.0. Per-file runtime hashes and PE-audited MSVC/Vulkan DLL dependencies are recorded in [`scripts/local-reasoning-manifest.mjs`](../scripts/local-reasoning-manifest.mjs) and tested by `tests/security/local-reasoning-manifest.test.ts`.

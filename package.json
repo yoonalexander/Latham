@@ -35,6 +35,8 @@
     "speech:lifecycle": "node scripts/evaluate-local-speech-lifecycle.mjs",
     "speech:cancel": "node scripts/evaluate-local-speech-cancel.mjs",
     "speech:safety": "node scripts/evaluate-local-speech-safety.mjs",
+    "reasoning:setup": "node scripts/setup-local-reasoning-runtime.mjs",
+    "reasoning:benchmark": "node scripts/evaluate-local-reasoning-spike.mjs",
     "package:preview": "npm run build && node scripts/package-preview.mjs",
     "package:standard": "npm run build && node scripts/package-installer.mjs --edition=standard",
     "package:offline": "npm run build && node scripts/package-installer.mjs --edition=offline",
