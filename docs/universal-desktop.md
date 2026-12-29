@@ -236,6 +236,19 @@ window text/image action reasoning. They do not establish free-tier access,
 future quota or cost for every account. No paid access/provider switch is made.
 AI-provider choice and the Windows execution engine remain separate components.
 
+## Verified Windows App Profile Catalog (WP 14.2)
+
+Machine-checkable contract: [`packages/contracts/src/app-profiles.ts`](../packages/contracts/src/app-profiles.ts) (`WINDOWS_APP_PROFILES`, `findAppProfile`, `isConsequentialActionBlocked`, `isHardExcludedProcess`), covered by `tests/security/app-profiles.test.ts`. Hard-excluded processes (`cmd`, `powershell`, `pwsh`, `conhost`, `windowsterminal`, `wt`, `logonui`, `lockapp`, `credentialuibroker`, `consent`, `keepass*`, `1password*`, `bitwarden*`, `sechealthui`, `securityhealth*`, `taskmgr`, `regedit`, `mmc`, `msiexec`) mirror `ComputerAgent.cs` and have zero overlap with the catalog.
+
+| Profile | Process names | Status | Supported operations | Strictly blocked / excluded | Known UIA / Electron limits |
+|---|---|---|---|---|---|
+| **File Explorer** | `explorer.exe` | Profile-bounded *(pending wider version evidence)* | Focus, navigate/open folder, scroll, search | `Shift+Delete`, permanent delete, format, empty recycle bin, system-file edits | Virtualized list views may expose partial bounds during fast scroll. |
+| **Notepad / WordPad** | `notepad.exe`, `wordpad.exe` | **Live-verified** (Notepad plain-text) | Open, focus, read, edit, append, replace, undo | Elevated prompts, unverified rich-text bindings, delete | Exact plain-text `RichEditD2DPT`/`Edit` binding required; WordPad awaits separate version evidence. |
+| **Calculator** | `calculatorapp.exe` | **Live-verified** (identity & launch) | Open, focus, button invoke, read display | Elevated windows, non-Calculator `ApplicationFrameHost` | Minimized detached `CoreWindow` is shell-cloaked; guarded via `PKEY_AppUserModel_ID`. |
+| **Windows Settings** | `systemsettings.exe` | Profile-bounded *(pending wider version evidence)* | Open, focus, search, navigate sections, scroll | Defender/security toggles, PC reset, account removal, credentials, BitLocker, firewall | Async XAML rendering can trigger transient `ElementNotAvailableException` (handled in WP 14.1). |
+| **VS Code / Chromium Electron** | `code.exe` | Profile-bounded *(pending wider version evidence)* | Focus, scroll, invoke labeled UIA controls | Integrated terminal (`terminal`, `powershell`, `cmd`), password/token/secret/API-key fields, delete, publish, push | Requires Chromium UIA accessibility tree enabled; terminals stay hard-excluded. |
+| **Mail Client (Read-Only / Draft)** | `olk.exe`, `hxmail.exe`, `outlook.exe` | Read-only / draft contract | Focus, scroll, search, draft focus/dictation only | `Send`, `Delete`, `Forward`, `Reply All`, `Attach`/`Upload`, `Pay`/`Purchase` | Consequential mail actions remain permanently blocked until a dedicated signed-off flow exists. |
+
 ## Reference checks
 
 Latham stays independently implemented. No reference source, prompts or assets

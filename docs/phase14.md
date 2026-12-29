@@ -1,6 +1,6 @@
 # Phase 14 — Broader Windows App Compatibility & Accessibility
 
-**Status:** `In progress — WP 14.1 complete — reviewed`
+**Status:** `In progress — WP 14.1–14.2 complete — reviewed`
 **Dependencies:** Phase 10D (native desktop acceptance gates) and Phase 11 (consumer onboarding, independent providers, and local Cohere Nano ASR).
 **Related documents:** [Roadmap](../roadmap.md), [Universal Desktop](universal-desktop.md), [Phase 10D Checklist](../roadmap.md#phase-10d-acceptance-checklist), [Phase 9 Compatibility](phase9.md), [Evaluation](evaluation.md), [Threat Model](threat-model.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -48,7 +48,7 @@ Close persistent Windows focus and UIA discovery reliability gaps (`10D.2`), exp
 - **Known risks:** OS-level `SetForegroundWindow` focus-stealing restrictions vary by Windows build and active caller state.
 
 ### WP 14.2 — Verified Windows App Profile Catalog
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-14-compatibility-accessibility`). Added typed, machine-checkable `packages/contracts/src/app-profiles.ts` (exported from `packages/contracts/src/index.ts`) covering all 6 app categories (`file_explorer`, `notepad`, `calculator`, `windows_settings`, `vscode_electron`, `mail_client`) plus `findAppProfile()`, `isConsequentialActionBlocked()`, and `isHardExcludedProcess()` mirroring `ComputerAgent.cs`. Added `tests/security/app-profiles.test.ts` and published the compatibility matrix in `docs/universal-desktop.md`.
 - **Dependencies:** `14.1`.
 - **Objective:** Expand and publish a tested, evidence-backed compatibility matrix of everyday Windows apps in `docs/universal-desktop.md`.
 - **Scope:**

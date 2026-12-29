@@ -368,7 +368,7 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 | Work Package | Scope | Status |
 |---|---|---|
 | 14.1 | Resolve Phase 10D.2 focus & UIA scan reliability (`ComputerAgent.cs` / `DesktopAgent.cs`; zero UIPI/elevation weakening) | Complete — reviewed |
-| 14.2 | Verified Windows app profile catalog (Explorer, Notepad/WordPad, Calculator, Settings, VS Code/Electron, read-only/draft Mail) | Not started |
+| 14.2 | Verified Windows app profile catalog (Explorer, Notepad/WordPad, Calculator, Settings, VS Code/Electron, read-only/draft Mail) | Complete — reviewed |
 | 14.3 | Mixed-DPI & multi-monitor grounding (`10D.8` Per-Monitor V2 DPI awareness, display hot-plug cancellation, physical evidence) | Not started |
 | 14.4 | Assistive-technology (Narrator / NVDA) & keyboard audit (focus order/trapping, `forced-colors`, WCAG 2.1 AA) | Not started |
 | 14.5 | Multilingual command grammar & Cohere 14-language expansion (localized grammars, false-trigger corpora, explicit disclosures) | Not started |

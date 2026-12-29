@@ -78,9 +78,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 14.1 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** hardened foreground activation (`TryActivateForeground`/`WaitForForeground` with 25 ms polling, `GA_ROOT` check, and `Fence()` in `DesktopAgent.cs`), bounded 4000 ms UIA scan deadlines (`scan_timeout` / `computer_scan_timeout`), and transient `ElementNotAvailableException`/`COMException` handling in `DesktopAgent.cs` and `ComputerAgent.cs` with zero UIPI/elevation weakening and zero blind clipboard fallback. Added `tests/security/native-focus-policy.test.ts` (3/3); targeted native Playwright check passed (1/1).
 
+- **WP 14.2 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** added `packages/contracts/src/app-profiles.ts` (`WINDOWS_APP_PROFILES`, `findAppProfile`, `isConsequentialActionBlocked`, `isHardExcludedProcess`), `tests/security/app-profiles.test.ts`, and the **Verified Windows App Profile Catalog (WP 14.2)** matrix in `docs/universal-desktop.md` distinguishing live-verified apps (Notepad, Calculator) from profile-bounded/read-only-draft contracts.
+
 ## Next eligible task
 
-**WP 14.2 — Verified Windows App Profile Catalog** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 14.3 — Mixed-DPI & Multi-Monitor Grounding (`10D.8`)** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 
