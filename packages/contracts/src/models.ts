@@ -105,7 +105,7 @@ export type ModelRuntimeDescriptor = {
   ffi: ModelRuntimeFfiFile[];
 };
 
-export type ModelComponentType = "asr-model" | "reasoning-model";
+export type ModelComponentType = "asr-model" | "reasoning-model" | "vision-model" | "vision-mmproj";
 export type ReasoningTier = "compact" | "standard";
 export type ReasoningTierProfile = {
   totalRamMb: number;
@@ -121,7 +121,7 @@ export type ModelComponent = {
   id: string;
   type: ModelComponentType;
   engine: string;
-  quantization: "Q5_K_M" | "Q4_K_M";
+  quantization: "Q5_K_M" | "Q4_K_M" | "Q8_0";
   tier?: ReasoningTier;
   recommendedGpu?: boolean;
   version: string;
@@ -153,10 +153,17 @@ export const REASONING_MODEL_COMPONENT_IDS = {
   compact: "qwen2.5-1.5b-instruct-q4_k_m",
   standard: "qwen3-4b-q4_k_m"
 } as const;
+export const VISION_MODEL_COMPONENT_IDS = {
+  base: "smolvlm2-2.2b-instruct-q4_k_m",
+  mmproj: "smolvlm2-2.2b-instruct-mmproj-q8_0"
+} as const;
 export const PINNED_MODEL_SOURCE_REPOSITORY = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf";
 export const PINNED_REASONING_SOURCE_REPOSITORIES = Object.freeze([
   "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
   "https://huggingface.co/Qwen/Qwen3-4B-GGUF"
+] as const);
+export const PINNED_VISION_SOURCE_REPOSITORIES = Object.freeze([
+  "https://huggingface.co/ggml-org/SmolVLM2-2.2B-Instruct-GGUF"
 ] as const);
 export const PINNED_RUNTIME_UPSTREAM_REPOSITORY = "https://github.com/handy-computer/transcribe.cpp";
 
@@ -319,12 +326,18 @@ export function validateModelManifest(input: unknown): ModelManifest {
   const components = input.components.map(raw => {
     if (!isRecord(raw)) invalid();
     if (typeof raw.id !== "string" || !ID_PATTERN.test(raw.id) || raw.id.includes("..") || raw.id.endsWith(".") || ids.has(raw.id)) invalid();
-    if (raw.type !== "asr-model" && raw.type !== "reasoning-model") invalid();
+    if (raw.type !== "asr-model" && raw.type !== "reasoning-model" && raw.type !== "vision-model" && raw.type !== "vision-mmproj") invalid();
     const isReasoning = raw.type === "reasoning-model";
+    const isVision = raw.type === "vision-model" || raw.type === "vision-mmproj";
+    const isLlamaCpp = isReasoning || isVision;
     if (isReasoning) {
       if (raw.engine !== "llama-server") invalid();
       if (raw.quantization !== "Q4_K_M") invalid();
       if (raw.tier !== "compact" && raw.tier !== "standard") invalid();
+      if (raw.recommendedGpu !== undefined && typeof raw.recommendedGpu !== "boolean") invalid();
+    } else if (isVision) {
+      if (raw.engine !== "llama-server") invalid();
+      if (raw.quantization !== "Q4_K_M" && raw.quantization !== "Q8_0") invalid();
       if (raw.recommendedGpu !== undefined && typeof raw.recommendedGpu !== "boolean") invalid();
     } else {
       if (typeof raw.engine !== "string" || raw.engine !== runtime.engine) invalid();
@@ -335,7 +348,11 @@ export function validateModelManifest(input: unknown): ModelManifest {
     if (typeof raw.minRamMb !== "number" || !Number.isInteger(raw.minRamMb) || raw.minRamMb < 1 || raw.minRamMb > 65_536) invalid();
     if (typeof raw.requiresAvx2 !== "boolean") invalid();
     if (typeof raw.revision !== "string" || !REVISION_PATTERN.test(raw.revision)) invalid();
-    const allowedRepos: readonly string[] = isReasoning ? PINNED_REASONING_SOURCE_REPOSITORIES : [PINNED_MODEL_SOURCE_REPOSITORY];
+    const allowedRepos: readonly string[] = isVision
+      ? PINNED_VISION_SOURCE_REPOSITORIES
+      : isReasoning
+        ? PINNED_REASONING_SOURCE_REPOSITORIES
+        : [PINNED_MODEL_SOURCE_REPOSITORY];
     if (typeof raw.sourceRepository !== "string" || !allowedRepos.includes(raw.sourceRepository)) invalid();
     if (!validLeafName(raw.sourceFilename, [".gguf"])) invalid();
     if (!Array.isArray(raw.sources) || raw.sources.length !== 1) invalid();
@@ -353,13 +370,13 @@ export function validateModelManifest(input: unknown): ModelManifest {
     if (!validBytes(raw.expectedBytes) || raw.expectedBytes > 4 * 1024 * 1024 * 1024 || !validSha256(raw.sha256)) invalid();
     if (typeof raw.license !== "string" || raw.license.length === 0 || raw.license.length > 64) invalid();
     if (typeof raw.convertedFrom !== "string" || raw.convertedFrom.length === 0 || raw.convertedFrom.length > 240) invalid();
-    if (isReasoning) {
+    if (isLlamaCpp) {
       if (typeof raw.requiredRuntimeVersion !== "string" || !/^llama-cpp-[A-Za-z0-9._-]{1,32}$/.test(raw.requiredRuntimeVersion)) invalid();
     } else if (raw.requiredRuntimeVersion !== runtime.version) {
       invalid();
     }
-    const installPrefix = isReasoning ? "models/reasoning/" : "models/";
-    const bundledPrefix = isReasoning ? "bundled-models/reasoning/" : "bundled-models/";
+    const installPrefix = isVision ? "models/vision/" : isReasoning ? "models/reasoning/" : "models/";
+    const bundledPrefix = isVision ? "bundled-models/vision/" : isReasoning ? "bundled-models/reasoning/" : "bundled-models/";
     if (!isSafeRelativeInstallPath(raw.installRelativePath, ".gguf") || !raw.installRelativePath.startsWith(installPrefix)) invalid();
     if (!isSafeRelativeInstallPath(raw.bundledRelativePath, ".gguf") || !raw.bundledRelativePath.startsWith(bundledPrefix)) invalid();
     if (raw.installRelativePath.split("/").at(-1) !== raw.sourceFilename || raw.bundledRelativePath.split("/").at(-1) !== raw.sourceFilename) invalid();
@@ -371,7 +388,7 @@ export function validateModelManifest(input: unknown): ModelManifest {
       id: raw.id,
       type: raw.type,
       engine: raw.engine as string,
-      quantization: raw.quantization as "Q5_K_M" | "Q4_K_M",
+      quantization: raw.quantization as "Q5_K_M" | "Q4_K_M" | "Q8_0",
       ...(raw.tier === "compact" || raw.tier === "standard" ? { tier: raw.tier } : {}),
       ...(typeof raw.recommendedGpu === "boolean" ? { recommendedGpu: raw.recommendedGpu } : {}),
       version: raw.version,

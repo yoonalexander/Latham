@@ -41,12 +41,23 @@ export type ReasoningWorkerState = "stopped" | "starting" | "ready" | "dead" | "
 export type ReasoningPaths = {
   exePath: string;
   modelPath: string;
+  mmprojPath?: string;
   backend: "cpu" | "vulkan";
 };
 
 export type ReasoningCompletionRequest = {
   systemPrompt: string;
   userPrompt: string;
+  grammar?: string;
+  maxTokens?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+};
+
+export type ReasoningVisionRequest = {
+  systemPrompt: string;
+  userPrompt: string;
+  imagePng: Buffer;
   grammar?: string;
   maxTokens?: number;
   timeoutMs?: number;
@@ -111,6 +122,7 @@ const DEFAULT_COMPLETION_TIMEOUT_MS = 30_000;
 const DEFAULT_CONTEXT_SIZE = 2048;
 const DEFAULT_MAX_TOKENS = 192;
 const DEFAULT_MODEL_FILENAME = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
+const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024;
 const LOOPBACK_HOST = "127.0.0.1";
 
 function allocateEphemeralLoopbackPort(): Promise<number> {
@@ -217,6 +229,7 @@ type ActiveInstance = {
   port: number;
   token: string;
   generation: number;
+  mmprojLoaded: boolean;
 };
 
 export class LocalReasoningWorker {
@@ -405,6 +418,7 @@ export class LocalReasoningWorker {
     const args = [
       "-m",
       paths.modelPath,
+      ...(paths.mmprojPath ? ["--mmproj", paths.mmprojPath] : []),
       "--host",
       LOOPBACK_HOST,
       "--port",
@@ -428,7 +442,7 @@ export class LocalReasoningWorker {
       throw new ReasoningWorkerError("reasoning_worker_unavailable");
     }
 
-    const instance: ActiveInstance = { child, port, token, generation: myGeneration };
+    const instance: ActiveInstance = { child, port, token, generation: myGeneration, mmprojLoaded: Boolean(paths.mmprojPath) };
     this.instance = instance;
 
     child.once("exit", () => {
@@ -484,6 +498,45 @@ export class LocalReasoningWorker {
   }
 
   async complete(request: ReasoningCompletionRequest): Promise<ReasoningCompletionResult> {
+    return await this.runCompletion(
+      [
+        { role: "system", content: request.systemPrompt },
+        { role: "user", content: request.userPrompt }
+      ],
+      request,
+      false
+    );
+  }
+
+  /** In-memory multimodal completion using the loaded `--mmproj` vision pack.
+   * Zero temp files; fails closed with `reasoning_worker_unavailable` if no
+   * `mmprojPath` is configured (never falls back to Gemini Vision). */
+  async completeVision(request: ReasoningVisionRequest): Promise<ReasoningCompletionResult> {
+    if (!Buffer.isBuffer(request.imagePng) || request.imagePng.length === 0 || request.imagePng.length > MAX_VISION_IMAGE_BYTES) {
+      throw new ReasoningWorkerError("reasoning_worker_invalid_response");
+    }
+    const base64 = request.imagePng.toString("base64");
+    return await this.runCompletion(
+      [
+        { role: "system", content: request.systemPrompt },
+        {
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } },
+            { type: "text", text: request.userPrompt }
+          ]
+        }
+      ],
+      request,
+      true
+    );
+  }
+
+  private async runCompletion(
+    messages: readonly unknown[],
+    request: { grammar?: string; maxTokens?: number; timeoutMs?: number; signal?: AbortSignal },
+    requireVision: boolean
+  ): Promise<ReasoningCompletionResult> {
     if (this.disposed) throw new ReasoningWorkerError("reasoning_worker_disposed");
     if (request.signal?.aborted) throw new ReasoningWorkerError("reasoning_worker_cancelled");
 
@@ -495,6 +548,9 @@ export class LocalReasoningWorker {
     const instance = this.instance;
     if (!instance || this.state !== "ready" || isExited(instance.child)) {
       throw new ReasoningWorkerError("reasoning_worker_crashed");
+    }
+    if (requireVision && !instance.mmprojLoaded) {
+      throw new ReasoningWorkerError("reasoning_worker_unavailable");
     }
 
     const myGeneration = instance.generation;
@@ -524,10 +580,7 @@ export class LocalReasoningWorker {
 
     try {
       const body: Record<string, unknown> = {
-        messages: [
-          { role: "system", content: request.systemPrompt },
-          { role: "user", content: request.userPrompt }
-        ],
+        messages,
         temperature: 0,
         max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
         chat_template_kwargs: { enable_thinking: false }

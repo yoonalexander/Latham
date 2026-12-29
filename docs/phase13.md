@@ -1,6 +1,6 @@
 # Phase 13 — Local Vision and Desktop Understanding
 
-**Status:** `In progress — WP 13.1–13.2 complete — reviewed`
+**Status:** `In progress — WP 13.1–13.3 complete — reviewed`
 **Dependencies:** Phase 12 (`LocalReasoningWorker` / `llama.cpp` sidecar and extended `ModelManager`) and Phase 10D (native desktop focus, consent, and display acceptance baselines).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 12 Specification](phase12.md), [Phase 5 Visual Setup](phase5.md), [Universal Desktop](universal-desktop.md), [Model Management](model-management.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -59,7 +59,7 @@ Add an optional, automatically managed local multimodal vision pack (`mmproj` + 
 - **Known risks:** Custom-drawn or owner-drawn password inputs that fail to advertise standard UIA `IsPassword` semantics; overlapping translucent windows racing with capture.
 
 ### WP 13.3 — Managed Vision Pack (`ModelManager` + Shared Worker)
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-13-local-vision`). Added `vision-model` / `vision-mmproj`, `Q8_0`, `VISION_MODEL_COMPONENT_IDS`, and `PINNED_VISION_SOURCE_REPOSITORIES` to `packages/contracts/src/models.ts`; regenerated `packages/contracts/src/model-manifest.generated.ts` via `scripts/generate-model-manifest.mjs`; extended `ModelManager` (`apps/desktop/src/main/model-manager.ts`) for vision dev paths + `releaseReasoningWorkerForMutation` fencing; extended `LocalReasoningWorker` (`apps/desktop/src/main/local-reasoning-worker.ts`) with optional `--mmproj` and in-memory `completeVision()` sharing the `<= 250 ms` turn-fenced cancel path with zero Gemini Vision fallback. Added `tests/security/local-vision-pack.test.ts`.
 - **Dependencies:** `13.2`.
 - **Objective:** Deliver opt-in install, cancel, verify, and remove lifecycle for the local vision (`mmproj`) pack via `ModelManager` and the shared `LocalReasoningWorker`.
 - **Scope:**

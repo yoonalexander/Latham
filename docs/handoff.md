@@ -68,9 +68,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 13.2 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added pure in-memory `packages/observations/src/vision-redaction.ts` (kept separate from the browser-targeted `packages/observations/src/index.ts` barrel so `node:zlib` stays Node-only; zero new npm dependencies, zero temp image files) with fail-closed `validateVisionCaptureScope()`, `computeRedactionRects()`, `node:zlib` 8-bit RGB/RGBA PNG decode/encode, solid opaque black `(0,0,0,255)` redaction, and `zeroImageBuffer()`. Added `tests/security/vision-redaction.test.ts`.
 
+- **WP 13.3 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** embedded pinned Apache-2.0 `SmolVLM2-2.2B` + `mmproj` pair into `packages/contracts/src/models.ts` and `model-manifest.generated.ts`; extended `ModelManager` (`apps/desktop/src/main/model-manager.ts`) for vision dev paths and `releaseReasoningWorkerForMutation` fencing; extended `LocalReasoningWorker` (`apps/desktop/src/main/local-reasoning-worker.ts`) with optional `--mmproj` and in-memory `completeVision()` sharing the `<= 250 ms` turn-fenced cancel path with zero silent Gemini Vision fallback. Added `tests/security/local-vision-pack.test.ts`.
+
 ## Next eligible task
 
-**WP 13.3 — Managed vision pack (`ModelManager` + shared worker)** (awaiting authorization; do not start until assigned). Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 13.4 — OCR + VLM hybrid grounding & stale-geometry rejection** (in progress on `phase-13-local-vision`). Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

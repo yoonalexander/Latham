@@ -203,6 +203,14 @@ function reasoningRootFromAppRoot(appRoot: string): string {
   return join(appRoot, ".test-artifacts", "local-ai", "reasoning");
 }
 
+function visionRootFromAppRoot(appRoot: string): string {
+  return join(appRoot, ".test-artifacts", "local-ai", "vision");
+}
+
+function isLlamaCppComponent(component: ModelComponent): boolean {
+  return component.type === "reasoning-model" || component.type === "vision-model" || component.type === "vision-mmproj";
+}
+
 function isWithin(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   return rel !== "" && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
@@ -724,9 +732,11 @@ export class ModelManager {
 
   private devModelPath(component: ModelComponent): string | null {
     if (this.packaged || !this.allowDevFallback) return null;
-    const base = component.type === "reasoning-model"
-      ? reasoningRootFromAppRoot(this.appRoot)
-      : modelRootFromAppRoot(this.appRoot);
+    const base = component.type === "vision-model" || component.type === "vision-mmproj"
+      ? visionRootFromAppRoot(this.appRoot)
+      : component.type === "reasoning-model"
+        ? reasoningRootFromAppRoot(this.appRoot)
+        : modelRootFromAppRoot(this.appRoot);
     return resolveSafeRelative(base, `models/${component.sourceFilename}`);
   }
 
@@ -953,7 +963,7 @@ export class ModelManager {
       lockAcquired = true;
 
       mutationHookInvoked = true;
-      if (component.type === "reasoning-model" && typeof this.hooks.releaseReasoningWorkerForMutation === "function") {
+      if (isLlamaCppComponent(component) && typeof this.hooks.releaseReasoningWorkerForMutation === "function") {
         await this.hooks.releaseReasoningWorkerForMutation(component.id, kind);
       } else {
         await this.hooks.beforeMutation!(component.id, kind);
@@ -1148,10 +1158,12 @@ export class ModelManager {
       }
     } else if (source === "dev" && !this.packaged) {
       // Explicit dev path is outside storage but must still resolve within
-      // the pinned `.test-artifacts/local-ai/{asr,reasoning}` tree without reparse points.
-      const devRoot = component.type === "reasoning-model"
-        ? reasoningRootFromAppRoot(this.appRoot)
-        : modelRootFromAppRoot(this.appRoot);
+      // the pinned `.test-artifacts/local-ai/{asr,reasoning,vision}` tree without reparse points.
+      const devRoot = component.type === "vision-model" || component.type === "vision-mmproj"
+        ? visionRootFromAppRoot(this.appRoot)
+        : component.type === "reasoning-model"
+          ? reasoningRootFromAppRoot(this.appRoot)
+          : modelRootFromAppRoot(this.appRoot);
       try { await assertSafeExistingContainment(devRoot, path); }
       catch {
         this.clearVerificationCacheEntry(cacheKey);
