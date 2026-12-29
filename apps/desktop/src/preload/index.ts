@@ -54,6 +54,7 @@ const setup: SetupBridge = {
   desktopInsertTranscript: mode => ipcRenderer.invoke("setup:desktop-insert", mode), desktopReconcile: () => ipcRenderer.invoke("setup:desktop-reconcile"),
   finishTurn: (id, pcm) => ipcRenderer.invoke("setup:finish", id, pcm), cancelTurn: () => ipcRenderer.invoke("setup:cancel"), clearTranscript: () => ipcRenderer.invoke("setup:clear-transcript"),
   chromeResume: () => ipcRenderer.invoke("setup:chrome-resume"), reconcileChrome: () => ipcRenderer.invoke("setup:reconcile-chrome"), chromeRun: command => ipcRenderer.invoke("setup:chrome-run", command), revoke: origin => ipcRenderer.invoke("setup:revoke", origin), installHost: () => ipcRenderer.invoke("setup:install-host"), launchBrowser: () => ipcRenderer.invoke("setup:launch-browser"),
+  checkUpdate: (optIn, manifest) => ipcRenderer.invoke("setup:check-update", optIn, manifest),
   subscribe: listener => { const receive = (_event: unknown, state: SetupState): void => listener(state); ipcRenderer.on("setup:state", receive); return () => ipcRenderer.removeListener("setup:state", receive); }
 };
 contextBridge.exposeInMainWorld("setup", setup);

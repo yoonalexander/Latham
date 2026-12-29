@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { record } from "../../../../packages/contracts/src/index";
+import { findAppProfile, isConsequentialActionBlocked } from "../../../../packages/contracts/src/app-profiles";
+import { parseLocalizedCommand } from "../../../../packages/decisions/src/multilingual-grammar";
 import { emptyComputer, computerAgreementVersion, parseComputerAction, parseComputerOptions, isDirectComputerAction, hasFollowOnInstruction, type ComputerState, type ComputerAction, type ComputerObservation } from "../../../../packages/contracts/src/computer";
 import type { ReasoningProviderId } from "../../../../packages/contracts/src/setup";
 import { boundedJson, cloudModel } from "../../../../packages/speech/src/providers";
@@ -10,6 +12,7 @@ import { boundedJson, cloudModel } from "../../../../packages/speech/src/provide
 export type ComputerProviders = {
   reasoningProvider(): ReasoningProviderId;
   ollamaModel(): string;
+  speechLanguage?: () => string;
   localManagedDecide?: (goal: string, observation: ComputerObservation, history: string[], signal: AbortSignal) => Promise<unknown>;
 };
 const directKeys = ["Tab", "Shift+Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Ctrl+f", "Ctrl+l", "Ctrl+a"] as const;
@@ -23,7 +26,7 @@ function computerFailureMessage(error: unknown, signal: AbortSignal): string {
   if (code === "reasoning_worker_unavailable" || code === "reasoning_worker_crashed" || code === "reasoning_worker_timeout") {
     return "Managed local AI is unavailable right now. Nothing fell back to the cloud.";
   }
-  if (code === "excluded_effect_blocked") return "This action is blocked by local safety policy. Nothing was dispatched.";
+  if (code === "excluded_effect_blocked" || code === "computer_consequential_blocked") return "This action is blocked by local safety policy. Nothing was dispatched.";
   if (code === "managed_computer_unavailable") return "Managed AI supports speech and page-target selection only. Enable Gemini or local AI in Settings for universal computer tasks.";
   if (code === "local_model_required") return "Choose a valid saved local Ollama model in Settings before running AI tasks.";
   if (code === "computer_tree_limit") return "This window exposes too many accessibility controls for Latham to scan. Try a simpler window. Direct open Notepad and open Calculator commands are still available.";
@@ -254,9 +257,19 @@ export class Computer {
     const check = (): void => { signal.throwIfAborted(); if (generation !== this.generation || !this.state.allowed) throw new Error("cancelled"); };
     try {
       // Fixed app-launch intents do not depend on, or capture, the current window.
+      const speechLang = (this.providers.speechLanguage?.() ?? "en").trim().toLowerCase();
+      const localized = speechLang !== "en" ? parseLocalizedCommand(goal, speechLang) : null;
+      if (localized?.kind === "stop") {
+        this.state.phase = "blocked";
+        this.state.message = "Stopped. No action dispatched.";
+        return false;
+      }
       const launch = /^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(note\s*pad|calculator)(?:\s+app)?(?:\s+please)?[.!?]?$/i.exec(goal.trim());
-      if (launch) {
-        const app = launch[1]!.toLowerCase() === "calculator" ? "calculator" : "notepad", label = app === "notepad" ? "Notepad" : "Calculator";
+      if (launch || localized?.kind === "open_app") {
+        const app = localized?.kind === "open_app"
+          ? localized.app
+          : launch![1]!.toLowerCase() === "calculator" ? "calculator" : "notepad";
+        const label = app === "notepad" ? "Notepad" : "Calculator";
         check(); this.checkLaunchAllowed(app);
         this.state.phase = "acting"; this.state.message = `Opening ${label} and checking its window.`; this.emit();
         check(); this.checkLaunchAllowed(app);
@@ -264,24 +277,36 @@ export class Computer {
         await this.broker.launch(app, this.effectiveOptions, signal); check(); this.persist(false); this.state.needsReview = false; mutated = false;
         this.state.steps = 1; this.state.phase = "complete"; this.state.message = `${label} is open.`; return true;
       }
+      const effectiveGoal = localized?.kind === "scroll"
+        ? `scroll ${localized.direction}`
+        : localized?.kind === "undo"
+          ? "press Ctrl+z"
+          : goal;
       for (let step = 0; step < 9; step++) {
         check(); this.state.phase = "observing"; this.state.message = "Reading the permitted foreground window."; this.emit(); const observation = await this.observe(signal); check();
-        const direct = step === 0 ? directComputerAction(goal, observation) : null;
+        const direct = step === 0 ? directComputerAction(effectiveGoal, observation) : null;
         let action: ComputerAction;
         if (direct) {
           this.state.phase = "acting"; this.state.message = "Applying exact command without an AI model."; this.emit();
           action = parseComputerAction(direct, observation); check();
         } else {
           this.state.phase = "thinking"; this.state.message = "Choosing one action from current window context."; this.emit();
-          action = await this.decideAction(goal, observation, history, signal); check();
+          action = await this.decideAction(effectiveGoal, observation, history, signal); check();
         }
         if (history.length && !action.verifiedPrevious) throw new Error("computer_previous_effect_unverified");
         if (action.kind === "done") { this.state.phase = "complete"; this.state.message = action.text || action.reason || "Task complete against a fresh observation."; return true; }
         if (action.kind === "ask" || action.kind === "blocked") { this.state.phase = "blocked"; this.state.message = action.text || action.reason || "Clarify the request or inspect the current app."; return false; }
         if (step === 8) throw new Error("computer_step_budget");
         if (action.kind === "open") this.checkLaunchAllowed(action.text);
+        if (action.kind === "click" || action.kind === "focus" || action.kind === "type" || action.kind === "key") {
+          const profile = findAppProfile(observation.app);
+          const targetLabel = observation.targets.find(t => t.id === action.target)?.name || action.text || "";
+          if (profile && targetLabel && isConsequentialActionBlocked(profile, targetLabel)) {
+            throw new Error("computer_consequential_blocked");
+          }
+        }
         const coordinate = action.kind === "click" && !action.target;
-        if (coordinate || (!taskApproved && !(step === 0 && isDirectComputerAction(goal, action, observation)))) {
+        if (coordinate || (!taskApproved && !(step === 0 && isDirectComputerAction(effectiveGoal, action, observation)))) {
           const accepted = await this.review({ id: randomUUID(), app: observation.app, title: observation.title, targetName: observation.targets.find(target => target.id === action.target)?.name || (coordinate ? "Marked point" : "Foreground window"), goal, scope: coordinate ? "action" : "task", action }, coordinate ? observation.image : "", signal);
           check(); if (!accepted) throw new Error("computer_action_rejected");
           if (action.kind === "open") this.checkLaunchAllowed(action.text);

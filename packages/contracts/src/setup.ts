@@ -150,6 +150,7 @@ export interface SetupBridge {
   revoke(origin: string): Promise<void>;
   installHost(): Promise<void>;
   launchBrowser(): Promise<void>;
+  checkUpdate(optIn: boolean, manifest?: unknown): Promise<{ status: string; version?: string; error?: string }>;
   subscribe(listener: (state: SetupState) => void): () => void;
 }
 export type ProviderSettingsMigration = "cohere_auto_language";

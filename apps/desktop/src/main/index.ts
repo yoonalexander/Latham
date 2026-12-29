@@ -17,6 +17,8 @@ import { inspectLocalModel } from "../../../../packages/speech/src/providers";
 import { LocalSpeechWorker, releaseSpeechWorkerForMutation } from "./local-speech-worker";
 import { LocalReasoningWorker } from "./local-reasoning-worker";
 import { selectWithLocalManagedReasoning } from "./local-managed-reasoning";
+import { evaluateUpdateManifest } from "./update-checker";
+import { PINNED_RELEASE_PUBLIC_KEYS } from "./release-manifest";
 import { detectReasoningHardware, ModelManager, ModelManagerError } from "./model-manager";
 import { REASONING_MODEL_COMPONENT_IDS, VISION_MODEL_COMPONENT_IDS } from "../../../../packages/contracts/src/models";
 import { registerModelIpc } from "./model-ipc";
@@ -261,6 +263,14 @@ async function boot(): Promise<void> {
       const st = await modelManager.status(recommendedReasoningId);
       if (st.state !== "installed" || st.source !== "downloaded") return null;
       return join(modelManager.storageRoot, ...component.installRelativePath.split("/"));
+    },
+    resolveMmprojPath: async () => {
+      if (!modelManager || !modelManager.storageRoot) return null;
+      const component = modelManager.manifest.components.find(c => c.id === VISION_MODEL_COMPONENT_IDS.mmproj);
+      if (!component) return null;
+      const st = await modelManager.status(VISION_MODEL_COMPONENT_IDS.mmproj);
+      if (st.state !== "installed" || st.source !== "downloaded") return null;
+      return join(modelManager.storageRoot, ...component.installRelativePath.split("/"));
     }
   });
   voice = new Voice(providerStore, setupSend, managed, speechPreview, localSpeechWorker, localReasoningWorker);
@@ -282,6 +292,7 @@ async function boot(): Promise<void> {
     {
       reasoningProvider: () => providerStore.settings.reasoningProvider,
       ollamaModel: () => providerStore.settings.ollamaModel,
+      speechLanguage: () => providerStore.settings.speechLanguage,
       localManagedDecide: async (goal, observation, _history, signal) => {
         const candidates = observation.targets.map(el => ({
           id: el.id,
@@ -413,6 +424,28 @@ async function boot(): Promise<void> {
     if (desktop.state.needsReview || chrome.needsReview || controller.needsReview) throw new Error("executor_reconciliation_required");
   };
   ipcMain.handle("setup:state", event => { guard(event); return setupState(); });
+  ipcMain.handle("setup:check-update", (event, optIn: unknown, manifest?: unknown) => {
+    guard(event);
+    if (optIn !== true) return { status: "disabled" };
+    if (Object.keys(PINNED_RELEASE_PUBLIC_KEYS).length === 0) {
+      return { status: "rejected", error: "release_key_untrusted" };
+    }
+    const editionMeta = app.isPackaged ? "standard" : "standard";
+    const result = evaluateUpdateManifest({
+      optIn: true,
+      currentVersion: app.getVersion(),
+      currentEdition: editionMeta,
+      rawManifest: manifest,
+      trustedPublicKeys: PINNED_RELEASE_PUBLIC_KEYS
+    });
+    if (result.status === "available") {
+      return { status: result.status, version: result.manifest.payload.version };
+    }
+    if (result.status === "rejected") {
+      return { status: result.status, error: result.error };
+    }
+    return { status: result.status };
+  });
   ipcMain.handle("setup:computer-configure", async (event, input: unknown) => {
     guard(event);
     const prevAllowed = computer.state.allowed;

@@ -94,6 +94,7 @@ export type LocalReasoningWorkerOptions = {
   backend?: "cpu" | "vulkan";
   modelFilename?: string;
   resolveModelPath?: () => Promise<string | null>;
+  resolveMmprojPath?: () => Promise<string | null>;
   idleUnloadMs?: number;
   healthTimeoutMs?: number;
   healthPollMs?: number;
@@ -239,6 +240,7 @@ export class LocalReasoningWorker {
   private readonly preferredBackend: "cpu" | "vulkan";
   private readonly modelFilename: string;
   private readonly resolveModelPathImpl: (() => Promise<string | null>) | null;
+  private readonly resolveMmprojPathImpl: (() => Promise<string | null>) | null;
   private readonly idleUnloadMs: number;
   private readonly healthTimeoutMs: number;
   private readonly healthPollMs: number;
@@ -273,6 +275,7 @@ export class LocalReasoningWorker {
     this.preferredBackend = options.backend ?? "cpu";
     this.modelFilename = options.modelFilename ?? DEFAULT_MODEL_FILENAME;
     this.resolveModelPathImpl = options.resolveModelPath ?? null;
+    this.resolveMmprojPathImpl = options.resolveMmprojPath ?? null;
     this.idleUnloadMs = options.idleUnloadMs ?? DEFAULT_IDLE_UNLOAD_MS;
     this.healthTimeoutMs = options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
     this.healthPollMs = options.healthPollMs ?? DEFAULT_HEALTH_POLL_MS;
@@ -318,7 +321,13 @@ export class LocalReasoningWorker {
       if (!existsSync(exePath) || !modelPath || !existsSync(modelPath)) {
         throw new ReasoningWorkerError("reasoning_worker_unavailable");
       }
-      return { exePath, modelPath, backend: this.preferredBackend };
+      const mmprojPath = this.resolveMmprojPathImpl ? await this.resolveMmprojPathImpl() : null;
+      return {
+        exePath,
+        modelPath,
+        ...(mmprojPath && existsSync(mmprojPath) ? { mmprojPath } : {}),
+        backend: this.preferredBackend
+      };
     }
     const base = resolve(this.appRoot, ".test-artifacts", "local-ai", "reasoning");
     const backend = this.preferredBackend;
@@ -329,7 +338,13 @@ export class LocalReasoningWorker {
     if (!existsSync(exePath) || !modelPath || !existsSync(modelPath)) {
       throw new ReasoningWorkerError("reasoning_worker_unavailable");
     }
-    return { exePath, modelPath, backend };
+    const mmprojPath = this.resolveMmprojPathImpl ? await this.resolveMmprojPathImpl() : null;
+    return {
+      exePath,
+      modelPath,
+      ...(mmprojPath && existsSync(mmprojPath) ? { mmprojPath } : {}),
+      backend
+    };
   }
 
   private clearIdleTimer(): void {

@@ -73,6 +73,7 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
   const [savingVoice, setSavingVoice] = useState(false);
   const [savingReasoning, setSavingReasoning] = useState(false);
   const [modelActionBusy, setModelActionBusy] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState("");
   const [modelActionNotice, setModelActionNotice] = useState("");
   const [modelActionFailure, setModelActionFailure] = useState("");
   const [onboardingBusy, setOnboardingBusy] = useState(false);
@@ -555,6 +556,23 @@ export function SetupPanel({ fixtureControls, onOnboardingGateChange }: { fixtur
     <VisualPanel state={state} act={act} />
     <WorkflowPanel state={state} dirty={dirty} />
     <CompatibilityPanel state={state} act={act} />
+    <section className="setup-group settings-card" aria-label="Updates" data-testid="updates-panel">
+      <h3>Updates</h3>
+      <p className="mini">Updates are strictly opt-in and require both an Ed25519 manifest signature and a trusted Windows Authenticode signature. Nothing installs automatically.</p>
+      <div className="setup-buttons">
+        <button onClick={() => {
+          setUpdateStatus("Checking…");
+          void window.setup.checkUpdate(true).then(res => {
+            if (res.status === "disabled") setUpdateStatus("Automatic update checks are disabled.");
+            else if (res.status === "up_to_date") setUpdateStatus("You are on the latest verified release.");
+            else if (res.status === "available") setUpdateStatus(`Signed update available: ${res.version}.`);
+            else if (res.error === "release_key_untrusted") setUpdateStatus("Signed release updates are not enabled for this unsigned preview.");
+            else setUpdateStatus(`Update check blocked: ${res.error ?? "unavailable"}.`);
+          }).catch(() => setUpdateStatus("Update check unavailable."));
+        }}>Check for signed updates</button>
+      </div>
+      {updateStatus && <p className="mini" role="status" data-testid="update-status">{updateStatus}</p>}
+    </section>
       {fixtureControls}
     </div>
     </main>
