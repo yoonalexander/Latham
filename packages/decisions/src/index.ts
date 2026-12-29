@@ -32,3 +32,20 @@ export {
   type ParseReasoningResult,
   type ReasoningCandidate
 } from "./local-reasoning-grammar";
+
+export {
+  assertCoordinateDispatchAuthorized,
+  fuseVisualGrounding,
+  validateGeometryBinding,
+  type CoordinateConfirmation,
+  type DispatchAuthorizationResult,
+  type GeometryRect,
+  type GeometryValidationResult,
+  type GroundingInput,
+  type GroundingProposal,
+  type GroundingUiaCandidate,
+  type OcrToken,
+  type StaleGeometryReason,
+  type VlmTargetProposal,
+  type WindowGeometryBinding
+} from "./vision-grounding";

@@ -1,6 +1,6 @@
 # Phase 13 — Local Vision and Desktop Understanding
 
-**Status:** `In progress — WP 13.1–13.3 complete — reviewed`
+**Status:** `In progress — WP 13.1–13.4 complete — reviewed`
 **Dependencies:** Phase 12 (`LocalReasoningWorker` / `llama.cpp` sidecar and extended `ModelManager`) and Phase 10D (native desktop focus, consent, and display acceptance baselines).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 12 Specification](phase12.md), [Phase 5 Visual Setup](phase5.md), [Universal Desktop](universal-desktop.md), [Model Management](model-management.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -71,7 +71,7 @@ Add an optional, automatically managed local multimodal vision pack (`mmproj` + 
 - **Known risks:** Increased worker shutdown/restart latency when unloading large `mmproj` weights during a Stop mid-prefill.
 
 ### WP 13.4 — OCR + VLM Hybrid Grounding & Stale-Geometry Rejection
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-13-local-vision`). Added pure, browser-safe `packages/decisions/src/vision-grounding.ts` (exported from `packages/decisions/src/index.ts`) implementing `validateGeometryBinding()` (fail-closed on HWND/process/DPI/rect/scroll/revision/origin changes), `fuseVisualGrounding()` (prefers structured UIA; blocks denied apps/origins, excluded/consequential/secure targets, and redacted-rect overlaps; bounds coordinates to `windowRect`), and `assertCoordinateDispatchAuthorized()` (mandatory separate unexpired confirmation bound to exact `proposalId`). Added `tests/security/vision-grounding.test.ts`.
 - **Dependencies:** `13.3`.
 - **Objective:** Combine structured UIA, `Latham.ImageOcr.exe`, and local VLM outputs into strictly geometry-bound, revocable target proposals.
 - **Scope:**
