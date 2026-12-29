@@ -103,6 +103,7 @@ export function buildInstallerConfig({
   const extraResources = [
     { from: speechResourcesDir, to: "native/speech" },
     { from: noticesPath, to: "THIRD-PARTY-NOTICES.txt" },
+    { from: resolve("LICENSE"), to: "LICENSE" },
     { from: editionMetadataPath, to: "edition.json" }
   ];
   if (reasoningResourcesDir) {

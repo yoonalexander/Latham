@@ -1,6 +1,6 @@
 # Phase 15 — Trusted Public Distribution & Release Operations
 
-**Status:** `Planned — not started`
+**Status:** `In progress — WP 15.1 complete — reviewed; WP 15.6 deferred (owner decision — $0 budget)`
 **Dependencies:** WP 11.11 (security, privacy, and dependency provenance review), WP 11.12 (documentation alignment), WP 11.10 clean-VM acceptance, and explicit Owner decisions on licensing, code signing, and optional hosting budget.
 **Related documents:** [Roadmap](../roadmap.md), [Release Operations](release-operations.md), [Distribution](distribution.md), [Phase 8 Managed AI](phase8.md), [Threat Model](threat-model.md), [Decisions](decisions.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -37,7 +37,7 @@ Transition Latham from unsigned developer/consumer previews to a trusted, verifi
 ## 2. Work Packages
 
 ### WP 15.1 — Owner Legal, Licensing & Privacy Governance
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-15-release-operations`). Owner decisions recorded in `docs/decisions.md`: **Apache-2.0** license (`LICENSE`, `package.json`, shipped in `scripts/package-installer.mjs` `extraResources`), **SignPath Foundation OSS** signing target (`signed: false` until cert provisioned), and **WP 15.6 deferred/disabled**. Added `SECURITY.md`, `PRIVACY.md`, `CONTRIBUTING.md`, and `tests/security/release-governance.test.ts`.
 - **Dependencies:** WP 11.11.
 - **Objective:** Record authoritative owner decisions required for public distribution, external contributions, and user-facing privacy disclosures.
 - **Scope:**
@@ -98,7 +98,7 @@ Transition Latham from unsigned developer/consumer previews to a trusted, verifi
 - **Known risks:** Hardware/VM availability and last-minute antivirus false positives on freshly signed binaries.
 
 ### WP 15.6 — Optional Hosted Managed AI Launch
-- **Status:** `Not started` *(strictly owner-gated)*
+- **Status:** `Deferred (owner decision — $0 budget)` *(local and BYOK modes remain 100% independent)*
 - **Dependencies:** `15.1` + explicit owner approval of hosting/infrastructure budget (extends [Phase 8](phase8.md)).
 - **Objective:** Operate an optional Latham-hosted managed AI service without creating any dependency for local or BYOK users.
 - **Scope:**

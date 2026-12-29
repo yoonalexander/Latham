@@ -384,12 +384,12 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 
 | Work Package | Scope | Status |
 |---|---|---|
-| 15.1 | Owner legal, licensing & privacy governance (`docs/decisions.md`, contributor terms, privacy policy, `SECURITY.md`, notices) | Not started |
+| 15.1 | Owner legal, licensing & privacy governance (`docs/decisions.md`, contributor terms, privacy policy, `SECURITY.md`, notices) | Complete — reviewed |
 | 15.2 | Trusted Windows Authenticode signing pipeline (SignPath OSS or CA; all 7 `.exe`, `.dll`/`.node`, NSIS installers, SmartScreen) | Not started |
 | 15.3 | Signed release manifests & reproducible CI builds (`SHA256SUMS.txt` + Ed25519-signed `release-manifest.json`, pinned public key) | Not started |
 | 15.4 | Verified opt-in in-app updates & safe rollback (Ed25519 + Authenticode required, preserve settings/DPAPI/models/`uncertain: true`) | Not started |
 | 15.5 | Clean-machine release candidate certification (signed-RC Windows 10/11 VM matrix: Standard, Offline, upgrade, uninstall, mic) | Not started |
-| 15.6 | Optional hosted managed AI launch (strictly owner-gated on hosting budget; TLS, quotas, rotation, ceilings; local/BYOK independent) | Not started |
+| 15.6 | Optional hosted managed AI launch (strictly owner-gated on hosting budget; TLS, quotas, rotation, ceilings; local/BYOK independent) | Deferred (owner decision — $0 budget) |
 
 **Gate:** all shipped binaries and installers pass `scripts/check-release-signatures.ps1` with trusted Authenticode signatures and timestamps; manifests verify under the pinned Ed25519 key; opt-in updates preserve user state and `uncertain: true` recovery flags; signed-RC clean-VM matrix passes; hosted managed AI remains strictly optional and owner-gated.
 

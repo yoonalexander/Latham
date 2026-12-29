@@ -13,7 +13,7 @@ the [roadmap](../roadmap.md) defines sequence.
 | Permissions | Fixture consent persists; every launch stays paused | core and main/storage |
 | AI access | Gemini user key; whisper.cpp base.en plus Ollama Qwen2.5 1.5B locally; optional local managed route; no silent fallback | phase8.md |
 | Managed service | Owner chose local build/testing with billing disabled; operator-issued invitations, DPAPI sessions, explicit routing consent, transactional request caps and cancellation/deletion | phase8.md |
-| Commercial launch | Public hosting, trusted signing, provider audience/privacy eligibility, distribution/contributor terms and support remain owner/external gates | release-operations.md |
+| Commercial launch | Owner decided (2026-12-29): source & binary distribution license is **Apache-2.0** (`LICENSE`); Windows Authenticode signing targets **SignPath Foundation OSS** (`$0`, keeping `signed: false` until certificate provisioned); optional hosted managed AI (**WP 15.6**) is **deferred / disabled** under `$0` budget | phase15.md and release-operations.md |
 | Cancellation | Local controller fence; preserve in-flight uncertainty and require reset | core |
 | Logs | Off-by-default bounded metadata, no command/page values | storage and evaluation |
 | Website grants | Remembered exact optional grants for eight catalog origins intersect Latham consent; start paused | phase6.md |
