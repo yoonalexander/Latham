@@ -76,9 +76,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 13.6 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** added integrated `tests/security/vision-safety-acceptance.test.ts` (prompt-injection-in-image 0 bypasses, in-memory redaction -> loopback `completeVision()` -> grounding -> separate confirmation -> `zeroImageBuffer()`, 0 temp files, `fetchCalls === 0`); updated `THIRD-PARTY-NOTICES.txt`, `docs/dependencies.md`, `docs/threat-model.md`, and `docs/evaluation.md` with complete provenance, security summary, measured profiles, and honest open limits.
 
+- **WP 14.1 complete — reviewed (2026-12-29; branch `phase-14-compatibility-accessibility`):** hardened foreground activation (`TryActivateForeground`/`WaitForForeground` with 25 ms polling, `GA_ROOT` check, and `Fence()` in `DesktopAgent.cs`), bounded 4000 ms UIA scan deadlines (`scan_timeout` / `computer_scan_timeout`), and transient `ElementNotAvailableException`/`COMException` handling in `DesktopAgent.cs` and `ComputerAgent.cs` with zero UIPI/elevation weakening and zero blind clipboard fallback. Added `tests/security/native-focus-policy.test.ts` (3/3); targeted native Playwright check passed (1/1).
+
 ## Next eligible task
 
-**Phase 13 complete — reviewed on `phase-13-local-vision`** (ready for owner/TL fast-forward merge to `main`). Do not merge to `main` or start Phase 14 until authorized. Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 14.2 — Verified Windows App Profile Catalog** on `phase-14-compatibility-accessibility`. Phases 12 (`12.1`–`12.7`) and 13 (`13.1`–`13.6`) are merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 

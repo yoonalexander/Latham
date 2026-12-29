@@ -1,6 +1,6 @@
 # Phase 14 — Broader Windows App Compatibility & Accessibility
 
-**Status:** `Planned — not started`
+**Status:** `In progress — WP 14.1 complete — reviewed`
 **Dependencies:** Phase 10D (native desktop acceptance gates) and Phase 11 (consumer onboarding, independent providers, and local Cohere Nano ASR).
 **Related documents:** [Roadmap](../roadmap.md), [Universal Desktop](universal-desktop.md), [Phase 10D Checklist](../roadmap.md#phase-10d-acceptance-checklist), [Phase 9 Compatibility](phase9.md), [Evaluation](evaluation.md), [Threat Model](threat-model.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -37,7 +37,7 @@ Close persistent Windows focus and UIA discovery reliability gaps (`10D.2`), exp
 ## 2. Work Packages
 
 ### WP 14.1 — Resolve Phase 10D.2 Focus & UIA Scan Reliability
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; branch `phase-14-compatibility-accessibility`). Hardened `services/windows-helper/DesktopAgent.cs` (`TryActivateForeground`, `WaitForForeground` with `Fence()` on every 25 ms poll, `GA_ROOT` child-focus check, 4000 ms `FindFields` deadline, transient `ElementNotAvailableException`/`COMException` handling) and `services/windows-helper/ComputerAgent.cs` (`WalkDeadlineMs = 4000` -> `computer_scan_timeout`, transient node skip preserving `Masks`, bounded `WaitForForeground` in `restore`). Zero UIPI/elevation weakening, zero blind clipboard fallback. Added `tests/security/native-focus-policy.test.ts`; targeted native Playwright check passed (1/1).
 - **Dependencies:** Phase 10D + Phase 11.
 - **Objective:** Diagnose and resolve foreground activation races, UIA timeouts, and stale handle handling in `services/windows-helper/ComputerAgent.cs` and `services/windows-helper/DesktopAgent.cs`.
 - **Scope:**

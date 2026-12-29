@@ -1,5 +1,14 @@
 # Evaluation and acceptance
 
+## Phase 14.1 — Focus & UIA Scan Reliability Evidence (2026-12-29)
+
+**Status:** `Complete — reviewed` (branch `phase-14-compatibility-accessibility`).
+
+- **Changes:** `services/windows-helper/DesktopAgent.cs` (`TryActivateForeground`/`WaitForForeground` polling every 25 ms up to 400 ms with `Fence()` and `GA_ROOT` child-focus acceptance; 4000 ms `FindFields` deadline -> `scan_timeout`; transient `ElementNotAvailableException`/`COMException` skip) and `services/windows-helper/ComputerAgent.cs` (`WalkDeadlineMs = 4000` -> `computer_scan_timeout`; transient child node skip preserving `Masks` and identity/elevation checks; bounded `WaitForForeground` in `restore`). Zero UIPI/elevation weakening, zero blind clipboard fallback.
+- **Automated policy verification:** `tests/security/native-focus-policy.test.ts` (3/3), `computer.test.ts` (47/47), `native.test.ts` (7/7); full `npm run check` passed (**48/48 files, 547/547 Vitest tests**, typecheck, renderer/main/native build).
+- **Targeted native Playwright check:** `npx playwright test tests/e2e/computer-native.spec.ts --project=native --no-deps -g "Electron companion confirms a task once"` -> **1 passed (4.5s)**.
+- **Honest scope note:** Full multi-app `10D.2` native suite (all unrelated Windows apps + stalled-provider soak) remains to be exercised under WP 14.2/14.6.
+
 ## Phase 13.6 — Visual Safety & Regression Acceptance Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (branch `phase-13-local-vision`; open external/hardware gates below remain unverified).

@@ -118,13 +118,15 @@ static class DesktopAgent {
                 }
                 if (kind == "prepare") {
                     Bound = null; WindowRef scope; Check(Windows.TryGetValue(S(request, "windowId"), out scope) && scope.App == app, "stale_window"); ValidateWindow(scope, testing);
-                    TargetRoot = scope.Hwnd; Fence(); dispatched = true; Native.ShowWindow(scope.Hwnd, 9); Fence(); Native.SetForegroundWindow(scope.Hwnd);
+                    TargetRoot = scope.Hwnd; Fence(); dispatched = true; TryActivateForeground(scope.Hwnd, 400);
                     var root = AutomationElement.FromHandle(scope.Hwnd); var fields = new List<AutomationElement>(); int visited = 0; PlainMode = null;
-                    FindFields(root, app, fields, ref visited, 0);
+                    var scanDeadline = Stopwatch.StartNew();
+                    FindFields(root, app, fields, ref visited, 0, scanDeadline);
                     Check(app != "notepad" || PlainMode != null, "plain_text_required");
                     Check(fields.Count == 1, fields.Count == 0 ? "unsupported_editor" : "ambiguous_editor"); var element = fields[0];
                     IntPtr field = new IntPtr(element.Current.NativeWindowHandle); Check(field != IntPtr.Zero, "unsupported_editor");
-                    Fence(); dispatched = true; element.SetFocus(); Thread.Sleep(120); Check(Native.GetForegroundWindow() == scope.Hwnd, "focus_denied");
+                    Fence(); dispatched = true; element.SetFocus();
+                    Check(WaitForForeground(scope.Hwnd, 400), "focus_denied");
                     TargetField = field;
                     Bound = new Binding { Window = scope, Field = field, Element = element, PlainMode = PlainMode, Runtime = Runtime(element), Title = Native.Title(scope.Hwnd), Expected = Value(element), Revision = Interlocked.Read(ref Changes) };
                     Validate(testing); Write(Reply(id, "verified", "bound")); continue;
@@ -132,7 +134,7 @@ static class DesktopAgent {
                 Validate(testing);
                 if (kind == "inspect") { Write(Reply(id, "verified", "bound")); continue; }
                 if (kind == "unbind") { Bound = null; Write(Reply(id, "verified", "unbound")); continue; }
-                if (kind == "focus") { Fence(); dispatched = true; Native.SetForegroundWindow(Bound.Window.Hwnd); Check(Native.GetForegroundWindow() == Bound.Window.Hwnd, "focus_denied"); Fence(); Bound.Element.SetFocus(); Thread.Sleep(100); Bound.Revision = Interlocked.Read(ref Changes); Validate(testing); Write(Reply(id, "verified", "focused")); continue; }
+                if (kind == "focus") { Fence(); dispatched = true; Check(TryActivateForeground(Bound.Window.Hwnd, 400), "focus_denied"); Fence(); Bound.Element.SetFocus(); Thread.Sleep(100); Bound.Revision = Interlocked.Read(ref Changes); Validate(testing); Write(Reply(id, "verified", "focused")); continue; }
                 Check(kind == "edit" || kind == "undo", "unsupported_native_command");
                 string next, mode = S(request, "mode"), text = S(request, "text"), before = Bound.Expected;
                 if (kind == "undo") { Check(Bound.After != null && Bound.Expected == Bound.After, "undo_unavailable"); next = Bound.Before; }
@@ -182,12 +184,48 @@ static class DesktopAgent {
         string cls = Native.Class(new IntPtr(current.NativeWindowHandle));
         return app == "notepad" ? cls == "RichEditD2DPT" || cls == "Edit" : current.AutomationId == "Draft";
     }
-    static void FindFields(AutomationElement element, string app, List<AutomationElement> fields, ref int visited, int depth) {
-        Fence(); Check(++visited <= 180 && depth <= 15, "tree_limit");
-        if (app == "notepad" && element.Current.ControlType == ControlType.Text && element.Current.AutomationId == "ContentTextBlock" && element.Current.Name == "Plain text") PlainMode = element;
-        if (Editor(element, app)) { fields.Add(element); return; }
-        var child = TreeWalker.ControlViewWalker.GetFirstChild(element);
-        while (child != null) { FindFields(child, app, fields, ref visited, depth + 1); child = TreeWalker.ControlViewWalker.GetNextSibling(child); }
+    static bool IsWindowForeground(IntPtr hwnd) {
+        IntPtr fg = Native.GetForegroundWindow();
+        return fg == hwnd || (fg != IntPtr.Zero && Native.GetAncestor(fg, 2) == hwnd);
+    }
+    static bool WaitForForeground(IntPtr hwnd, int timeoutMs) {
+        var timer = Stopwatch.StartNew();
+        while (true) {
+            Fence();
+            if (IsWindowForeground(hwnd)) return true;
+            if (timer.ElapsedMilliseconds >= timeoutMs) return false;
+            Thread.Sleep(25);
+        }
+    }
+    static bool TryActivateForeground(IntPtr hwnd, int timeoutMs = 400) {
+        Fence();
+        Native.ShowWindow(hwnd, 9);
+        Fence();
+        Native.BringWindowToTop(hwnd);
+        Native.SetForegroundWindow(hwnd);
+        return WaitForForeground(hwnd, timeoutMs);
+    }
+    static void FindFields(AutomationElement element, string app, List<AutomationElement> fields, ref int visited, int depth, Stopwatch deadline) {
+        Fence(); Check(deadline.ElapsedMilliseconds <= 4000, "scan_timeout"); Check(++visited <= 180 && depth <= 15, "tree_limit");
+        AutomationElement.AutomationElementInformation current;
+        try { current = element.Current; }
+        catch (ElementNotAvailableException) { return; }
+        catch (COMException) { return; }
+        if (app == "notepad" && current.ControlType == ControlType.Text && current.AutomationId == "ContentTextBlock" && current.Name == "Plain text") PlainMode = element;
+        try { if (Editor(element, app)) { fields.Add(element); return; } }
+        catch (ElementNotAvailableException) { return; }
+        catch (COMException) { return; }
+        AutomationElement child;
+        try { child = TreeWalker.ControlViewWalker.GetFirstChild(element); }
+        catch (ElementNotAvailableException) { return; }
+        catch (COMException) { return; }
+        while (child != null) {
+            Fence(); Check(deadline.ElapsedMilliseconds <= 4000, "scan_timeout");
+            FindFields(child, app, fields, ref visited, depth + 1, deadline);
+            try { child = TreeWalker.ControlViewWalker.GetNextSibling(child); }
+            catch (ElementNotAvailableException) { break; }
+            catch (COMException) { break; }
+        }
     }
     static string Value(AutomationElement element) {
         Check(!element.Current.IsPassword, "secure_field"); object pattern; string value;
@@ -241,6 +279,8 @@ static class Native {
     [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);

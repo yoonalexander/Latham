@@ -20,6 +20,7 @@ static class ComputerAgent {
     static List<AutomationElement> Elements = new List<AutomationElement>();
     static List<object> Targets = new List<object>(); static List<Rectangle> Masks = new List<Rectangle>();
     static List<string> Revision = new List<string>(); static int Visited;
+    static Stopwatch WalkTimer; const long WalkDeadlineMs = 4000;
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Tick; }
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
@@ -40,6 +41,7 @@ static class ComputerAgent {
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
@@ -115,32 +117,64 @@ static class ComputerAgent {
         Check(GetWindowRect(hwnd, out rect) && ((allowMinimized && IsIconic(hwnd)) || (rect.Right - rect.Left >= 40 && rect.Bottom - rect.Top >= 40 && rect.Right - rect.Left <= 7680 && rect.Bottom - rect.Top <= 4320)), "computer_geometry_unavailable"); return app;
     }
     static string Runtime(AutomationElement element) { return string.Join(".", element.GetRuntimeId()); }
+    static bool IsWindowForeground(IntPtr hwnd) {
+        IntPtr fg = GetForegroundWindow();
+        return fg == hwnd || (fg != IntPtr.Zero && GetAncestor(fg, 2) == hwnd);
+    }
+    static bool WaitForForeground(IntPtr hwnd, int timeoutMs = 400) {
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        var timer = Stopwatch.StartNew();
+        while (true) {
+            if (IsWindowForeground(hwnd)) return true;
+            if (timer.ElapsedMilliseconds >= timeoutMs) return false;
+            Thread.Sleep(25);
+        }
+    }
     static void Walk(AutomationElement element, Rect window, int depth) {
+        if (WalkTimer != null && WalkTimer.ElapsedMilliseconds > WalkDeadlineMs) throw new Exception("computer_scan_timeout");
         if (++Visited > 700 || depth > 14 || Targets.Count >= 120) throw new Exception("computer_tree_limit");
-        var info = element.Current; var r = info.BoundingRectangle;
+        AutomationElement.AutomationElementInformation info;
+        System.Windows.Rect r;
+        try { info = element.Current; r = info.BoundingRectangle; }
+        catch (ElementNotAvailableException) { return; }
+        catch (COMException) { return; }
         if (info.IsOffscreen || r.IsEmpty) return;
         if (info.IsPassword || System.Text.RegularExpressions.Regex.IsMatch(info.Name ?? "", "\\b(terminal|powershell|command prompt|password manager)\\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) { Masks.Add(new Rectangle((int)r.X - window.Left, (int)r.Y - window.Top, (int)r.Width, (int)r.Height)); return; }
         string name = info.Name ?? "", role = info.ControlType.ProgrammaticName.Replace("ControlType.", "");
         if (name.Length > 240) name = name.Substring(0, 240);
         object pattern; var actions = new List<string>();
-        if (info.IsEnabled && info.IsKeyboardFocusable) actions.Add("focus");
-        if (info.IsEnabled && (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern) || element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern) || element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))) actions.Add("click");
-        if (info.IsEnabled && element.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern) && ((ScrollPattern)pattern).Current.VerticallyScrollable) actions.Add("scroll");
-        string valueHash = "", visibleValue = "";
-        if (info.IsEnabled && element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) {
-            var value = (ValuePattern)pattern;
-            string current = value.Current.Value;
-            if (current.Length <= 20000) { if (!value.Current.IsReadOnly) actions.Add("type"); valueHash = Hash(current); visibleValue = current.Substring(0, Math.Min(1000, current.Length)); }
+        try {
+            if (info.IsEnabled && info.IsKeyboardFocusable) actions.Add("focus");
+            if (info.IsEnabled && (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern) || element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern) || element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern))) actions.Add("click");
+            if (info.IsEnabled && element.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern) && ((ScrollPattern)pattern).Current.VerticallyScrollable) actions.Add("scroll");
+            string valueHash = "", visibleValue = "";
+            if (info.IsEnabled && element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) {
+                var value = (ValuePattern)pattern;
+                string current = value.Current.Value;
+                if (current.Length <= 20000) { if (!value.Current.IsReadOnly) actions.Add("type"); valueHash = Hash(current); visibleValue = current.Substring(0, Math.Min(1000, current.Length)); }
+            }
+            else if (info.IsEnabled && info.IsKeyboardFocusable && (info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document) && element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) {
+                var range = ((TextPattern)pattern).DocumentRange; string current = range.GetText(20001);
+                if (current.Length <= 20000) { if (Equals(range.GetAttributeValue(TextPattern.IsReadOnlyAttribute), false)) actions.Add("type"); valueHash = Hash(current); visibleValue = current.Substring(0, Math.Min(1000, current.Length)); }
+            }
+            string id = Runtime(element);
+            Revision.Add(id + "|" + name + "|" + role + "|" + r.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + info.IsEnabled + "|" + info.HasKeyboardFocus + "|" + valueHash);
+            if (name.Length > 0 || actions.Count > 0) { Targets.Add(new { id, name, role, actions = actions.ToArray(), value = visibleValue, focused = info.HasKeyboardFocus }); Elements.Add(element); }
+        } catch (ElementNotAvailableException) { return; }
+          catch (COMException) { return; }
+        var walker = TreeWalker.ControlViewWalker;
+        AutomationElement child;
+        try { child = walker.GetFirstChild(element); }
+        catch (ElementNotAvailableException) { return; }
+        catch (COMException) { return; }
+        while (child != null) {
+            if (WalkTimer != null && WalkTimer.ElapsedMilliseconds > WalkDeadlineMs) throw new Exception("computer_scan_timeout");
+            Walk(child, window, depth + 1);
+            try { child = walker.GetNextSibling(child); }
+            catch (ElementNotAvailableException) { break; }
+            catch (COMException) { break; }
         }
-        else if (info.IsEnabled && info.IsKeyboardFocusable && (info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document) && element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) {
-            var range = ((TextPattern)pattern).DocumentRange; string current = range.GetText(20001);
-            if (current.Length <= 20000) { if (Equals(range.GetAttributeValue(TextPattern.IsReadOnlyAttribute), false)) actions.Add("type"); valueHash = Hash(current); visibleValue = current.Substring(0, Math.Min(1000, current.Length)); }
-        }
-        string id = Runtime(element);
-        Revision.Add(id + "|" + name + "|" + role + "|" + r.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + info.IsEnabled + "|" + info.HasKeyboardFocus + "|" + valueHash);
-        if (name.Length > 0 || actions.Count > 0) { Targets.Add(new { id, name, role, actions = actions.ToArray(), value = visibleValue, focused = info.HasKeyboardFocus }); Elements.Add(element); }
-        var walker = TreeWalker.ControlViewWalker; var child = walker.GetFirstChild(element);
-        while (child != null) { Walk(child, window, depth + 1); child = walker.GetNextSibling(child); }
     }
     static string Capture(IntPtr hwnd, Rect rect, out string hash) {
         // PrintWindow renders in the target's DPI context; UIA bounds remain physical pixels.
@@ -250,12 +284,12 @@ static class ComputerAgent {
                 int foregroundPid; GetWindowThreadProcessId(hwnd, out foregroundPid); Check(hwnd == desired || foregroundPid == Controller, "computer_focus_changed");
                 Process restoreProcess; Rect restoreRect; Identity(desired, out restoreProcess, out restoreRect);
                 Check(restoreProcess.Id == Convert.ToInt32(expectedWindow["pid"]) && restoreProcess.StartTime.ToUniversalTime().Ticks.ToString() == S(expectedWindow, "started"), "computer_focus_changed");
-                if (hwnd != desired) SetForegroundWindow(desired); Thread.Sleep(100); Check(GetForegroundWindow() == desired, "computer_focus_denied");
+                if (hwnd != desired) Check(WaitForForeground(desired, 400), "computer_focus_denied");
                 Console.WriteLine("{\"outcome\":\"verified\"}"); return 0;
             }
             Process process; Rect rect; string app = Identity(hwnd, out process, out rect);
             uint inputTick = Tick();
-            var root = AutomationElement.FromHandle(hwnd); Revision.Add(rect.Left + "|" + rect.Top + "|" + rect.Right + "|" + rect.Bottom); Walk(root, rect, 0);
+            var root = AutomationElement.FromHandle(hwnd); Revision.Add(rect.Left + "|" + rect.Top + "|" + rect.Right + "|" + rect.Bottom); WalkTimer = Stopwatch.StartNew(); Walk(root, rect, 0);
             string revision = Hash(string.Join("\n", Revision.ToArray())), imageHash = "", image = "";
             if (Convert.ToBoolean(Request["images"])) image = Capture(hwnd, rect, out imageHash);
             Check(GetForegroundWindow() == hwnd, "computer_focus_changed"); Check(Tick() == inputTick, "computer_user_input_changed");
