@@ -1,6 +1,6 @@
 # Phase 13 — Local Vision and Desktop Understanding
 
-**Status:** `Planned — not started`
+**Status:** `In progress — WP 13.1 complete — reviewed`
 **Dependencies:** Phase 12 (`LocalReasoningWorker` / `llama.cpp` sidecar and extended `ModelManager`) and Phase 10D (native desktop focus, consent, and display acceptance baselines).
 **Related documents:** [Roadmap](../roadmap.md), [Phase 12 Specification](phase12.md), [Phase 5 Visual Setup](phase5.md), [Universal Desktop](universal-desktop.md), [Model Management](model-management.md), [Threat Model](threat-model.md), [Evaluation](evaluation.md).
 **Execution model:** Work is authorized, implemented, and reviewed one work package at a time under [AGENTS.md](../AGENTS.md). Detailed technical contracts live here; [roadmap.md](../roadmap.md) owns sequence and status.
@@ -37,7 +37,7 @@ Add an optional, automatically managed local multimodal vision pack (`mmproj` + 
 ## 2. Work Packages
 
 ### WP 13.1 — Local VLM (`mmproj`) + `Latham.ImageOcr.exe` Fusion Feasibility Benchmark
-- **Status:** `Not started`
+- **Status:** `Complete — reviewed` (2026-12-29; isolated feasibility & benchmark evidence on `phase-13-local-vision`). Pinned Apache-2.0 `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (`Q4_K_M` 1.11 GB + `mmproj-Q8_0` 592.5 MB) reusing `llama.cpp` `b13793` (`mtmd.dll`) in `scripts/local-vision-manifest.mjs`. Verified offline via `scripts/setup-local-vision-runtime.mjs --verify`, benchmarked CPU vs. Vulkan and OCR-only vs. VLM-only vs. Hybrid via `npm run vision:benchmark` (Vulkan VLM 234 ms / 1.5 GB RAM / 3/3 vs. CPU 5.3 s / 2.9 GB RAM / 3/3; OCR-only 0/3; Hybrid 2/3; `ZERO_ORPHANS`). See [Evaluation §Phase 13.1](evaluation.md#phase-131--local-vision-mmproj--imageocr-fusion-feasibility-evidence-2026-12-29).
 - **Dependencies:** Phase 12 + Phase 10D.
 - **Objective:** Evaluate whether a small local VLM (`mmproj` projection weights + base GGUF) fused with `services/windows-helper/ImageOcr.cs` (`Latham.ImageOcr.exe`) meets practical latency, RAM, and grounding accuracy targets on consumer Windows hardware.
 - **Scope:**

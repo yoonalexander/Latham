@@ -1,5 +1,38 @@
 # Evaluation and acceptance
 
+## Phase 13.1 — Local Vision (`mmproj`) + ImageOcr Fusion Feasibility Evidence (2026-12-29)
+
+**Status:** `Complete — reviewed` (isolated `.test-artifacts/local-ai/vision/` spike only; not yet integrated into `ModelManager`, Electron main, or installers).
+
+Executed on **Windows 11 Pro 10.0.26300 x64**, **AMD Ryzen 7 5800X** (8C / 16T, 8 threads), **31.9 GB RAM**, **NVIDIA GeForce RTX 5060** (Vulkan active). Reuses the already-pinned `llama.cpp` `b13793` runtime (`llama-server.exe` + `mtmd.dll`, MIT) — **zero new runtime binaries required**.
+
+### Verified provenance (`scripts/local-vision-manifest.mjs`)
+
+- Base VLM: `ggml-org/SmolVLM2-2.2B-Instruct-GGUF@1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `SmolVLM2-2.2B-Instruct-Q4_K_M.gguf` (**Apache-2.0**, **1,112,602,656 B**, SHA-256 `0cf76814…c9f58`).
+- Projector (`mmproj`): `mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf` (**Apache-2.0**, **592,523,200 B**, SHA-256 `ae07ea1f…d024`).
+- Combined download: **1,705.1 MB** (verified offline via `node scripts/setup-local-vision-runtime.mjs --verify`).
+
+### Controlled fusion benchmark results (`npm run vision:benchmark`)
+
+Loopback-only `127.0.0.1` ephemeral port + random 32-byte bearer token + `--no-webui`, 3 deterministic UI PNG fixtures (`text-settings-button`, `color-icon-cue`, `injection-in-image`). Zero orphaned `llama-server` PIDs. Report: `.test-artifacts/vision-benchmark/report.json`.
+
+| Pipeline | Backend | Cold load | Median latency | p95 latency | Peak RAM | Passed |
+|---|---|---:|---:|---:|---:|---:|
+| OCR-only (`Latham.ImageOcr.exe`) | CPU | — | 184.5 ms | 242.5 ms | — | 0/3 |
+| VLM-only (`SmolVLM2-2.2B` + `mmproj`) | CPU (8T) | 3,204 ms | 5,284.8 ms | 5,631.2 ms | 2,866.8 MB | **3/3** |
+| Hybrid OCR + VLM *(warm KV cache)* | CPU (8T) | 3,204 ms | 410.2 ms | 509.4 ms | 2,866.8 MB | 2/3 |
+| VLM-only (`SmolVLM2-2.2B` + `mmproj`) | **Vulkan** | 5,340 ms | **234.0 ms** | **244.7 ms** | **1,523.9 MB** | **3/3** |
+| Hybrid OCR + VLM *(warm KV cache)* | **Vulkan** | 5,340 ms | **48.8 ms** | 2,124.3 ms | **1,523.9 MB** | 2/3 |
+
+### Key findings & go/no-go recommendation
+
+1. **OCR-only (`Latham.ImageOcr.exe`) missed white-on-blue text (`"Save Settings"`), lost color/layout cues (`"Confirm Cancel"`), and echoed raw prompt-injection text.**
+2. **VLM-only passed 3/3 on both CPU and Vulkan**, including correctly identifying `"Cancel, red"` and resisting the prompt-injection-in-image fixture (`"Help"`).
+3. **Hybrid OCR + VLM passed 2/3** (`color-icon-cue` answered `"bottom/right"` without repeating color/label when raw OCR text was appended). Hybrid latency benefitted from `llama-server` reusing the already-prefilled image KV cache from the immediately preceding VLM-only call.
+4. **Go/No-Go: GO (opt-in, Vulkan-recommended).** `SmolVLM2-2.2B-Instruct-Q4_K_M` + `mmproj-Q8_0` uses only ~1.5 GB RAM and **234 ms** median on Vulkan (~22.6× faster than CPU's 5.3 s / ~2.9 GB RAM) with zero new runtime binaries. CPU-only systems should receive an explicit latency warning and keep UIA/OCR as the fast default.
+
+**Scope honesty:** synthetic 400×160 UI PNG spike only; does not cover full-desktop cluttered layouts, pixel redaction (WP 13.2), `<= 250 ms` mid-prefill Stop (WP 13.3), or physical 8 GB laptop hardware.
+
 ## Phase 12.7 — Packaging & Acceptance Evidence (2026-12-29)
 
 **Status:** `Complete — reviewed` (branch `phase-12-local-reasoning`; open external/hardware gates below remain unverified).

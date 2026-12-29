@@ -350,7 +350,7 @@ Detailed technical contracts, security boundaries, acceptance criteria, and risk
 
 | Work Package | Scope | Status |
 |---|---|---|
-| 13.1 | Local VLM (`mmproj`) + `Latham.ImageOcr.exe` fusion feasibility benchmark (CPU vs. Vulkan prefill, grounding, memory ceiling) | Not started |
+| 13.1 | Local VLM (`mmproj`) + `Latham.ImageOcr.exe` fusion feasibility benchmark (CPU vs. Vulkan prefill, grounding, memory ceiling) | Complete — reviewed |
 | 13.2 | Pixel redaction & privacy-by-construction capture (mask password/secure fields, UAC, denied apps; in-memory only) | Not started |
 | 13.3 | Managed vision pack (`ModelManager` + shared worker opt-in install/cancel/remove, `<= 250 ms` Stop, zero silent Gemini Vision fallback) | Not started |
 | 13.4 | OCR + VLM hybrid grounding & stale-geometry rejection (HWND/DPI/rect/revision bound, separate coordinate-click confirmation) | Not started |

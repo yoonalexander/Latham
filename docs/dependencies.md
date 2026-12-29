@@ -200,4 +200,15 @@ Starting in WP 12.7 (`scripts/package-installer.mjs`), the lightweight pinned `g
 | `Qwen/Qwen2.5-1.5B-Instruct-GGUF` (`compact` tier) | rev `91cad51170dc346986eccefdc2dd33a9da36ead9` / `qwen2.5-1.5b-instruct-q4_k_m.gguf` | **Apache-2.0** | 1,117,320,736 B | `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e` | Opt-in download only (**NOT bundled**) |
 | `Qwen/Qwen3-4B-GGUF` (`standard` tier) | rev `bc640142c66e1fdd12af0bd68f40445458f3869b` / `Qwen3-4B-Q4_K_M.gguf` | **Apache-2.0** | 2,497,280,256 B | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` | Opt-in download only (**NOT bundled**) |
 
+---
+
+## Phase 13.1 Local Vision Feasibility Spike Provenance (`.test-artifacts/` ONLY — NOT Bundled)
+
+Downloaded and verified on **2026-12-29** into gitignored `.test-artifacts/local-ai/vision/models/` via `scripts/setup-local-vision-runtime.mjs` (`npm run vision:setup`). Reuses the already-bundled `llama.cpp` `b13793` runtime (`llama-server.exe` + `mtmd.dll`). **Neither vision GGUF file is committed to git or bundled in any installer.**
+
+| Component | Pinned version / revision | Declared license | Measured footprint | Verified SHA-256 |
+|---|---|---|---|---|
+| `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (base VLM) | rev `1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `SmolVLM2-2.2B-Instruct-Q4_K_M.gguf` | **Apache-2.0** | 1,112,602,656 B | `0cf76814555b8665149075b74ab6b5c1d428ea1d3d01c1918c12012e8d7c9f58` |
+| `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (`mmproj` projector) | rev `1bc3c9f74ceafd4c8d4411cc9cf188bba3798f91` / `mmproj-SmolVLM2-2.2B-Instruct-Q8_0.gguf` | **Apache-2.0** | 592,523,200 B | `ae07ea1facd07dd3230c4483b63e8cda96c6944ad2481f33d531f79e892dd024` |
+
 Note: `Qwen/Qwen2.5-3B-Instruct-GGUF` was explicitly evaluated and **excluded** because Hugging Face metadata declares `license:other` (Qwen Research License) rather than Apache-2.0. Per-file runtime hashes and PE-audited MSVC/Vulkan DLL dependencies are recorded in [`scripts/local-reasoning-manifest.mjs`](../scripts/local-reasoning-manifest.mjs) and tested by `tests/security/local-reasoning-manifest.test.ts`.

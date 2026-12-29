@@ -37,6 +37,8 @@
     "speech:safety": "node scripts/evaluate-local-speech-safety.mjs",
     "reasoning:setup": "node scripts/setup-local-reasoning-runtime.mjs",
     "reasoning:benchmark": "node scripts/evaluate-local-reasoning-spike.mjs",
+    "vision:setup": "node scripts/setup-local-vision-runtime.mjs",
+    "vision:benchmark": "node scripts/evaluate-local-vision-spike.mjs",
     "package:preview": "npm run build && node scripts/package-preview.mjs",
     "package:standard": "npm run build && node scripts/package-installer.mjs --edition=standard",
     "package:offline": "npm run build && node scripts/package-installer.mjs --edition=offline",

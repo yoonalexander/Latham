@@ -64,9 +64,11 @@ This file is the concise record of current development state, outstanding blocke
 
 - **WP 12.7 complete — reviewed (2026-12-29; branch `phase-12-local-reasoning`):** bundled lightweight pinned `llama.cpp` `b13793` Vulkan+CPU runtime under `resources/native/reasoning/` in both Standard (**147,843,430 B**) and Offline (**495,444,425 B**, `< 600 MB`) NSIS installers (`scripts/package-installer.mjs`; zero reasoning `.gguf` weights bundled). Updated `LocalReasoningWorker` packaged path resolution (`apps/desktop/src/main/local-reasoning-worker.ts`, `index.ts`), `THIRD-PARTY-NOTICES.txt`, `docs/dependencies.md`, `scripts/check-release-signatures.ps1`, `tests/security/packaging-config.test.ts`, `docs/distribution.md`, `docs/release-operations.md`, and `docs/evaluation.md`. Verified `npm run verify:phase11` PASS and packaged `llama-server.exe` loopback `401`/`200` GBNF + `0` orphaned PIDs in both editions.
 
+- **WP 13.1 complete — reviewed (2026-12-29; branch `phase-13-local-vision`):** pinned Apache-2.0 `ggml-org/SmolVLM2-2.2B-Instruct-GGUF` (`Q4_K_M` 1.11 GB + `mmproj-Q8_0` 592.5 MB) reusing `llama.cpp` `b13793` (`mtmd.dll`) in `scripts/local-vision-manifest.mjs`. Verified offline via `scripts/setup-local-vision-runtime.mjs --verify` and benchmarked CPU vs. Vulkan & OCR-only vs. VLM-only vs. Hybrid via `npm run vision:benchmark` (Vulkan VLM 234 ms / 1.5 GB RAM / 3/3; CPU VLM 5.3 s / 2.9 GB RAM / 3/3; OCR-only 0/3; Hybrid 2/3; `ZERO_ORPHANS`). Evidence in [evaluation.md](evaluation.md#phase-131--local-vision-mmproj--imageocr-fusion-feasibility-evidence-2026-12-29) and [dependencies.md](dependencies.md).
+
 ## Next eligible task
 
-**Phase 12 software implementation complete — ready for owner review and merge of `phase-12-local-reasoning` to `main`** (all WPs `12.1`–`12.7` complete — reviewed; Phase 13 awaits authorization). Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
+**WP 13.2 — Pixel redaction & privacy-by-construction capture** (awaiting authorization; do not start until assigned). Phase 12 (`12.1`–`12.7`) is merged into `main`. Clean-VM install/upgrade/uninstall, air-gapped clean-machine test, physical-microphone acceptance, physical 8 GB laptop/iGPU Vulkan profiling, owner source-license decision, and Windows Authenticode signing remain open external/hardware gates.
 
 ## Outstanding blockers and limits
 
